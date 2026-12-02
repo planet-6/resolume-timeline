@@ -3,8 +3,9 @@ import { TOUCH } from '../../touch'
 
 // What this device shows. SETUP mode: the editor. SHOW mode: the show view in the style chosen per
 // device in VIEW › Show view — Tablet (ShowView: big, radar, COMING) or Desktop (the editor in its
-// SHOW dress: timeline, show bar, COMING column). A phone always gets the show view's phone
-// layout (the editor doesn't fit it). ?view=remote / ?view=full force one for the tab (testing).
+// SHOW dress: timeline, show bar, COMING column). A tablet or phone (touch screen, in a browser)
+// always gets the show view, in both modes: the editor is for the computer. ?view=remote /
+// ?view=full force one for a computer's tab (testing).
 
 const api = (window as any).timeline
 
@@ -77,11 +78,15 @@ export function useMedia(q: string): boolean {
 /** A phone in portrait: only the show view's phone layout. */
 export const usePhone = () => useMedia(PHONE_QUERY)
 
+/** A tablet or phone in a browser (web-shim): the show view only, never the editor. */
+export const SHOW_ONLY: boolean = !!api?.__showOnly
+
 /** True when this device shows ShowView instead of the editor. */
 export function useShowViewActive(showMode: boolean): boolean {
   const phone = usePhone()
   const s = useShowStyle()
   const f = useSyncExternalStore(subscribe, () => forced)
+  if (SHOW_ONLY) return true
   if (f) return f === 'remote'
   if (phone) return true
   return showMode && s === 'tablet'

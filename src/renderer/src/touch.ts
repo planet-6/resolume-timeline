@@ -44,7 +44,7 @@ export function applyTouchMode() {
   if (!TOUCH && UI_SCALE === 1) return
   const s = UI_SCALE
   document.querySelector('meta[name="viewport"]')?.setAttribute('content',
-    `width=device-width, initial-scale=${s}, minimum-scale=${s}, maximum-scale=${s}, user-scalable=no`)
+    `width=device-width, initial-scale=${s}, minimum-scale=${s}, maximum-scale=${s}, user-scalable=no, viewport-fit=cover`)
 }
 
 // Reload to apply a setting, without ?touch / ?view in the address (they would override it

@@ -109,7 +109,7 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
       <div className="modal modal-narrow" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <span className="modal-title">{entry.type === 'break' ? 'Edit break' : 'Edit timeline'}</span>
-          <button className="btn ghost modal-close" onClick={onClose} title="Close">✕</button>
+          <button className="btn ghost modal-close" onClick={onClose} title="Close" aria-label="Close">✕</button>
         </div>
         <div className="modal-body">
 

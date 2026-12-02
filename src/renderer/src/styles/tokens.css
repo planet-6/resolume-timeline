@@ -11,6 +11,7 @@
   --bg-monitor: #151514;
   --bg-lane: #1b1a19;
   --bg-lane-alt: #201f1e;
+  --bg-lane-child: #121110;   /* automation lanes under their layer */
   --bg-tab-active: #222222;
   --bg-track: #2a2a2a;
   --bg-header: #2c2c2c;
@@ -23,8 +24,9 @@
   /* Text */
   --text-hi: #ffffff;
   --text: #e6e6e6;
-  --text-dim: #9a9a9a;
-  --text-faint: #6e6e6e;
+  --text-dim: #b0b0b0;       /* ≥ 4.6:1 up to --bg-menu (labels on buttons) */
+  --text-faint: #8f8f8f;     /* ≥ 4.3:1 on --bg-header, 5:1 on lanes (meta, countdowns, numbers) */
+  --text-disabled: #6e6e6e;  /* disabled controls only (exempt from contrast) */
   --text-on-live: #111111;
 
   /* States — each state also carries a shape or word, never colour alone */
@@ -129,15 +131,17 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   color: var(--text); font-size: var(--fs-ui); font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.03em; cursor: pointer; white-space: nowrap;
 }
-.btn:hover { background: var(--bg-hover); color: var(--text-hi); }
-.btn:disabled { color: var(--text-faint); background: var(--bg-track); cursor: default; }
+.btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.btn:disabled { color: var(--text-disabled); background: var(--bg-track); cursor: default; }
 .btn.on-live { background: var(--live); color: var(--text-on-live); }
 .btn.on-select { background: var(--select); color: var(--text-on-live); }
 .btn.on-danger { background: var(--danger-fill); color: var(--text-hi); }
 .btn.ghost { background: transparent; color: var(--text-dim); }
 /* On/off toggle: "on" is a 2px underline, not a full fill (fills are reserved for states) */
 .btn.toggle.on { color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
-.btn.ghost:hover { background: var(--bg-hover); color: var(--text-hi); }
+.btn.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+/* Variants set their own colours: disabled must still look disabled */
+.btn.ghost:disabled { background: transparent; color: var(--text-disabled); }
 
 /* Status chip: small uppercase word, shape + colour */
 .chip {
@@ -152,7 +156,9 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .chip.next { background: transparent; box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
 .chip.warn { background: transparent; box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
 .chip.danger { background: var(--danger-fill); color: var(--text-hi); }
-.chip.blink { animation: chip-blink 1s steps(2, start) infinite; }
+/* A blinking chip dims, never vanishes: some are buttons (Resolume not connected → retry) */
+.chip.blink { animation: chip-dim 1s steps(2, start) infinite; }
+@keyframes chip-dim { to { opacity: 0.4; } }
 @keyframes chip-blink { to { visibility: hidden; } }
 
 /* ── Range inputs: --bg-track rail, --live-fill thumb ─────────────────── */
@@ -161,6 +167,8 @@ input[type=range] {
   -webkit-appearance: none; appearance: none; height: 4px;
   background: var(--bg-track); outline: none; cursor: pointer;
 }
+/* The rule above drops the global focus ring: a slider moved by keyboard still shows it */
+input[type=range]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 input[type=range]::-webkit-slider-thumb {
   -webkit-appearance: none; width: 10px; height: 14px; border-radius: 0;
   background: var(--live-fill); border: none;
@@ -168,7 +176,8 @@ input[type=range]::-webkit-slider-thumb {
 input[type=range]:hover::-webkit-slider-thumb { background: var(--live); }
 input[type=range]:disabled { opacity: 0.4; cursor: default; }
 
-input[type=checkbox] { accent-color: var(--live-fill); width: 14px; height: 14px; }
+/* Neutral: green means on air, not "checked" */
+input[type=checkbox] { accent-color: var(--text-dim); width: 14px; height: 14px; }
 
 /* ── Scrollbars ───────────────────────────────────────────────────────── */
 
@@ -194,3 +203,9 @@ input[type=checkbox] { accent-color: var(--live-fill); width: 14px; height: 14px
 
 .spacer { flex: 1; }
 .dirty-dot { color: var(--select); font-size: 9px; margin-left: 5px; vertical-align: middle; }
+
+/* Reduced motion: armed and recording states stay, without pulsing or blinking (their fill and
+   words already say it) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-iteration-count: 1 !important; animation-duration: 1ms !important; }
+}

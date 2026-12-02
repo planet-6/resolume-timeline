@@ -125,9 +125,15 @@ if (!w.timeline) {
     try { return { show: JSON.parse(await file.text()), filePath: file.name } } catch { return null }
   }
 
+  // A tablet or phone (touch is its primary pointer) only ever shows the show view, and runs as a
+  // remote like the tablet link: the computer keeps LTC, the audio track and the autosave. Also on
+  // the dev server (the tablet over USB: adb reverse → localhost)
+  const showOnly = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+
   w.timeline = {
     __web: true,
-    __remote: !!w.__TL_REMOTE__,
+    __remote: !!w.__TL_REMOTE__ || showOnly,
+    __showOnly: showOnly,
     clientId,
     play: () => rpc('play', clientId),
     recordStart: () => rpc('recordStart'),

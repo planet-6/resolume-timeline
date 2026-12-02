@@ -13,7 +13,7 @@
 }
 
 .bp-resize-handle {
-  height: 4px; flex-shrink: 0; cursor: ns-resize;
+  height: 4px; flex-shrink: 0; cursor: ns-resize; touch-action: none;   /* a finger drag resizes, the page doesn't take it */
   background: var(--bg-splitter); border-top: 1px solid var(--bg-gutter);
 }
 .bp-resize-handle:hover { background: var(--bg-hover); }
@@ -42,7 +42,7 @@
 .bp-actions .chip { margin-right: 8px; }
 .bp-header .btn { height: 100%; }
 .btn.bp-icon { padding: 0; width: var(--target-min); }
-.bottom-panel .btn.ghost:disabled { background: transparent; color: var(--text-faint); cursor: default; }
+.bottom-panel .btn.ghost:disabled { background: transparent; color: var(--text-disabled); cursor: default; }
 
 .bp-body { flex: 1; overflow-y: auto; overflow-x: hidden; background: var(--bg-lane); }
 .bp-empty { color: var(--text-dim); font-size: var(--fs-ui); padding: 12px; }
@@ -53,7 +53,7 @@
   background: var(--bg-lane); border-bottom: 1px solid var(--bg-gutter);
 }
 .bp-label {
-  width: 140px; flex-shrink: 0; text-align: right;
+  width: 150px; flex-shrink: 0; text-align: right;
   color: var(--text-dim); font-size: var(--fs-meta); text-transform: uppercase; letter-spacing: 0.05em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -81,11 +81,12 @@ input[type=range].bp-slider {
 .bp-dur-slider { flex: 0 1 360px; }
 
 .bp-toggle { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: var(--fs-ui); cursor: pointer; }
-.bp-toggle:has(input:disabled) { color: var(--text-faint); cursor: default; }
+.bp-toggle:has(input:disabled) { color: var(--text-disabled); cursor: default; }
 
 /* FIRE: mint outline, filled only while hovered (mint fill = on air) */
 .btn.bp-fire { background: transparent; box-shadow: inset 0 0 0 1px var(--live); color: var(--live); }
-.btn.bp-fire:hover { background: var(--live); color: var(--text-on-live); }
+.btn.bp-fire:hover:not(:disabled) { background: var(--live); color: var(--text-on-live); }
+.btn.bp-fire:disabled { background: transparent; box-shadow: inset 0 0 0 1px var(--bg-splitter); color: var(--text-disabled); }
 
 .btn.bp-auto { font-size: var(--fs-label); color: var(--text-dim); }
 .bp-kind { margin-right: 6px; color: var(--text-faint); text-transform: none; }
@@ -93,7 +94,7 @@ input[type=range].bp-slider {
   flex: 1; min-width: 60px; height: 20px; padding: 0 4px;
   background: var(--bg-control); color: var(--text); border: none; font-size: var(--fs-ui);
 }
-.bp-select:disabled { color: var(--text-faint); background: var(--bg-track); }
+.bp-select:disabled { color: var(--text-disabled); background: var(--bg-track); }
 .bp-param-toggle { flex: 1; min-width: 60px; }
 .btn.bp-auto.on { color: var(--scope, var(--live)); }
 .btn.bp-auto.key { color: var(--scope, var(--live)); font-size: var(--fs-body); }
@@ -312,3 +313,14 @@ input[type=range].bp-slider {
 /* Why Save is disabled, next to it (not only in its tooltip) */
 .modal-footer-error { padding: 6px 16px 0; color: var(--danger); font-size: var(--fs-meta); text-align: right; }
 .btn.modal-primary:disabled { opacity: 0.4; cursor: default; }
+
+/* The cue's slot is empty in Arena (missing.ts) */
+.bp-missing { color: var(--danger); font-weight: 700; }
+.bp-tc { margin-left: var(--sp-2); color: var(--text-faint); }
+
+/* Keyboard shortcuts (ShortcutSheet.tsx) */
+.keys-sheet { width: 560px; max-width: calc(100vw - 32px); max-height: calc(100vh - 64px); display: flex; flex-direction: column; }
+.keys-body { overflow-y: auto; padding: var(--sp-2) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.keys-body h3 { margin: var(--sp-2) 0 var(--sp-1); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+.keys-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: var(--sp-3); align-items: baseline; padding: 3px 0; font-size: var(--fs-ui); color: var(--text); }
+.keys-row kbd { font-family: var(--font-tc); font-size: var(--fs-ui); color: var(--text-hi); white-space: nowrap; }

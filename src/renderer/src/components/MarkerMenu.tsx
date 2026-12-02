@@ -7,14 +7,15 @@ import { TOUCH } from '../touch'
 // Markers are the song's sections everywhere (show view, transport bar): a section runs from its
 // marker to the next one.
 
-// Section colours: identity, not state, so no mint (on air) or yellow (selection)
-export const MARKER_COLORS = ['#ff5c5c', '#f2a33a', '#d9a441', '#6fd6a8', '#4fc1c9', '#7fb8ff', '#b48cff', '#ff8fc8', '#9a9a9a'] as const
-export const DEFAULT_MARKER_COLOR = '#f2a33a'
+// Section colours: identity, never a state colour (mint on air, yellow selection, blue next,
+// orange warning, red error), so a CHORUS doesn't read as an alarm in the show view
+export const MARKER_COLORS = ['#ff8fc8', '#b48cff', '#7986cb', '#4fc1c9', '#9ccc65', '#c8a27a', '#e6e6e6', '#9a9a9a'] as const
+export const DEFAULT_MARKER_COLOR = '#c8a27a'
 
 // The usual song parts, each with the colour it brings (unless a colour of your own was picked)
 const PARTS: [string, string][] = [
-  ['INTRO', '#9a9a9a'], ['VERSE', '#7fb8ff'], ['PRE', '#4fc1c9'], ['CHORUS', '#ff5c5c'],
-  ['BRIDGE', '#f2a33a'], ['BREAK', '#b48cff'], ['DROP', '#6fd6a8'], ['OUTRO', '#9a9a9a'],
+  ['INTRO', '#9a9a9a'], ['VERSE', '#4fc1c9'], ['PRE', '#7986cb'], ['CHORUS', '#ff8fc8'],
+  ['BRIDGE', '#c8a27a'], ['BREAK', '#b48cff'], ['DROP', '#9ccc65'], ['OUTRO', '#9a9a9a'],
 ]
 
 interface Props {

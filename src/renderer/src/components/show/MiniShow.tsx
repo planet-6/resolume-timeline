@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { frameStore, useFrame, useFrameEvery } from '../../frameStore'
 import type { Show, LayerTrack, EngineState } from '../../../../shared/show'
 import type { RundownEntry } from '../../../../shared/concert'
+import { applyDelta } from '../../../../shared/sessionDelta'
 import type { ClockStatus } from '../../alarms'
 import { framesToSmpte, smpteToFrames } from '../timeUtils'
 import { formatBarBeat, frameToBarBeat, tempoOf, type Tempo } from '../../grid'
@@ -28,9 +29,16 @@ const entryName = (e: RundownEntry | undefined | null) => !e ? '—' : e.type ==
 function useSession(): Session | null {
   const [s, setS] = useState<Session | null>(null)
   useEffect(() => {
-    const read = () => api.sessionGet?.().then((d: Session | null) => { if (d?.rundown) setS(d) }, () => {})
+    // Changes come as deltas on the revision before (sessionDelta.ts): without it, read it all
+    let rev: number | null = null, base: RundownEntry[] | null = null
+    const take = (d: Session, r: number | null) => { rev = r; base = d.rundown; setS(d) }
+    const read = () => api.sessionGet?.().then((d: (Session & { rev?: number }) | null) => { if (d?.rundown) take(d, d.rev ?? null) }, () => {})
     read()
-    const un = api.onSession?.(({ data }: { data: Session }) => { if (data?.rundown) setS(data) })
+    const un = api.onSession?.(({ data, rev: r, prevRev }: { data: Session; rev: number; prevRev?: number }) => {
+      if (!data?.rundown) return
+      const rundown = applyDelta(data.rundown, prevRev != null && prevRev === rev ? base : null)
+      if (rundown) take({ ...data, rundown }, r); else read()
+    })
     const unRe = api.onReconnect?.(read)
     return () => { un?.(); unRe?.() }
   }, [])
@@ -114,12 +122,12 @@ export function MiniShow() {
 
       <div className="mini-transport">
         {/* To the timeline's start: locked while a SHOW runs (the playhead moves only with the clock) */}
-        <button className="mini-btn start" disabled={!!session.showMode && playing} title="To the start of the timeline"
+        <button className="mini-btn start" disabled={!!session.showMode && playing} title="To the start of the timeline" aria-label="To the start"
           onClick={() => send('start')}>⏮</button>
-        <button className={`mini-btn stop${armed === 'stop' ? ' armed' : ''}`} title="Stop (twice while a SHOW runs)"
+        <button className={`mini-btn stop${armed === 'stop' ? ' armed' : ''}`} title="Stop (twice while a SHOW runs)" aria-label={armed === 'stop' ? 'Again to stop' : 'Stop'}
           onClick={() => confirmFirst('stop', () => send('stop'))}>{armed === 'stop' ? 'AGAIN' : '■'}</button>
         {/* Only STOP stops: a second "did it register?" tap on PLAY must not end the show */}
-        <button className={`mini-btn play${playing ? ' on' : ''}`} disabled={!playing && entry?.type === 'break'} title={playing ? 'Playing' : 'Play'}
+        <button className={`mini-btn play${playing ? ' on' : ''}`} disabled={!playing && entry?.type === 'break'} title={playing ? 'Playing' : 'Play'} aria-label={playing ? 'Playing' : 'Play'}
           onClick={() => { if (!playing) send('play') }}>▶</button>
       </div>
 
@@ -145,7 +153,7 @@ export function MiniShow() {
       </div>
 
       <div className="mini-menu-anchor">
-        <button className="mini-more" onClick={() => setMenu(m => !m)} aria-expanded={menu} title="Layout and size">⋯</button>
+        <button className="mini-more" onClick={() => setMenu(m => !m)} aria-expanded={menu} title="Layout and size" aria-label="Layout and size">⋯</button>
         {menu && (
           <div className="mini-menu" onPointerDown={e => e.stopPropagation()}>
             <div className="mini-menu-row"><span>Layout</span>
@@ -238,10 +246,13 @@ function SectionBar({ show }: { show: Show }) {
   )
 }
 
+// As App's endFrame: the clips and the audio track (its length as the app window last loaded it)
 const endOf = (show: Show) => {
   let end = 0
   for (const t of show.tracks) if (t.type === 'layer')
     for (const c of (t as LayerTrack).clips) end = Math.max(end, smpteToFrames(c.time, show.frameRate) + smpteToFrames(c.duration, show.frameRate))
+  const a = show.audioTrack
+  if (a?.duration) end = Math.max(end, smpteToFrames(a.startOffset, show.frameRate) + Math.round(a.duration * show.frameRate))
   return end
 }
 

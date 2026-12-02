@@ -14,7 +14,7 @@ import { T, TAG_COLORS } from '../theme'
 import { deckOfCue, type DeckInfo } from '../decks'
 import { smpteToFrames, framesToSmpte } from './timeUtils'
 
-const BAR_H = 28          // keep in sync with .overview-bar in canvas.css
+const BAR_H = 22          // keep in sync with .overview-bar in canvas.css
 const PAD_Y = 3
 const MAX_ROWS = 8        // more layers than this: several layers share a row
 const MAX_ROW_H = 8

@@ -1,18 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useDismiss } from './useEscape'
 import { TOUCH, UI_SCALE, UI_SCALES, touchSettings } from '../touch'
-import { clearForcedView, showSize, showStyle, usePhone, useShowSize, useShowStyle } from './show/view'
+import { SHOW_ONLY, clearForcedView, showSize, showStyle, usePhone, useShowSize, useShowStyle } from './show/view'
+import { FULLSCREEN_SUPPORTED, enterFullscreen, exitFullscreen, useFullscreen } from '../fullscreen'
+import { SHORTCUTS_EVENT } from './ShortcutSheet'
 
-// VIEW menu, per device: what SHOW mode looks like here (Tablet / Desktop), touch mode, size and
-// scale. In the editor's top bar and in the show view's band (a tablet must reach Scale there too).
+// VIEW menu, per device: what SHOW mode looks like here (Tablet / Desktop), full screen, touch
+// mode, size and scale. In the editor's top bar and in the show view's band (a tablet must reach
+// Scale there too), where it also holds the band's rare actions (children: REC ARENA, SETUP).
+// A tablet or phone has only the show view: the settings for the editor aren't offered there.
 
-export function ViewMenu({ showMode, playing = false, className = 'btn ghost', label = 'View ▾' }: {
-  showMode: boolean; playing?: boolean; className?: string; label?: string
+export function ViewMenu({ showMode, playing = false, className = 'btn ghost', label = 'View ▾', children }: {
+  showMode: boolean; playing?: boolean; className?: string; label?: string; children?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const style = useShowStyle()
   const size = useShowSize()
-  const phone = usePhone()
+  const phone = usePhone() || SHOW_ONLY
+  const full = useFullscreen()
   const rootRef = useRef<HTMLDivElement>(null)
   // The mini show window (the app only: a browser can't float a window over Resolume)
   const api = (window as any).timeline
@@ -35,7 +40,19 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
       <button className={className} aria-expanded={open} onClick={e => { e.stopPropagation(); setOpen(o => !o) }}>{label}</button>
       {open && (
         <div className="dropdown view-menu" onClick={e => e.stopPropagation()}>
-          {/* What SHOW mode looks like on this device (a phone has only the show view) */}
+          {children && <>{children}<div className="dropdown-sep" /></>}
+          {FULLSCREEN_SUPPORTED && (
+            <div className="view-menu-row" title="No browser bars or status bar. Android's Back brings full screen to an end; a tap anywhere on the view that isn't a button brings it back.">
+              <span>Full screen</span>
+              {([false, true] as const).map(on => (
+                <button key={String(on)} className={`seg-btn${full === on ? ' on' : ''}`}
+                  onClick={() => { if (full !== on) (on ? enterFullscreen() : exitFullscreen()) }}>{on ? 'On' : 'Off'}</button>
+              ))}
+            </div>
+          )}
+          {!SHOW_ONLY && <button className="dropdown-item" onClick={() => { setOpen(false); window.dispatchEvent(new Event(SHORTCUTS_EVENT)) }}>
+            Keyboard shortcuts<span className="dropdown-key">?</span></button>}
+          {/* What SHOW mode looks like on this device (a tablet or phone has only the show view) */}
           {!phone && <>
           <div className="view-menu-row" title="How this device looks in SHOW mode. Tablet: big clock, radar of the next bars and the coming events, no editor around it. Desktop: the same with the editor's top bar and show bar.">
             <span>Show view</span>
@@ -63,6 +80,7 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
                 {z === 'compact' ? 'Compact' : z === 'normal' ? 'Normal' : 'Large'}</button>
             ))}
           </div>
+          {!SHOW_ONLY && <>
           <div className="dropdown-sep" />
           <div className="view-menu-row">
             <span>Touch</span>
@@ -84,6 +102,7 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
               ))}
             </div>
           )}
+          </>}
           {(TOUCH || UI_SCALE !== 1 || !!(window as any).timeline?.setUiZoom) && (
             <div className="view-menu-row" title="The whole page drawn smaller, so more fits (tablets and the app window; in a desktop browser use its zoom)">
               <span>Scale</span>

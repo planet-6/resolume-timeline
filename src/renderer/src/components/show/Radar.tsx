@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import { frameStore } from '../../frameStore'
 import { T } from '../../theme'
 import { barFrames, beatsToFrame, frameToBeats, type Tempo } from '../../grid'
 import { clipAtFrame, inSpan, sampleAt, type ShowModel } from '../../showModel'
+import { MissingCues } from '../../missing'
 
 // The next bars (or seconds) of the timeline, per layer, sliding towards the playhead: clips as
 // blocks, the lanes as curves with their moves lit (blue = coming, mint = running now), the song
@@ -33,8 +34,9 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
     const label = tempo ? `+${(bars / steps) * k}${k === 1 ? ' BARS' : ''}` : `+${(secs / steps) * k} s`
     return { label, pct: (BEHIND + (k / steps) * (1 - BEHIND)) * 100 }
   })
-  const view = useRef({ model, tempo, fps, span, labels, fixedFrame, title, dirty: true })
-  view.current = { model, tempo, fps, span: span / (1 - BEHIND), labels, fixedFrame, title, dirty: true }
+  const gone = useContext(MissingCues)
+  const view = useRef({ model, tempo, fps, span, labels, fixedFrame, title, gone, dirty: true })
+  view.current = { model, tempo, fps, span: span / (1 - BEHIND), labels, fixedFrame, title, gone, dirty: true }
 
   useEffect(() => {
     const canvas = canvasRef.current!
@@ -74,7 +76,7 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
   )
 }
 
-type View = { model: ShowModel; tempo: Tempo | null; fps: number; span: number; labels: boolean; title?: string }
+type View = { model: ShowModel; tempo: Tempo | null; fps: number; span: number; labels: boolean; title?: string; gone: ReadonlySet<string> }
 
 function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number, v: View) {
   const { model, tempo, fps, span } = v
@@ -124,16 +126,19 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
       if (c.end <= start || c.start >= start + span) continue
       const x0 = Math.max(4, x(c.start)), x1 = Math.min(W, c.end === Infinity ? W : x(c.end))
       if (x1 - x0 < 1) continue
-      ctx.fillStyle = c.color ?? layer.color ?? T.control
+      // Its slot is empty in Arena (missing.ts): dark red, outlined, named EMPTY SLOT
+      const empty = v.gone.has(c.id)
+      ctx.fillStyle = empty ? T.dangerFill : c.color ?? layer.color ?? T.control
       ctx.fillRect(x0, cy, x1 - x0 - 1, ch)
-      if (frame >= c.start && frame < c.end) { ctx.strokeStyle = T.live; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, cy + 1, x1 - x0 - 3, ch - 2) }
+      if (empty) { ctx.strokeStyle = T.danger; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, cy + 1, x1 - x0 - 3, ch - 2) }
+      else if (frame >= c.start && frame < c.end) { ctx.strokeStyle = T.live; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, cy + 1, x1 - x0 - 3, ch - 2) }
       // Names only right of the playhead: the clip on air there, not split by it; a clip already
       // over shows no stub of its name in the dimmed past ("NEW…")
       const tx = Math.max(x0, xNow + 2)
       if (x1 - tx > 30) {
         ctx.save(); ctx.beginPath(); ctx.rect(tx, cy, x1 - tx - 4, ch); ctx.clip()
         ctx.fillStyle = T.textHi; ctx.font = `600 ${ch >= 22 ? 13 : 11}px ${T.fontUi}`
-        ctx.fillText(c.name, tx + 6, cy + ch / 2 + 1)
+        ctx.fillText(empty ? `EMPTY SLOT · ${c.name}` : c.name, tx + 6, cy + ch / 2 + 1)
         ctx.restore()
       }
     }

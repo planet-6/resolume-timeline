@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { showModelOf, sectionAt, countdown, clockText } from '../showModel'
 import { useFrame, useLtcTc } from '../frameStore'
 import type { Show, EngineState } from '../../../shared/show'
-import { framesToSmpte } from './timeUtils'
+import { framesToSmpte, smpteToFrames } from './timeUtils'
 import {
   BPM_MIN, BPM_MAX, formatBarBeat, formatBpm, frameToBarBeat, roundBpm, tempoOf, validBpm,
   TC_SNAP_GRIDS, SNAP_GRID_LABEL, snapGridsFor, type SnapGrid, type SnapSettings,
@@ -44,6 +44,8 @@ interface Props {
   onSetSnap: (patch: { on?: boolean; grid?: SnapGrid }) => void
   lockEnvelopes: boolean                         // Live's Lock Envelopes (see Show.lockEnvelopes)
   onToggleLockEnvelopes: () => void
+  // A break is the rundown's current entry (SHOW bar): its planned length and what GO starts
+  breakInfo?: { duration: string; next: string } | null
 }
 
 const TAP_RESET_MS = 2000   // idle time after which tapping starts over
@@ -57,9 +59,12 @@ const DANGER_S = 10
 export function TransportBar({
   engineState, show, offsetFrames, endFrame, ltcActive, ltcOutside, followTc, onToggleFollowTc, anyLtcTimeline, recordArmed, onToggleRecord, arenaRec, onToggleArenaRec,
   overrideCount, onReenable, readOnly, onPlay, onStop, stopArmed, onLocate, onToggleBrowser, browserOpen, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
-  snap, snapAuto, onSetSnap, lockEnvelopes, onToggleLockEnvelopes,
+  snap, snapAuto, onSetSnap, lockEnvelopes, onToggleLockEnvelopes, breakInfo,
 }: Props) {
-  const { playing, fps } = engineState
+  // The timeline's own rate: the engine's state only follows on its next push (a showfile
+  // opened while stopped kept the old rate in the clock and the time to end)
+  const { playing } = engineState
+  const fps = show?.frameRate ?? engineState.fps
   const frame = useFrame()
   const tc = framesToSmpte(frame + offsetFrames, fps)
   const source = show?.clock.source ?? 'internal'
@@ -120,7 +125,7 @@ export function TransportBar({
           title={readOnly && playing ? 'Locked while the show runs (SHOW mode)' : 'Go to start (Home)'}>⏮</button>
         <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className={`tbtn ${!playing ? 'stopped' : ''} ${stopArmed ? 'stop-armed' : ''}`} onClick={onStop}
           title={readOnly && playing ? 'Stop — SHOW mode: press twice (Space twice)' : 'Stop (Space)'}>
-          ■{stopArmed && <span className="tbtn-label">AGAIN</span>}
+          ■{stopArmed && <span className="tbtn-label">AGAIN TO STOP</span>}
         </button>
         {/* Playing, it stops too (as Space does): armed, it says so itself, where the finger is */}
         {/* SHOW mode: only ■ stops (a second "did it register?" press on ▶ must not end the show) */}
@@ -143,6 +148,22 @@ export function TransportBar({
 
   // SHOW mode: the show view's language. Transport on the left as in the editor, where in the song
   // (it takes the free width), time to end and BPM on the right, REC ARENA last (rarely used live)
+  if (readOnly && show && breakInfo) {
+    return (
+      <div className="transport-bar show-bar">
+        {buttons}
+        <div className="sb-pos">
+          <div className="sb-pos-row"><span className="sb-bar">BREAK</span><span className="tc-badges">{clockChips}</span></div>
+          <div className="sb-sect"><span className="sb-sect-next">GO starts {breakInfo.next}</span></div>
+        </div>
+        <div className="sb-remain" title="The break's planned length">
+          <span className="sb-remain-value mono">{clockText(smpteToFrames(breakInfo.duration, fps), fps)}</span>
+          <span className="sb-remain-label">PLANNED BREAK</span>
+        </div>
+        <div className="sb-rec">{arenaRecButton}</div>
+      </div>
+    )
+  }
   if (readOnly && show) {
     const model = showModelOf(show)
     const nextSec = model.sections.find(sc => sc.start > frame)
@@ -277,7 +298,8 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
     if (t.length >= TAP_MIN_TAPS) {
       const avg = (t[t.length - 1] - t[0]) / (t.length - 1)
       const v = precise ? Math.round((60000 / avg) * 10) / 10 : Math.round(60000 / avg)
-      if (v >= BPM_MIN && v <= BPM_MAX && v !== bpm) onSetBpm(v)
+      // Into the open field: Enter sets it, as when typed
+      if (v >= BPM_MIN && v <= BPM_MAX) setText(String(v))
     }
   }
 
@@ -335,12 +357,13 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
             title={readOnly ? 'BPM (locked in SHOW mode)' : has ? 'Click to change the BPM' : 'Click to set a BPM (bar grid on the timeline)'}
           >{formatBpm(bpm)}</button>
         )}
-        {/* Never takes keyboard focus: Enter must stay GO, Space play/stop */}
-        <button className={`bpm-tap ${tapCount > 0 ? 'on' : ''}`} tabIndex={-1}
+        {/* Tap tempo belongs to setting the BPM: only while the field is open (it keeps the
+            field's focus, so Enter sets the tapped value) */}
+        {editing && <button className={`bpm-tap ${tapCount > 0 ? 'on' : ''}`} tabIndex={-1}
           onPointerDown={e => { e.preventDefault(); if (e.button === 0) tap(e.shiftKey) }}
           disabled={readOnly || !show}
-          title={readOnly ? 'Tap tempo (locked in SHOW mode)' : 'Tap tempo: tap 4 or more times on the beat (whole BPM; Shift+tap for decimals; resets after 2 s)'}
-        >{tapCount > 0 && tapCount < TAP_MIN_TAPS ? `TAP ${tapCount}` : 'TAP'}</button>
+          title="Tap tempo: tap 4 or more times on the beat, then Enter (whole BPM; Shift+tap for decimals; resets after 2 s)"
+        >{tapCount > 0 && tapCount < TAP_MIN_TAPS ? `TAP ${tapCount}` : 'TAP'}</button>}
       </div>
     </div>
   )

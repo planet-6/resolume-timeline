@@ -140,7 +140,7 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
     >
       <div className="pp-head">
         <span className="pp-title">{title ?? (mode === 'add' ? 'Add automation' : 'Retarget lane')}</span>
-        <button className="pp-close" title="Close (Esc)" onMouseDown={e => e.preventDefault()} onClick={onClose}>✕</button>
+        <button className="pp-close" title="Close (Esc)" aria-label="Close" onMouseDown={e => e.preventDefault()} onClick={onClose}>✕</button>
       </div>
       <input
         className="pp-search" autoFocus placeholder="Search parameters… (e.g. blur x)"

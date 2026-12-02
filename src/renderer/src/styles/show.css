@@ -23,7 +23,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 /* Show size (VIEW › Show size, per device): every size below comes from these. Normal is the
    default; Compact fits more on a tablet, Large reads from further away (the first design). */
 .sv, .show-main {
-  --s-band: 40px; --s-strip: 44px; --s-ctl: 76px; --s-tabs: 32px; --s-row: 36px;
+  --s-band: 44px; --s-strip: 44px; --s-ctl: 76px; --s-tabs: 40px; --s-row: 36px; --s-bandtext: var(--fs-label);
   --s-pad: 10px 14px; --s-song: 24px; --s-bar: 24px; --s-sect: var(--fs-body); --s-remain: 44px;
   --s-text: var(--fs-label); --s-clip: var(--fs-body); --s-cd: var(--fs-cue-live); --s-cd1: var(--fs-title); --s-cdw: 100px;
   --s-ic: 22px; --s-lb: var(--fs-ui); --s-go: var(--fs-cue-live); --s-prev: 112px; --s-jump: 52px;
@@ -31,7 +31,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   --s-small: var(--fs-meta); --s-secname: var(--fs-ui);
 }
 .sv.size-compact, .show-main.size-compact {
-  --s-band: 34px; --s-strip: 36px; --s-ctl: 56px; --s-tabs: 28px; --s-row: 30px;
+  --s-band: 36px; --s-strip: 36px; --s-ctl: 56px; --s-tabs: 32px; --s-row: 30px; --s-bandtext: var(--fs-ui);
   --s-pad: 6px 12px; --s-song: 19px; --s-bar: 19px; --s-sect: var(--fs-label); --s-remain: 32px;
   --s-text: var(--fs-ui); --s-clip: var(--fs-label); --s-cd: var(--fs-label); --s-cd1: var(--fs-cue-live); --s-cdw: 84px;
   --s-ic: 17px; --s-lb: var(--fs-meta); --s-go: var(--fs-label); --s-prev: 88px; --s-jump: 44px;
@@ -39,7 +39,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   --s-small: var(--fs-micro); --s-secname: var(--fs-meta);
 }
 .sv.size-large, .show-main.size-large {
-  --s-band: 44px; --s-strip: 52px; --s-ctl: 104px; --s-tabs: 36px; --s-row: 42px;
+  --s-band: 52px; --s-strip: 52px; --s-ctl: 104px; --s-tabs: 44px; --s-row: 42px; --s-bandtext: var(--fs-body);
   --s-pad: 12px 16px; --s-song: 28px; --s-bar: 28px; --s-sect: var(--fs-cue-live); --s-remain: 56px;
   --s-text: var(--fs-body); --s-clip: var(--fs-cue-live); --s-cd: var(--fs-title); --s-cd1: 24px; --s-cdw: 116px;
   --s-ic: 30px; --s-lb: var(--fs-body); --s-go: var(--fs-title); --s-prev: 150px; --s-jump: 64px;
@@ -96,7 +96,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 
 .sv-band {
   display: flex; align-items: center; gap: var(--sp-3); min-height: var(--s-band); padding: 0 var(--sp-2) 0 var(--sp-3);
-  background: var(--bg-header); font-size: var(--s-small); font-weight: 800; letter-spacing: 0.08em; overflow: hidden;
+  background: var(--bg-header); font-size: var(--s-bandtext); font-weight: 800; letter-spacing: 0.08em; overflow: hidden;
 }
 .sv-dot { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); white-space: nowrap; }
 .sv-dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
@@ -106,20 +106,20 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-dot.unknown::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-faint); }
 .sv-dot.plain::before { display: none; }
 .sv-alarms { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); overflow: hidden; }
-.sv-alarm { flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--sp-2); height: 30px; padding: 0 var(--sp-2); white-space: nowrap; }
+.sv-alarm { flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--sp-2); height: calc(var(--s-band) - 8px); padding: 0 var(--sp-2); white-space: nowrap; }
 .sv-alarm.danger { background: var(--danger-fill); color: var(--text-hi); }
 .sv-alarm.danger i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-hi); animation: chip-blink 1s steps(2, start) infinite; }
 .sv-alarm.warn { box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
 .sv-alarm.manual { color: var(--loop); padding-right: 0; }
 .sv-alarm.manual > b { color: var(--text-on-live); background: var(--loop); padding: 4px var(--sp-2); }
 .sv-giveback {
-  height: 30px; padding: 0 var(--sp-2); background: var(--bg-control); color: var(--text-hi);
+  height: calc(var(--s-band) - 8px); padding: 0 var(--sp-2); background: var(--bg-control); color: var(--text-hi);
   font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.04em;
 }
 .sv-giveback:active { background: var(--bg-hover); }
 .sv-rec, .sv-setup {
-  flex-shrink: 0; height: 32px; padding: 0 var(--sp-3); display: inline-flex; align-items: center; gap: 6px;
-  background: var(--bg-control); color: var(--text-hi); font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.08em; white-space: nowrap;
+  flex-shrink: 0; height: var(--s-band); padding: 0 var(--sp-3); display: inline-flex; align-items: center; gap: 6px;
+  background: var(--bg-control); color: var(--text-hi); font-size: var(--s-bandtext); font-weight: 800; letter-spacing: 0.08em; white-space: nowrap;
 }
 .sv-rec { color: var(--text-dim); box-shadow: inset 0 0 0 1px var(--border-field); }
 .sv-rec .sv-rec-dot { color: var(--text-faint); }
@@ -127,12 +127,26 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-rec.armed .sv-rec-dot { color: var(--danger); }
 .sv-rec.recording, .sv-rec.stop-armed { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
 .sv-rec.recording .sv-rec-dot { color: var(--text-hi); animation: chip-blink 1s steps(2, start) infinite; }
-.sv-rec:disabled, .sv-setup:disabled { color: var(--text-faint); box-shadow: none; }
+.sv-rec:disabled, .sv-setup:disabled { color: var(--text-disabled); box-shadow: none; }
 .sv-setup:active, .sv-rec:active { background: var(--bg-hover); }
 .sv-setup.armed { background: var(--danger-fill); color: var(--text-hi); }
 /* The VIEW menu opens under its button, towards the left (the band ends at the screen edge) */
 .sv-band .dropdown { left: auto; right: 0; letter-spacing: 0; font-weight: 400; }
 .sv-band { overflow: visible; position: relative; z-index: 7; }
+/* Full screen is a tap away: outlined so it reads as an offer, not as a state */
+.sv-fs { background: transparent; box-shadow: inset 0 0 0 1px var(--text-dim); }
+/* The VIEW menu is used with a finger here: rows and buttons a thumb hits */
+.sv-band .view-menu { min-width: 340px; }
+.sv-band .view-menu-row { padding: 6px 14px; }
+.sv-band .view-menu-row > span { width: 96px; font-size: var(--fs-label); }
+.sv-band .view-menu .seg-btn { height: 40px; min-width: 64px; font-size: var(--fs-label); }
+.sv-band .view-menu-note { padding-left: 110px; }
+.sv-menu-act {
+  height: 48px; display: flex; gap: var(--sp-2); padding: 0 14px;
+  font-size: var(--fs-label); font-weight: 800; letter-spacing: 0.08em;
+}
+.sv-menu-act.sv-rec { background: transparent; box-shadow: none; }
+.sv-menu-act.armed { background: var(--danger-fill); color: var(--text-hi); }
 
 .sv-offline {
   position: absolute; left: 0; right: 0; top: var(--s-band); z-index: 6; padding: var(--sp-2) var(--sp-3);
@@ -172,7 +186,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   font-size: var(--fs-ui); font-weight: 800; letter-spacing: 0.06em;
 }
 .sv-jumps button:active { background: var(--bg-hover); }
-.sv-jumps button:disabled { background: var(--bg-track); color: var(--text-faint); }
+.sv-jumps button:disabled { background: var(--bg-track); color: var(--text-disabled); }
 .sv-secs { position: relative; overflow: hidden; background: var(--bg-well); touch-action: none; cursor: pointer; }
 .sv-strip.locked .sv-secs { cursor: default; }
 .sv-secs-fill { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--live-fill) 30%, transparent); }
@@ -209,6 +223,9 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 6px;
   padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); background: var(--bg-lane); box-shadow: inset 4px 0 0 var(--c);
 }
+/* Rows keep their height (an ellipsis box would shrink to nothing): with more moves than fit,
+   the last ones are cut at the bottom, the layer's name and clip always show */
+.sv-cell > * { flex-shrink: 0; }
 .sv-cell.empty { color: var(--text-faint); font-size: var(--fs-label); box-shadow: none; }
 .sv-cell-name { font-size: var(--s-text); font-weight: 800; letter-spacing: 0.06em; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sv-cell-name .mono { color: var(--text-dim); }
@@ -278,6 +295,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 }
 .sv-rd.done { color: var(--text-faint); }
 .sv-rd.now { background: var(--live-deep); color: var(--text-hi); font-weight: 700; }
+.sv-rd.now .sv-rd-num { color: var(--live); }
 .sv-rd.next { box-shadow: inset 3px 0 0 var(--next); }
 .sv-rd.break .sv-rd-name { font-style: italic; color: var(--text-dim); }
 .sv-rd-num { flex-shrink: 0; width: 22px; font-size: var(--fs-meta); color: var(--text-faint); }
@@ -291,18 +309,20 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   background: var(--bg-control); color: var(--text-hi); font-size: var(--s-lb); font-weight: 800; letter-spacing: 0.1em;
 }
 .sv-btn:active { background: var(--bg-hover); }
-.sv-btn:disabled { background: var(--bg-track); color: var(--text-faint); }
+.sv-btn:disabled { background: var(--bg-track); color: var(--text-disabled); }
 .sv-ic { font-size: var(--s-ic); line-height: 1; }
 .sv-lb { white-space: nowrap; }
 .sv-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-text); font-weight: 500; letter-spacing: 0; color: var(--text-dim); }
 .sv-btn.stop { color: var(--text-dim); }
+/* While it plays STOP is the one that acts: lit, outlined (stopped it stays quiet) */
+.sv-btn.stop.ready { color: var(--text-hi); box-shadow: inset 0 0 0 2px var(--text-dim); }
 .sv-btn.stop.armed, .sv-btn.prev.armed, .sv-btn.go.armed { background: var(--danger-fill); color: var(--text-hi); }
 .sv-btn.play.on { background: var(--live); color: var(--text-on-live); }
 .sv-btn.play.rec-armed { box-shadow: inset 0 0 0 2px var(--danger); }
 .sv-btn .sv-rec-dot { color: var(--danger); margin-right: 6px; }
 .sv-btn.go { background: var(--bg-header); box-shadow: inset 0 0 0 2px var(--next); color: var(--next); }
 .sv-btn.go .sv-lb { font-size: var(--s-go); }
-.sv-btn.go:disabled { box-shadow: none; background: var(--bg-track); color: var(--text-faint); }
+.sv-btn.go:disabled { box-shadow: none; background: var(--bg-track); color: var(--text-disabled); }
 .sv-btn.go.armed { box-shadow: none; }
 .sv-btn.go.armed .sv-sub { color: var(--text-hi); }
 
@@ -322,7 +342,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-phone .sv-alarms { order: 10; flex-basis: 100%; flex-wrap: wrap; }
 .sv-phone .sv-alarms:empty { display: none; }
 .sv-phone .sv-awake { display: none; }
-.sv-phone .sv-rec, .sv-phone .sv-setup { height: 28px; padding: 0 var(--sp-2); }
+.sv-phone .sv-rec, .sv-phone .sv-setup { height: 36px; padding: 0 var(--sp-2); }
 .sv-phone .sv-head { grid-template-columns: minmax(0, 1fr) auto; }
 .sv-phone .sv-head > div { padding: var(--sp-2) var(--sp-3); }
 .sv-phone .sv-pos { grid-column: 1 / -1; grid-row: 2; }
@@ -340,7 +360,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-phone .sv-sec.cur span { overflow: visible; text-overflow: clip; }
 .sv-phone .sv-jumps.left { grid-area: l; }
 .sv-phone .sv-jumps.right { grid-area: r; }
-.sv-phone .sv-jumps button { flex: 1; min-width: 0; }
+.sv-phone .sv-jumps button, .sv-phone .sv-lockcell { flex: 1; min-width: 0; }
 .sv-phone-layers { display: flex; flex-direction: column; gap: 1px; background: var(--bg-gutter); }
 .sv-pl {
   display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--bg-lane);
@@ -365,3 +385,13 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .show-main-row > * { grid-area: auto; min-width: 0; min-height: 0; }
 .show-main > .sv-strip { grid-area: auto; }
 .show-main-row .show-column { width: auto; }
+
+/* A clip whose slot is empty in Arena (missing.ts): it fires nothing */
+.sv-gone {
+  display: inline-block; margin-right: var(--sp-2); padding: 1px 5px; vertical-align: 1px;
+  background: var(--danger-fill); color: var(--text-hi); font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.06em;
+}
+.sv-cell-clip.gone, .sv-pl-clip.gone { color: var(--danger); }
+
+/* An LTC timeline in SHOW mode, stopped: it waits for its timecode (the band says if none comes) */
+.sv-wait { color: var(--next); font-size: var(--s-small); font-weight: 800; letter-spacing: 0.06em; margin-bottom: 2px; }

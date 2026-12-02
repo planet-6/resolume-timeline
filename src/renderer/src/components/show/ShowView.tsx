@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { frameStore, useFrame, useFrameEvery } from '../../frameStore'
 import type { Show } from '../../../../shared/show'
 import type { RundownEntry } from '../../../../shared/concert'
+import { songCount, songNumber } from '../../../../shared/concert'
 import type { LaneStatusMap } from '../../laneStatus'
 import type { Alarm, ArenaRecState } from '../../alarms'
 import { framesToSmpte, smpteToFrames } from '../timeUtils'
@@ -11,8 +12,11 @@ import {
   sampleAt, laneValue, moveText, type ShowModel, type ShowEvent, type ShowLayer,
 } from '../../showModel'
 import { Radar } from './Radar'
-import { useMedia, useShowSize } from './view'
+import { SHOW_ONLY, useMedia, useShowSize } from './view'
 import { ViewMenu } from '../ViewMenu'
+import { FULLSCREEN_SUPPORTED, enterFullscreen, useFullscreen, useShowDevice } from '../../fullscreen'
+import type { Awake } from '../../wakeLock'
+import { MissingCues } from '../../missing'
 
 // Show view: what an operator needs at showtime, readable from two metres, on a tablet, a phone
 // or the computer (VIEW › Show view). Where in the song you are (bar, section, time to end), what
@@ -47,7 +51,7 @@ interface Props {
   arenaRec: ArenaRecState
   alarms: Alarm[]
   manual: { id: string; name: string }[]
-  awake: boolean                // the screen is held on (tablet / phone on the LAN link)
+  awake: Awake                  // how the screen is held on (tablet / phone on the LAN link)
   laneStatus: LaneStatusMap     // lane ranges, for values in real units
   onPlay: () => void
   onStop: () => void
@@ -100,6 +104,9 @@ export function ShowView(p: Props) {
   // As many as fit: rows that don't fit whole are hidden by the list itself
   const events = big ? 12 : 9
 
+  // A tablet or phone: full screen from a tap, Back stays here
+  useShowDevice(SHOW_ONLY)
+
   // Phones scroll and zoom the page on drags and double taps: not on this one
   useEffect(() => {
     document.documentElement.classList.add('show-view')
@@ -111,8 +118,8 @@ export function ShowView(p: Props) {
     <div className={`sv sv-${layout} size-${size}${big ? ' big' : ''}${huge ? ' huge' : ''}${p.showMode ? ' show-mode' : ''}${off ? ' offline' : ''}`}>
       <Band {...p} off={off} locked={locked} phone={layout === 'phone'} />
       {off && <div className="sv-offline">No connection to the app — reconnecting…</div>}
-      <Head entry={entry} next={next} idx={idx} count={p.rundown.length} fps={p.fps} tempo={p.tempo}
-        offsetFrames={p.offsetFrames} endFrame={p.endFrame} model={isBreak ? EMPTY_MODEL : model} playing={p.playing && !off} />
+      <Head rundown={p.rundown} entry={entry} next={next} idx={idx} count={songCount(p.rundown)} fps={p.fps} tempo={p.tempo}
+        offsetFrames={p.offsetFrames} endFrame={p.endFrame} model={isBreak ? EMPTY_MODEL : model} playing={p.playing && !off} showMode={p.showMode} />
       {isBreak
         ? <BreakStrip entry={entry} />
         : <SectionStrip fps={p.fps} endFrame={p.endFrame} model={model} tempo={p.tempo} locked={locked} disabled={off}
@@ -152,8 +159,13 @@ function useEngineLink(): boolean {
 
 function Band(p: Props & { off: boolean; locked: boolean; phone: boolean }) {
   const recording = p.arenaRec.state !== 'idle'
+  const full = useFullscreen()
   // Arena recording has its own button here; the band lists what needs attention
   const alarms = p.alarms.filter(a => a.level !== 'rec')
+  const rec = (menu: boolean) => (
+    <RecButton rec={p.arenaRec} fps={p.fps} stopArmed={p.stopArmed && recording} menu={menu}
+      disabled={p.off || (p.locked && !recording)} onToggle={() => { buzz(); p.onToggleArenaRec() }} />
+  )
   return (
     <header className="sv-band">
       <span className={`sv-dot engine ${p.off ? 'bad' : 'ok'}`}>{p.off ? 'NO LINK' : 'ENGINE'}</span>
@@ -161,7 +173,9 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean }) {
       <span className={`sv-dot ${p.off ? 'unknown' : p.resolumeConnected ? 'ok' : 'bad'}`}>RESOLUME</span>
       <span className={`sv-dot ${p.clockOk === null ? 'plain' : p.clockOk ? 'ok' : 'bad'}`}>{p.clockLabel}</span>
       {p.showMode && <span className="chip on-live">SHOW</span>}
-      {p.awake && <span className="sv-dot ok sv-awake" title="The screen stays on while this page is open">AWAKE</span>}
+      {p.awake === 'lock' && <span className="sv-dot ok sv-awake" title="The screen stays on while this page is open">AWAKE</span>}
+      {p.awake === 'video' && <span className="sv-dot unknown sv-awake"
+        title="The screen is kept on by a hidden video, which not every browser honours: set the tablet's screen timeout to its longest, or open the show view over USB (localhost)">AWAKE?</span>}
       <div className="sv-alarms" role="alert">
         {alarms.map(a => a.id === 'manual' ? (
           <span key={a.id} className="sv-alarm manual" title={`${a.detail}: moved in Resolume, so their automation is paused`}>
@@ -177,23 +191,29 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean }) {
           <span key={a.id} className={`sv-alarm ${a.level}`} title={a.detail}>{a.level === 'danger' && <i />}<b>{a.title}</b></span>
         ))}
       </div>
-      {/* Rarely used and must not be hit by accident: up here, away from the thumb */}
-      <RecButton rec={p.arenaRec} fps={p.fps} stopArmed={p.stopArmed && recording}
-        disabled={p.off || (p.locked && !recording)} onToggle={() => { buzz(); p.onToggleArenaRec() }} />
-      {/* This device only: Tablet / Desktop style, scale (SHOW mode stays on for everyone) */}
-      <ViewMenu showMode={p.showMode} playing={p.playing} className="sv-setup" label="VIEW" />
-      {/* A phone has only this view: no editor to go to */}
-      {!p.phone && (
-        <button className={`sv-setup${p.setupArmed ? ' armed' : ''}`} disabled={p.off} onClick={() => { buzz(); p.onSetup() }}
-          title="Leave SHOW mode: the editor (timeline, lanes, clips). SHOW comes back here (VIEW › Show view: Tablet).">
-          {p.setupArmed ? 'AGAIN' : 'SETUP'}</button>
+      {/* Only a tap away from going full screen: after a reload, or when Android took it away */}
+      {SHOW_ONLY && FULLSCREEN_SUPPORTED && !full && (
+        <button className="sv-setup sv-fs" onClick={() => enterFullscreen()} title="Hide the browser and the status bar">⛶ FULL SCREEN</button>
       )}
+      {/* Arena recording out in the band only while it is armed or runs (its state and its stop) */}
+      {(p.arenaRec.armed || recording) && rec(false)}
+      {/* This device only: full screen, sizes; and what is rarely used and must not be hit by
+          accident: recording in Arena, leaving SHOW mode (SHOW mode stays on for everyone) */}
+      <ViewMenu showMode={p.showMode} playing={p.playing} className="sv-setup" label="VIEW">
+        {!(p.arenaRec.armed || recording) && rec(true)}
+        {/* A tablet or phone has only this view: no editor to go to */}
+        {!SHOW_ONLY && (
+          <button className={`dropdown-item sv-menu-act${p.setupArmed ? ' armed' : ''}`} disabled={p.off} onClick={() => { buzz(); p.onSetup() }}
+            title="Leave SHOW mode: the editor (timeline, lanes, clips). SHOW comes back here (Show view: Tablet).">
+            {p.setupArmed ? 'AGAIN · leave SHOW mode' : 'SETUP · the editor'}</button>
+        )}
+      </ViewMenu>
     </header>
   )
 }
 
-function RecButton({ rec, fps, stopArmed, disabled, onToggle }: {
-  rec: ArenaRecState; fps: number; stopArmed: boolean; disabled: boolean; onToggle: () => void
+function RecButton({ rec, fps, stopArmed, disabled, menu, onToggle }: {
+  rec: ArenaRecState; fps: number; stopArmed: boolean; disabled: boolean; menu: boolean; onToggle: () => void
 }) {
   const frame = useFrameEvery(250)
   // "ARENA" drops out on a phone (sv-long), the rest must fit beside the status dots
@@ -202,7 +222,7 @@ function RecButton({ rec, fps, stopArmed, disabled, onToggle }: {
     : rec.state === 'starting' ? 'STARTING…'
     : rec.armed ? 'REC ARMED' : <>REC<span className="sv-long"> ARENA</span></>
   return (
-    <button className={`sv-rec ${rec.armed ? 'armed' : ''} ${rec.state !== 'idle' ? 'recording' : ''} ${stopArmed ? 'stop-armed' : ''}`}
+    <button className={`${menu ? 'dropdown-item sv-menu-act ' : ''}sv-rec ${rec.armed ? 'armed' : ''} ${rec.state !== 'idle' ? 'recording' : ''} ${stopArmed ? 'stop-armed' : ''}`}
       disabled={disabled} onClick={onToggle} title={rec.error ?? (rec.armed ? 'The next Play records from the timeline start until its end' : 'Record the output in Arena')}>
       <span className="sv-rec-dot">●</span>{label}
     </button>
@@ -211,12 +231,15 @@ function RecButton({ rec, fps, stopArmed, disabled, onToggle }: {
 
 // ── Head: song, position, time to end ───────────────────────────────────────
 
-function Head({ entry, next, idx, count, fps, tempo, offsetFrames, endFrame, model, playing }: {
-  entry: RundownEntry | undefined; next: RundownEntry | null; idx: number; count: number; fps: number; tempo: Tempo | null
-  offsetFrames: number; endFrame: number; model: ShowModel; playing: boolean
+function Head({ rundown, entry, next, idx, count, fps, tempo, offsetFrames, endFrame, model, playing, showMode }: {
+  rundown: RundownEntry[]; entry: RundownEntry | undefined; next: RundownEntry | null; idx: number; count: number; fps: number; tempo: Tempo | null
+  offsetFrames: number; endFrame: number; model: ShowModel; playing: boolean; showMode: boolean
 }) {
   const frame = useFrame()
   const isBreak = entry?.type === 'break'
+  const src = entry?.type === 'show' ? entry.show.clock.source : 'internal'
+  const ltc = src === 'ltc-b' ? 'LTC B' : src === 'ltc-a' || src === 'ltc' ? 'LTC A' : null
+  const start = entry?.type === 'show' ? entry.show.clock.offset || '00:00:00:00' : ''
   const remaining = Math.max(0, endFrame - frame)
   const rs = remaining / fps
   // Warning colours only while it runs: a short timeline that is stopped is no emergency
@@ -231,7 +254,7 @@ function Head({ entry, next, idx, count, fps, tempo, offsetFrames, endFrame, mod
           {/* Mint only while it is on air, as on the editor's rundown cards */}
           <span className={`chip sv-tag${playing ? ' live' : ''}`}>NOW</span>
           <span className="sv-song">{entryName(entry)}</span>
-          <span className="sv-count mono">{String(idx + 1).padStart(2, '0')}/{String(count).padStart(2, '0')}</span>
+          <span className="sv-count mono">{entry?.type === 'show' ? `${songNumber(rundown, idx)}/${String(count).padStart(2, '0')}` : 'BREAK'}</span>
         </div>
         <div className="sv-next-row">
           <span className="chip next sv-tag">NEXT</span>
@@ -245,6 +268,8 @@ function Head({ entry, next, idx, count, fps, tempo, offsetFrames, endFrame, mod
         </div>
       ) : (
         <div className="sv-pos">
+          {/* An LTC timeline in SHOW mode doesn't stop: it waits for its timecode */}
+          {!playing && showMode && ltc && <div className="sv-wait mono">◷ WAITS FOR {ltc} · {start}</div>}
           <div className="sv-pos-row">
             <span className={`sv-bar mono ${playing ? 'running' : ''}`}>{tempo ? `BAR ${formatBarBeat(frameToBarBeat(frame, tempo), 2)}` : tc}</span>
             {tempo && <span className="sv-tc mono">{tc}</span>}
@@ -350,7 +375,8 @@ export function SectionStrip({ fps, endFrame, model, tempo, locked, disabled, on
           if (f !== drag) { setDrag(f); send(f) }
         }}
         onPointerUp={e => { if (drag == null) return; send(frameAt(e.clientX), true); setDrag(null) }}
-        onPointerCancel={() => setDrag(null)}
+        // Taken away (a system gesture): the playhead stays where the last sent position put it
+        onPointerCancel={() => { clearTimeout(sendRef.current.timer); setDrag(null) }}
       >
         <div className="sv-secs-fill" style={{ width: pct(shown) }} />
         {model.sections.map(s => {
@@ -378,8 +404,9 @@ export function SectionStrip({ fps, endFrame, model, tempo, locked, disabled, on
 }
 
 // During a break the strip carries its notes (what to do before the next song)
-function BreakStrip({ entry }: { entry: RundownEntry | undefined }) {
-  const notes = entry?.type === 'break' ? entry.notes.trim() : ''
+export function BreakStrip({ entry }: { entry: RundownEntry | undefined }) {
+  // One line in the strip: the note's lines with a dot between them
+  const notes = entry?.type === 'break' ? entry.notes.trim().split(/\s*\n+\s*/).join(' · ') : ''
   return (
     <section className="sv-strip break">
       <div className={`sv-break-note${notes ? '' : ' none'}`}>{notes || 'No notes for this break · GO starts the next song from its beginning'}</div>
@@ -414,6 +441,8 @@ function LayerCell({ layer, frame, fps, tempo, laneStatus }: {
   layer: ShowLayer; frame: number; fps: number; tempo: Tempo | null; laneStatus: LaneStatusMap
 }) {
   const clip = clipAtFrame(layer, frame)
+  const missing = useContext(MissingCues)
+  const gone = !!clip && missing.has(clip.id)
   const moving = layer.lanes.flatMap(lane => { const m = moveAt(lane, frame); return m ? [{ lane, m }] : [] })
   const strobing = layer.lanes.flatMap(lane => { const r = runAt(lane, frame); return r ? [{ lane, r }] : [] })
   // Nothing moving: the layer's next move, so a quiet layer still says what it waits for
@@ -423,7 +452,9 @@ function LayerCell({ layer, frame, fps, tempo, laneStatus }: {
   return (
     <div className="sv-cell" style={{ ['--c' as any]: layer.color ?? 'var(--bg-splitter)' }}>
       <div className="sv-cell-name"><span className="mono">{layer.tag}</span> {layer.name}</div>
-      {layer.clips.length > 0 && <div className={`sv-cell-clip${clip ? '' : ' none'}`}>{clip ? `▶ ${clip.name}` : 'no clip'}</div>}
+      {layer.clips.length > 0 && <div className={`sv-cell-clip${clip ? '' : ' none'}${gone ? ' gone' : ''}`}>
+        {/* The tag first: the name is the part that gives way to an ellipsis */}
+        {clip ? <>{gone ? <b className="sv-gone">EMPTY SLOT</b> : '▶ '}{clip.name}</> : 'no clip'}</div>}
       {moving.map(({ lane, m }) => {
         const now = sampleAt(lane, frame)
         const v = inSpan(lane, now?.value ?? 0)   // the bar spans what the lane uses
@@ -453,6 +484,7 @@ function LayerCell({ layer, frame, fps, tempo, laneStatus }: {
 /** Phone: one line per layer — the clip on air and what moves (no room for the radar). */
 function PhoneLayers({ model, laneStatus, fixedFrame }: { model: ShowModel; laneStatus: LaneStatusMap; fixedFrame?: number }) {
   const frame = useShownFrame(fixedFrame)
+  const gone = useContext(MissingCues)
   return (
     <section className="sv-phone-layers" aria-label="Layers now">
       {model.layers.map(L => {
@@ -461,7 +493,8 @@ function PhoneLayers({ model, laneStatus, fixedFrame }: { model: ShowModel; lane
         return (
           <div key={L.id} className="sv-pl" style={{ ['--c' as any]: L.color ?? 'var(--bg-splitter)' }}>
             <b className="mono">{L.tag}</b>
-            <span className={`sv-pl-clip${clip ? '' : ' none'}`}>{clip ? clip.name : L.clips.length ? 'no clip' : L.name}</span>
+            <span className={`sv-pl-clip${clip ? '' : ' none'}${clip && gone.has(clip.id) ? ' gone' : ''}`}>
+              {clip && gone.has(clip.id) && <b className="sv-gone">EMPTY</b>}{clip ? clip.name : L.clips.length ? 'no clip' : L.name}</span>
             {moving.length > 0 && <span className="sv-pl-mv">{moving.map(lane => {
               const s = sampleAt(lane, frame)
               return `${lane.name} ${s ? laneValue(lane, laneStatus, s.value, s.option) : ''}`
@@ -480,6 +513,7 @@ export function Coming({ model, tempo, fps, laneStatus, max, fixedFrame }: {
   model: ShowModel; tempo: Tempo | null; fps: number; laneStatus: LaneStatusMap; max: number; fixedFrame?: number
 }) {
   const frame = useShownFrame(fixedFrame)
+  const gone = useContext(MissingCues)
   // What happens on this very frame is done: the list starts after it
   const groups: { frame: number; items: ShowEvent[] }[] = []
   for (let i = eventAtOrAfter(model.events, frame + 1); i < model.events.length && groups.length <= max; i++) {
@@ -499,7 +533,7 @@ export function Coming({ model, tempo, fps, laneStatus, max, fixedFrame }: {
           <div key={g.frame} className={`sv-ev${i === 0 ? ' first' : ''}${soon ? ' imminent' : ''}`}>
             <div className="sv-cd mono">{countdown(d, tempo, fps)}{tempo && <small>{seconds(d, fps)}</small>}</div>
             <div className="sv-its">
-              {(g.items.length > 4 ? g.items.slice(0, 3) : g.items).map((ev, k) => <div key={k} className={`sv-it${ev.kind === 'section' ? ' sec' : ''}`}>{eventText(ev, laneStatus)}</div>)}
+              {(g.items.length > 4 ? g.items.slice(0, 3) : g.items).map((ev, k) => <div key={k} className={`sv-it${ev.kind === 'section' ? ' sec' : ''}`}>{eventText(ev, laneStatus, gone)}</div>)}
               {g.items.length > 4 && <div className="sv-it more">+{g.items.length - 3} more</div>}
             </div>
           </div>
@@ -519,11 +553,12 @@ function SectionName({ name }: { name: string }) {
 // Within one moment: the section, then what moves, then the clips
 export const ORDER: Record<ShowEvent['kind'], number> = { section: 0, move: 1, steps: 1, clip: 2, clear: 3 }
 
-export function eventText(ev: ShowEvent, laneStatus: LaneStatusMap): ReactNode {
+export function eventText(ev: ShowEvent, laneStatus: LaneStatusMap, gone?: ReadonlySet<string>): ReactNode {
   if (ev.kind === 'section') return <span className="sv-it-text" style={{ color: ev.marker.color }}>◆ {ev.marker.name || 'Marker'}</span>
   const ly = <span className="sv-ly mono">{ev.layer.tag}</span>
+  const empty = ev.kind === 'clip' && gone?.has(ev.cueId) ? <b className="sv-gone">EMPTY SLOT</b> : null
   const text = ev.kind === 'clip'
-    ? ev.from ? <>{ev.from === ev.name ? '↻ ' : `${ev.from} → `}<b>{ev.name}</b></> : <>▶ <b>{ev.name}</b></>
+    ? ev.from ? <>{ev.from === ev.name ? '↻ ' : `${ev.from} → `}{empty}<b>{ev.name}</b></> : <>{empty ?? '▶ '}<b>{ev.name}</b></>
     : ev.kind === 'clear' ? <>■ <b>{ev.name}</b> out</>
     : ev.kind === 'steps' ? <><b>{ev.lane.name}</b> ×{ev.count} steps</>
     : (() => {
@@ -541,7 +576,7 @@ function RundownList({ rundown, idx }: { rundown: RundownEntry[]; idx: number })
       {rundown.map((e, i) => (
         <div key={e.id} ref={i === idx ? nowRef : undefined}
           className={`sv-rd${i === idx ? ' now' : ''}${i === idx + 1 ? ' next' : ''}${e.type === 'break' ? ' break' : ''}${i < idx ? ' done' : ''}`}>
-          <span className="sv-rd-num mono">{String(i + 1).padStart(2, '0')}</span>
+          <span className="sv-rd-num mono">{songNumber(rundown, i)}</span>
           <span className="sv-rd-name">{entryName(e)}</span>
           {i === idx && <span className="chip live sv-tag">NOW</span>}
           {i === idx + 1 && <span className="chip next sv-tag">NEXT</span>}
@@ -563,7 +598,7 @@ function Controls(p: Props & { prev: RundownEntry | null; next: RundownEntry | n
         aria-label={p.prev ? `Previous: ${entryName(p.prev)}` : 'No previous timeline'}>
         <span className="sv-ic">←</span><span className="sv-lb">{prevArmed ? 'AGAIN' : 'BACK'}</span>
       </button>
-      <button className={`sv-btn stop ${p.stopArmed ? 'armed' : ''}`} disabled={p.off} onClick={() => { buzz(); p.onStop() }}>
+      <button className={`sv-btn stop ${p.stopArmed ? 'armed' : p.playing ? 'ready' : ''}`} disabled={p.off} onClick={() => { buzz(); p.onStop() }}>
         <span className="sv-ic">■</span><span className="sv-lb">{p.stopArmed ? 'AGAIN TO STOP' : 'STOP'}</span>
       </button>
       {/* Only STOP stops: a second "did it register?" tap on PLAY must not end the show */}

@@ -75,3 +75,14 @@ export function isValidRundown(rundown: unknown): rundown is RundownEntry[] {
   return Array.isArray(rundown) && rundown.length > 0 && rundown.every((e: any) =>
     e && typeof e.id === 'string' && (e.type === 'break' || (e.type === 'show' && isValidShow(e.show))))
 }
+
+/** Song number of a rundown entry, as the band counts: timelines 01, 02, 03…, breaks none ('—').
+ *  Counting breaks made "load 03" mean the second song. */
+export function songNumber(rundown: RundownEntry[], idx: number): string {
+  if (rundown[idx]?.type !== 'show') return '—'
+  let n = 0
+  for (let i = 0; i <= idx; i++) if (rundown[i].type === 'show') n++
+  return String(n).padStart(2, '0')
+}
+
+export const songCount = (rundown: RundownEntry[]) => rundown.filter(e => e.type === 'show').length

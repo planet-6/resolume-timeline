@@ -25,12 +25,12 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 .mini-transport { flex-shrink: 0; display: flex; gap: 1px; }
 .mini-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--bg-control); color: var(--text-hi); font-weight: 800; }
 .mini-btn:active { background: var(--bg-hover); }
-.mini-btn:disabled { background: var(--bg-track); color: var(--text-faint); }
+.mini-btn:disabled { background: var(--bg-track); color: var(--text-disabled); }
 .mini-btn.stop { color: var(--text-dim); }
 .mini-btn.play.on { background: var(--live); color: var(--text-on-live); }
 .mini-btn.armed { background: var(--danger-fill); color: var(--text-hi); letter-spacing: 0.06em; }
 .mini-btn.go { background: var(--bg-header); box-shadow: inset 0 0 0 2px var(--next); color: var(--next); min-width: 0; }
-.mini-btn.go:disabled { box-shadow: none; background: var(--bg-track); color: var(--text-faint); }
+.mini-btn.go:disabled { box-shadow: none; background: var(--bg-track); color: var(--text-disabled); }
 .mini-btn.go.armed { box-shadow: none; }
 .mini-go-lb { font-weight: 800; letter-spacing: 0.1em; }
 .mini-go-sub { max-width: 100%; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--text-dim); }
@@ -40,11 +40,11 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 .mini-song, .mini-next, .mini-it { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mini-song b { color: var(--text-hi); }
 .mini-next { color: var(--text-dim); }
-.mini-tag { display: inline-block; margin-right: 0.4em; padding: 0 0.35em; font-size: max(9px, 0.62em); font-weight: 800; letter-spacing: 0.08em; vertical-align: 0.15em; background: var(--bg-control); color: var(--text-dim); }
+.mini-tag { display: inline-block; margin-right: 0.4em; padding: 0 0.35em; font-size: max(11px, 0.62em); font-weight: 800; letter-spacing: 0.08em; vertical-align: 0.15em; background: var(--bg-control); color: var(--text-dim); }
 .mini-tag.live { background: var(--live-deep); color: var(--live); }
 .mini-tag.next { background: transparent; box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
 .mini-bar { font-weight: 800; color: var(--text-hi); white-space: nowrap; }
-.mini-bar small { margin-left: 0.5em; font-size: max(9px, 0.45em); font-weight: 400; color: var(--text-dim); }
+.mini-bar small { margin-left: 0.5em; font-size: max(11px, 0.45em); font-weight: 400; color: var(--text-dim); }
 .mini-tc { color: var(--text-dim); white-space: nowrap; }
 /* Section: this one on the left, the next one and its countdown on the right, how far into this one */
 .mini-sec-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.8em; min-width: 0; }
@@ -90,7 +90,7 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 .mini-h .mini-next { font-size: 0.75em; }
 .mini-h .mini-pos { flex: 0 0 auto; padding: 0 max(8px, calc(12 * var(--u))); gap: 0.15em; }
 .mini-h .mini-bar { font-size: max(14px, calc(30 * var(--u))); }
-.mini-h .mini-tc { font-size: max(9px, calc(13 * var(--u))); }
+.mini-h .mini-tc { font-size: max(11px, calc(13 * var(--u))); }
 .mini-h .mini-section { flex: 1.4 1 auto; min-width: calc(250 * var(--u)); padding: 0 max(8px, calc(12 * var(--u))); font-size: max(11px, calc(18 * var(--u))); }
 .mini-h .mini-sec-next b { font-size: 1.1em; }
 .mini-h .mini-remain { flex: 0 0 auto; min-width: calc(150 * var(--u));   /* "END" doesn't shift the strip */ padding: 0 max(8px, calc(12 * var(--u))); }
@@ -100,7 +100,7 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 .mini-h .mini-btn.go { width: max(90px, calc(170 * var(--u))); }
 .mini-h .mini-rundown .mini-btn.back { width: max(36px, calc(60 * var(--u))); }
 .mini-h .mini-go-lb { font-size: max(14px, calc(26 * var(--u))); }
-.mini-h .mini-go-sub { font-size: max(10px, calc(13 * var(--u))); }
+.mini-h .mini-go-sub { font-size: max(11px, calc(13 * var(--u))); }
 /* Measured: transport, bar, section, time, back + GO need about 11 × the height; the next event
    2.3 more, NOW / NEXT 2.6 more (a little spare for longer names) */
 @container (max-aspect-ratio: 170 / 10) { .mini-h .mini-songs { display: none; } }
@@ -118,7 +118,7 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 .mini-v .mini-song { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .mini-v .mini-pos { flex: 0 0 auto; padding: calc(5 * var(--v)) calc(6 * var(--v)) calc(2 * var(--v)); gap: 0.2em; }
 .mini-v .mini-bar { font-size: max(15px, calc(12 * var(--v))); }
-.mini-v .mini-tc { font-size: max(9px, calc(5 * var(--v))); }
+.mini-v .mini-tc { font-size: max(11px, calc(5 * var(--v))); }
 /* The column has no room beside: this section, then the next one under it */
 .mini-v .mini-section { flex: 0 0 auto; padding: calc(3 * var(--v)) calc(6 * var(--v)) calc(4 * var(--v)); font-size: max(11px, calc(7 * var(--v))); }
 .mini-v .mini-sec-row { flex-direction: column; align-items: stretch; gap: 0.2em; }
@@ -139,7 +139,7 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 .mini-v .mini-rundown .mini-btn.back { flex: 0 0 30%; font-size: max(14px, calc(10 * var(--v))); }
 .mini-v .mini-btn.go { flex: 1; }
 .mini-v .mini-go-lb { font-size: max(16px, calc(11 * var(--v))); }
-.mini-v .mini-go-sub { font-size: max(10px, calc(5.5 * var(--v))); }
+.mini-v .mini-go-sub { font-size: max(11px, calc(5.5 * var(--v))); }
 /* The column's order: grip, songs, bar, section, time, coming, transport, back + GO */
 .mini-v .mini-grip { order: 0; } .mini-v .mini-songs { order: 1; } .mini-v .mini-pos { order: 2; }
 .mini-v .mini-section { order: 3; } .mini-v .mini-remain { order: 4; } .mini-v .mini-coming { order: 5; }

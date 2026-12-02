@@ -51,6 +51,8 @@ export interface AudioTrack {
   gain: number       // 0..1 (effective range 0..2)
   color: string
   startOffset: string  // SMPTE when audio starts in timeline
+  duration?: number    // s, the file's length when the app window last loaded it: views without the
+                       // audio (tablets, the mini window) end the timeline with it too
 }
 
 export interface Marker {

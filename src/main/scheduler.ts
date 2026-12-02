@@ -315,6 +315,18 @@ export class Scheduler {
     })
   }
 
+  // The cue's clip: by its id, else the clip in its slot. Arena gives every clip a new id when it
+  // loads the composition again; OSC connects by slot, so without this the clip went on air
+  // unpaused (stopped timeline, clip looping in Arena) and nothing could position it
+  private async clipJsonOf(layer: number, cue: ClipCue): Promise<any> {
+    const byId = await this.rest.getJson(`/composition/clips/by-id/${cue.clipId}`)
+    // An old id can still answer as an empty slot (of another deck): not the cue's clip
+    if (byId?.transport?.position && rv(byId.connected, '') !== 'Empty') return byId
+    const deck = this.deckIndexOf(cue)
+    if (deck && deck !== this.shownDeck) return null   // the slot shows another deck's clip
+    return this.rest.getJson(`/composition/layers/${layer}/clips/${cue.clipIndex}`)
+  }
+
   // Until the slot reports the expected clip (deck loaded), at most 400 ms
   private async waitForSlot(layer: number, slot: number, clipId: number) {
     const t0 = Date.now()
@@ -405,7 +417,7 @@ export class Scheduler {
   private async syncClip(layer: number, cue: ClipCue, check = false, connectMs?: number) {
     if (!this.show || this.activeCue.get(layer) !== cue.id) return   // another clip took the layer
     const t0 = this.transport.exactFrame()
-    const c = await this.rest.getJson(`/composition/clips/by-id/${cue.clipId}`)
+    const c = await this.clipJsonOf(layer, cue)
     const pos = c?.transport?.position, dirP = c?.transport?.controls?.playdirection
     if (connectMs !== undefined && (!pos || !dirP)) { this.osc.connectClip(layer, cue.clipIndex, connectMs); return }
     if (!pos || !dirP || this.activeCue.get(layer) !== cue.id) return
@@ -510,7 +522,8 @@ export class Scheduler {
       if (this.linkPending.get(layer)?.connectMs !== undefined || this.linkRunning.has(layer)) continue
       const deck = this.deckIndexOf(cue)
       if (deck && deck !== this.shownDeck) continue
-      const clip = layers[layer - 1]?.clips?.find(c => c.id === cue.clipId)
+      const clips = layers[layer - 1]?.clips
+      const clip = clips?.find(c => c.id === cue.clipId) ?? clips?.[cue.clipIndex - 1]   // id gone: its slot
       const state = String(rv(clip?.connected as any, ''))
       if (!state.startsWith('Connected')) { this.activeCue.delete(layer); this.restoreLayer(layer) }
     }

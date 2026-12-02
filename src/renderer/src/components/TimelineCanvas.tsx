@@ -33,6 +33,7 @@ const CLIP_TITLE_H = 16
 const RESIZE_HANDLE_W = TOUCH ? 18 : 10   // touch: finger-sized hit zones (here and below)
 const AUTO_RESIZE_ZONE = TOUCH ? 12 : 6   // px at bottom of auto lane to start resize
 const TRACKS_TOP = RULER_H + AUDIO_LANE_H
+const STICKY_H = 24   // the sticky layer band (LaneHeaders draws the same height)
 const KF_R = 4                  // keyframe glyph: 8px, 10px on hover
 const KF_HIT = TOUCH ? 14 : 6    // half of the 12px (touch 28px) keyframe hit area
 const MAX_CHOICE_BANDS = 12     // more options than this: no band separators
@@ -330,6 +331,8 @@ interface Props {
   // lane id → Resolume's current value (normalized 0..1), only while the operator overrides the lane
   overrides: Record<string, number>
   decks: DeckInfo[]            // Resolume decks; cues show which deck they fire from
+  missingCues: ReadonlySet<string>   // cues whose slot is empty in Arena (missing.ts): drawn as such
+  tcOffset: number             // frames: the timeline's start TC; menus show the clock's TC beside the position
   onScrollY: (delta: number) => void
   onScrollYTo: (y: number) => void      // touch pan / scrollbar: an exact position (1:1 with the finger)
   onScrollFrame: (f: number) => void
@@ -355,7 +358,7 @@ interface Props {
   onDeleteKeyframe: (trackIdx: number, autoIdx: number, kfIdx: number) => void
   // Batch edits, applied atomically. Indices refer to the lanes BEFORE the call; updates
   // are applied by index, then each touched lane is re-sorted once (stable) by time.
-  onUpdateKeyframes: (items: KeyframeUpdate[]) => void
+  onUpdateKeyframes: (items: KeyframeUpdate[], revert?: boolean) => void
   onDeleteKeyframes: (items: KeyframeRef[]) => void
   // Clip right-click automation templates: opacity fade on the cue's clip, copy / paste of
   // every lane bound to the cue. clipFadeUnavailable → reason the fade can't be made, or null.
@@ -379,7 +382,7 @@ interface ClipColorPicker { x: number; y: number; trackIdx: number; cueIdx: numb
 export function TimelineCanvas({
   tracks: tracksProp, markers, fps, tempo, rulerMode: rulerModeProp, snap, lockEnvelopes, playing, pxPerFrame, scrollFrame, draggingClip,
   autoLaneHeights, layerRowHeights, audioTrack, audioDuration, waveformInfo,
-  scrollY, readOnly, laneStatus, overrides, decks, onScrollY, onScrollYTo, onScrollFrame, onSeek, onZoom, onSelectCue,
+  scrollY, readOnly, laneStatus, overrides, decks, missingCues, tcOffset, onScrollY, onScrollYTo, onScrollFrame, onSeek, onZoom, onSelectCue,
   onDropClip, placing, onPlaced, onUndo, canUndo, canRedo, onScaleRows, onUpdateCue, onEditTracks, historyTick, onAddKeyframe, onUpdateKeyframe, onDeleteKeyframe,
   onUpdateKeyframes, onDeleteKeyframes,
   onClipFade, onCrossfade, transitionSecs, clipFadeUnavailable, onCopyClipAutomation, onPasteClipAutomation, canPasteClipAutomation, laneClipboard, onPasteLaneOnCue, pasteLaneUnavailable, onSetDownbeat, onSetMarkers,
@@ -402,6 +405,10 @@ export function TimelineCanvas({
   // Every menu here (key, clip, ruler, marker) closes on Escape and on a press anywhere outside
   // it, and that press does nothing else (it could land on the transport)
   const menusRef = useRef<HTMLDivElement>(null)
+  // The keyframe menu's 21 Resolume curves: folded under "More" unless one of them is in use
+  const [kfFamOpen, setKfFamOpen] = useState(false)
+  // The keyframe menu's curves as it opened (Cancel puts them back)
+  const kfMenuOrig = useRef<{ menu: unknown; keys: { h: KfHit; ease: Keyframe['ease'] }[] } | null>(null)
   const closeMenus = useCallback(() => { setContextMenu(null); setClipColorPicker(null); setRulerMenu(null); setMarkerMenu(null) }, [])
   useDismiss(!!(contextMenu || clipColorPicker || rulerMenu || markerMenu), menusRef, closeMenus)
   const markerDragRef = useRef<{ id: string; moved: boolean } | null>(null)
@@ -730,11 +737,17 @@ export function TimelineCanvas({
 
       // Display range (real units) at the left edge
       if (kind === 'range') {
-        ctx.font = `11px ${T.fontUi}`; ctx.fillStyle = T.textDim
+        // On a plate, so a curve or key under them doesn't cross the numbers
+        ctx.font = `11px ${T.fontUi}`
+        const hiTxt = formatValue('range', 1, range, undefined, range.suffix), loTxt = formatValue('range', 0, range, undefined, range.suffix)
+        ctx.fillStyle = rgba(T.laneChild, 0.85)
+        ctx.fillRect(6, lane.y + 1, ctx.measureText(hiTxt).width + 4, 13)
+        ctx.fillRect(6, lane.y + lane.h - 18, ctx.measureText(loTxt).width + 4, 13)
+        ctx.fillStyle = T.textDim
         ctx.textBaseline = 'top'
-        ctx.fillText(formatValue('range', 1, range, undefined, range.suffix), 8, lane.y + 2)
+        ctx.fillText(hiTxt, 8, lane.y + 2)
         ctx.textBaseline = 'bottom'
-        ctx.fillText(formatValue('range', 0, range, undefined, range.suffix), 8, lane.y + lane.h - 3)
+        ctx.fillText(loTxt, 8, lane.y + lane.h - 5)
       }
 
       // Keyframes as drawn (dragged ones at their drag position). Only the ones on screen are
@@ -887,24 +900,31 @@ export function TimelineCanvas({
         ctx.fillStyle = rgba(vt.groupColor, 0.03); ctx.fillRect(0, y, W, curClipH - 1)
         ctx.fillStyle = rgba(vt.groupColor, 0.7); ctx.fillRect(0, y, 3, curClipH - 1)
       }
-      if (i === selectedTrackIdx) { ctx.fillStyle = 'rgba(255,255,255,0.03)'; ctx.fillRect(0, y, W, curClipH - 1) }
+      if (i === selectedTrackIdx) { ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(0, y, W, curClipH - 1) }
       ctx.fillStyle = T.gutter; ctx.fillRect(0, y + curClipH - 1, W, 1)
 
-      if (track.type === 'layer' && (track as LayerTrack).expanded) {
-        const lt = track as LayerTrack
-        // Lanes hang under their parent row: darkened parent background, a faint tint of the
-        // parent colour, and a parent-coloured seam where the first lane meets the row
-        const parentC = vt.group?.color ?? lt.color ?? TAG_COLORS[0]
-        const railW = vt.groupColor ? 3 : 0
-        let first = true
+      // A layer and its lanes are one block: a spine in the layer colour runs down the row and
+      // every lane (as in the header), lanes are tinted with it, and the block ends on a 4 px
+      // gutter (inside its last row, so header and canvas keep the same row heights)
+      const isLayer = track.type === 'layer'
+      const lt = track as LayerTrack
+      const layerC = isLayer ? lt.color ?? TAG_COLORS[0] : ''
+      const railW = vt.groupColor ? 3 : 0
+      const shownLanes = isLayer && lt.expanded ? autoLanes.filter(l => l.h > 0) : []
+      if (isLayer) {
+        ctx.fillStyle = layerC; ctx.fillRect(railW, y, 3, curClipH - 1)
+        if (!shownLanes.length) { ctx.fillStyle = T.gutter; ctx.fillRect(0, y + curClipH - 4, W, 4) }
+      }
+
+      if (isLayer && lt.expanded) {
+        const parentC = vt.group?.color ?? layerC
+        const lastLane = shownLanes[shownLanes.length - 1]
         autoLanes.forEach((lane, ai) => {
           if (lane.h <= 0) return
           const auto = lt.automations[ai]
-          ctx.fillStyle = base; ctx.fillRect(0, lane.y, W, lane.h - 1)
-          ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(0, lane.y, W, lane.h - 1)
-          ctx.fillStyle = rgba(parentC, 0.03); ctx.fillRect(0, lane.y, W, lane.h - 1)
-          if (vt.groupColor) { ctx.fillStyle = rgba(vt.groupColor, 0.03); ctx.fillRect(0, lane.y, W, lane.h - 1) }
-          if (first) { ctx.fillStyle = rgba(parentC, 0.35); ctx.fillRect(0, lane.y, W, 1); first = false }
+          ctx.fillStyle = T.laneChild; ctx.fillRect(0, lane.y, W, lane.h - 1)
+          ctx.fillStyle = rgba(parentC, 0.07); ctx.fillRect(0, lane.y, W, lane.h - 1)
+          if (i === selectedTrackIdx) { ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fillRect(0, lane.y, W, lane.h - 1) }
           const kind = auto ? laneKind(auto) : 'range'
           const toY = kfToY(lane)
           if (kind === 'choice') {
@@ -920,13 +940,18 @@ export function TimelineCanvas({
             ;[0.25, 0.5, 0.75].forEach(v => ctx.fillRect(0, Math.round(toY(v)), W, 1))
           }
           if (auto && laneStatus[auto.id]?.state === 'broken') hatch(ctx, 0, lane.y, W, lane.h - 1, rgba(T.danger, 0.08), 8)
-          // Group members: the group rail continues through the lanes, lane accent beside it
+          // Group members: the group rail continues through the lanes, the layer spine beside it
           if (railW) { ctx.fillStyle = rgba(vt.groupColor!, 0.7); ctx.fillRect(0, lane.y, railW, lane.h - 1) }
-          // Layer-bound automation (never moves with clips) gets the wider accent
-          ctx.fillStyle = rgba(auto?.color ?? T.text, 0.6)
-          ctx.fillRect(railW, lane.y, auto?.layerBound ? 4 : 2, lane.h - 1)
-          ctx.fillStyle = T.gutter; ctx.fillRect(0, lane.y + lane.h - 1, W, 1)
+          ctx.fillStyle = layerC; ctx.fillRect(railW, lane.y, 3, lane.h - 1)
+          ctx.fillStyle = T.gutter
+          if (lane === lastLane) ctx.fillRect(0, lane.y + lane.h - 4, W, 4)
+          else ctx.fillRect(0, lane.y + lane.h - 1, W, 1)
         })
+      }
+      // The selected layer: a selection edge beside the spine, down its row and lanes
+      if (i === selectedTrackIdx && isLayer) {
+        const end = shownLanes.length ? shownLanes[shownLanes.length - 1].y + shownLanes[shownLanes.length - 1].h - 4 : y + curClipH - 4
+        ctx.fillStyle = T.select; ctx.fillRect(railW + 3, y, 2, end - y)
       }
     })
 
@@ -1025,6 +1050,13 @@ export function TimelineCanvas({
             badgeW += 4
           }
         }
+        // Gone from Arena (empty slot): hatched in red and outlined, it fires nothing
+        const gone = missingCues.has(clip.id)
+        if (gone) {
+          hatch(ctx, x, by, blockW, bh, rgba(T.danger, 0.35), 8)
+          ctx.strokeStyle = T.danger; ctx.lineWidth = 2
+          ctx.strokeRect(x + 1, by + 1, blockW - 2, bh - 2)
+        }
         const tx = Math.max(0, x) + 4 + (badgeW ? badgeW + 1 : 0)
         const textW = Math.min(x + blockW, W) - tx - 4
         if (textW > 6) {
@@ -1033,7 +1065,7 @@ export function TimelineCanvas({
           ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
           ctx.fillStyle = T.textHi; ctx.font = `bold 12px ${T.fontCond}`
           // ⟳: runs free in Resolume (doesn't pause / scrub with the playhead)
-          const title = `${clip.follow === false ? '⟳ ' : ''}${clip.clipName || `Clip ${clip.clipIndex}`}`
+          const title = `${gone ? 'EMPTY SLOT · ' : ''}${clip.follow === false ? '⟳ ' : ''}${clip.clipName || `Clip ${clip.clipIndex}`}`
           ctx.fillText(fitText(ctx, title, textW), tx, by + titleH / 2 + 0.5)
           if (bh - titleH >= 13) {
             // The body line starts at the clip's edge (the title line makes room for the deck badge)
@@ -1171,12 +1203,34 @@ export function TimelineCanvas({
       if (md?.mode === 'time' && md.moved && md.df !== 0) drawSpan(ts.a + md.df, ts.b + md.df, 0.1, false, true)
     }
 
+    // Sticky layer: while a layer's lanes are on screen and its own row has scrolled away, a
+    // band at the top names it (with its clips), as in the header (LaneHeaders' sticky band)
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i], L = layout[i]
+      if (t.type !== 'layer' || L.hidden || !(t as LayerTrack).expanded) continue
+      if (L.y >= TRACKS_TOP || L.y + L.totalH <= TRACKS_TOP + STICKY_H + 8) continue
+      const lt = t as LayerTrack
+      const c = lt.color ?? TAG_COLORS[0]
+      ctx.fillStyle = T.header; ctx.fillRect(0, TRACKS_TOP, W, STICKY_H)
+      ctx.fillStyle = c; ctx.fillRect(0, TRACKS_TOP, 3, STICKY_H)
+      ctx.globalAlpha = 0.75
+      for (const cue of lt.clips) {
+        const x0 = Math.round(frameToX(smpteToFrames(cue.time, fps)))
+        const w = Math.round(spanWidth(smpteToFrames(cue.duration, fps), pxPerFrame))
+        if (x0 + w < 0 || x0 > W) continue
+        ctx.fillStyle = capLum(cue.color ?? cue.resolumeColor ?? c, 0.18); ctx.fillRect(x0, TRACKS_TOP + 4, Math.max(1, w - 1), STICKY_H - 8)
+      }
+      ctx.globalAlpha = 1
+      ctx.fillStyle = T.gutter; ctx.fillRect(0, TRACKS_TOP + STICKY_H, W, 2)
+      break
+    }
+
     // Tooltips / drag labels over every lane
     tips.forEach(t => drawTip(ctx, t.text, t.x, t.y, W, TRACKS_TOP))
 
     ctx.restore() // end track clip region
     drawOverlayRef.current()
-  }, [tracks, markers, fps, bars, pxPerFrame, scrollFrame, selectedTrackIdx, selectedCueIdx, draggingClip, autoLaneHeights, layerRowHeights, scrollY, audioTrack, audioDuration, waveformInfo, readOnly, contextMenu, laneStatus, overrides, decks, sel, hoverKf, clipSel, timeSel, lockEnvelopes, transitionSecs])
+  }, [tracks, markers, fps, bars, pxPerFrame, scrollFrame, selectedTrackIdx, selectedCueIdx, draggingClip, autoLaneHeights, layerRowHeights, scrollY, audioTrack, audioDuration, waveformInfo, readOnly, contextMenu, laneStatus, overrides, decks, missingCues, sel, hoverKf, clipSel, timeSel, lockEnvelopes, transitionSecs])
 
 
   // ── Overlay: what moves with the playhead ─────────────────────────────────
@@ -1924,6 +1978,34 @@ export function TimelineCanvas({
   const handleCanvasPointerDown = useCallback((e: React.PointerEvent) => {
     lastPointerRef.current = e.pointerType
     if (e.pointerType === 'touch') { touchRef.current.down(e); return }
+    if (e.button === 1) {
+      // Middle button pans time and lanes, as in Live; it edits nothing, so it works in SHOW too.
+      // No default: Windows / Linux would start their autoscroll
+      e.preventDefault()
+      if (midPanRef.current || isDragging()) return
+      midPanRef.current = { x: e.clientX, y: e.clientY }
+      setHoverKf(null)
+      if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing'
+      const move = (ev: PointerEvent) => {
+        const p = midPanRef.current
+        if (!p) return
+        panViewRef.current(ev.clientX - p.x, ev.clientY - p.y)
+        midPanRef.current = { x: ev.clientX, y: ev.clientY }
+      }
+      const end = () => {
+        midPanRef.current = null
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', end)
+        window.removeEventListener('pointercancel', end)
+        window.removeEventListener('blur', end)
+        if (canvasRef.current) canvasRef.current.style.cursor = 'default'
+      }
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', end)
+      window.addEventListener('pointercancel', end)
+      window.addEventListener('blur', end)
+      return
+    }
     handleMouseDown(e)
     if (!isDragging()) return
     endWinDragRef.current?.()
@@ -1961,7 +2043,19 @@ export function TimelineCanvas({
   // one frame, before React re-renders with the new props
   const pressRef = useRef<{ id: number; x: number; y: number; moved: boolean; long: boolean; timer: number | null; pan?: { x: number; y: number }; scrollOnly?: boolean; deferred?: boolean } | null>(null)
   const viewRef = useRef({ ppf: pxPerFrame, scroll: scrollFrame, y: scrollY })
-  if (fingersRef.current.size < 2 && !pressRef.current?.pan) viewRef.current = { ppf: pxPerFrame, scroll: scrollFrame, y: scrollY }
+  // Middle-button drag (Live's hand): the last pointer position while it pans
+  const midPanRef = useRef<{ x: number; y: number } | null>(null)
+  if (fingersRef.current.size < 2 && !pressRef.current?.pan && !midPanRef.current) viewRef.current = { ppf: pxPerFrame, scroll: scrollFrame, y: scrollY }
+  /** Moves the view with a drag of (dx, dy) px: time with x, lanes with y. */
+  const panViewRef = useRef((_dx: number, _dy: number) => {})
+  panViewRef.current = (dx, dy) => {
+    const view = viewRef.current
+    const scroll = Math.max(0, view.scroll - dx / view.ppf)
+    if (scroll !== view.scroll) onScrollFrame(scroll)
+    const y = clampScrollY(view.y - dy)
+    if (y !== view.y) onScrollYTo(y)
+    viewRef.current = { ...view, scroll, y }
+  }
   // Touch: the key tapped last (the toolbar's Del deletes it)
   const tappedKfRef = useRef<KfHit | null>(null)
   const pinchRef = useRef<{ cx: number; cy: number; dist: number } | null>(null)
@@ -2054,12 +2148,7 @@ export function TimelineCanvas({
       if (!p.deferred && (p.scrollOnly || selDragRef.current || !isDragging())) { selDragRef.current = null; p.pan = { x: ev.clientX, y: ev.clientY }; draw() }
     }
     if (p.pan) {
-      const view = viewRef.current
-      const scroll = Math.max(0, view.scroll - (ev.clientX - p.pan.x) / view.ppf)
-      if (scroll !== view.scroll) onScrollFrame(scroll)
-      const y = clampScrollY(view.y + p.pan.y - ev.clientY)
-      if (y !== view.y) onScrollYTo(y)
-      viewRef.current = { ...view, scroll, y }
+      panViewRef.current(ev.clientX - p.pan.x, ev.clientY - p.pan.y)
       p.pan = { x: ev.clientX, y: ev.clientY }
       return
     }
@@ -2503,7 +2592,7 @@ export function TimelineCanvas({
       <canvas
         ref={canvasRef}
         onPointerDown={handleCanvasPointerDown}
-        onPointerMove={e => { if (e.pointerType !== 'touch' && !isDragging()) handleMouseMove(e) }}
+        onPointerMove={e => { if (e.pointerType !== 'touch' && !isDragging() && !midPanRef.current) handleMouseMove(e) }}
         onDoubleClick={e => { if (lastPointerRef.current !== 'touch') handleDblClick(e) }}
         onContextMenu={e => { if (lastPointerRef.current === 'touch') e.preventDefault(); else handleContextMenu(e) }}
         onMouseLeave={() => { if (!isDragging()) setHoverKf(null) }}
@@ -2582,12 +2671,26 @@ export function TimelineCanvas({
         const curveTargets = kind === 'range' ? targets.filter(h => laneKind(autoAt(h.trackIdx, h.autoIdx)!) === 'range') : [hit]
         const setAll = (list: KfHit[], updates: Partial<Keyframe>) =>
           onUpdateKeyframes(list.map(h => ({ ...kfRef(h), updates })))
+        // Curves apply at once (to see them); Cancel puts back the curves the menu opened with
+        if (kfMenuOrig.current?.menu !== contextMenu) kfMenuOrig.current = {
+          menu: contextMenu,
+          keys: curveTargets.map(h => { const k = autoAt(h.trackIdx, h.autoIdx)!.keyframes[h.kfIdx]; return { h, ease: k.ease } }),
+        }
+        const cancel = () => {
+          const back = kfMenuOrig.current!.keys.filter(({ h, ease }) => autoAt(h.trackIdx, h.autoIdx)?.keyframes[h.kfIdx]?.ease !== ease)
+          if (back.length) onUpdateKeyframes(back.map(({ h, ease }) => ({ ...kfRef(h), updates: { ease } })), true)
+          close()
+        }
         const commitReal = () => {
           const v = realToNorm(ctxInputVal, range)
-          if (v != null) setAll(laneTargets, { value: v })
+          // Only keys whose value changes: Apply on an unchanged value is no undo step
+          const changed = v == null ? [] : laneTargets.filter(h => Math.abs((autoAt(h.trackIdx, h.autoIdx)?.keyframes[h.kfIdx]?.value ?? NaN) - v) > 1e-9 || !autoAt(h.trackIdx, h.autoIdx)?.keyframes[h.kfIdx])
+          if (v != null && changed.length) setAll(changed, { value: v })
           close()
         }
         const curOpt = opts.length ? optionAt(kfValue('choice', kf, opts), opts) : kf.option
+        const famInUse = !(BASIC_CURVES as readonly string[]).includes(curCurve)
+        const famShown = kfFamOpen || famInUse
         const n = targets.length
         return (
           <div
@@ -2596,7 +2699,7 @@ export function TimelineCanvas({
             onMouseDown={e => e.stopPropagation()}
           >
             <div className="ctx-title" title={laneTitle(auto)}>{laneTitle(auto)}</div>
-            <div className="ctx-hint">{kf.time}{kind === 'range' && range.min !== undefined && range.max !== undefined
+            <div className="ctx-hint">{kf.time}{tcOffset > 0 ? ` (TC ${framesToSmpte(smpteToFrames(kf.time, fps) + tcOffset, fps)})` : ''}{kind === 'range' && range.min !== undefined && range.max !== undefined
               ? ` · ${formatValue('range', 0, range)} … ${formatValue('range', 1, range, undefined, range.suffix)}` : ''}
               {n > 1 ? ` · ${n} selected` : ''}</div>
             <div className="ctx-row">
@@ -2608,7 +2711,7 @@ export function TimelineCanvas({
                   onChange={e => setCtxInputVal(e.target.value)}
                   onKeyDown={e => {
                     if (e.key === 'Enter') commitReal()
-                    if (e.key === 'Escape') close()
+                    if (e.key === 'Escape') cancel()
                   }}
                   autoFocus={!TOUCH}
                 />
@@ -2648,9 +2751,13 @@ export function TimelineCanvas({
                     onClick={() => setAll(curveTargets, { ease: c })}
                   ><span className="ctx-glyph">{BASIC_GLYPH[c]}</span>{curveLabel(c)}</button>
                 ))}
+                {kind === 'range' && !famInUse && (
+                  <button className="ctx-seg-btn" aria-expanded={famShown} title="Resolume's own curves (Quad, Sine, Expo, Back, Bounce…)"
+                    onClick={() => setKfFamOpen(o => !o)}>{famShown ? 'Fewer' : 'More…'}</button>
+                )}
               </div>
             </div>
-            {kind === 'range' && (
+            {kind === 'range' && famShown && (
               <div className="ctx-row wrap">
                 <label>Resolume</label>
                 <div className="kf-fam">
@@ -2676,13 +2783,15 @@ export function TimelineCanvas({
               else onDeleteKeyframes(del)
               close()
             }}>{n > 1 ? `Delete selected (${n})` : 'Delete keyframe'}</button>
-            <button className="ctx-btn dim" onClick={close}>Cancel</button>
+            <button className="ctx-btn dim" onClick={cancel}>Cancel</button>
           </div>
         )
       })()}
 
       {rulerMenu && (() => {
-        const at = (f: number) => tempo ? `${formatBarBeat(frameToBarBeat(f, tempo), 2)} · ${framesToSmpte(f, fps)}` : framesToSmpte(f, fps)
+        // The position on the ruler, and the clock's TC (start TC added) as the transport shows it
+        const tc = (f: number) => framesToSmpte(f, fps) + (tcOffset > 0 ? ` (TC ${framesToSmpte(f + tcOffset, fps)})` : '')
+        const at = (f: number) => tempo ? `${formatBarBeat(frameToBarBeat(f, tempo), 2)} · ${tc(f)}` : tc(f)
         return (
           <div className="ctx-menu" style={clampPos(rulerMenu.x, rulerMenu.y, 240, tempo ? 270 : 110)} onMouseDown={e => e.nativeEvent.stopImmediatePropagation()}>
             <div className="ctx-title">Marker</div>

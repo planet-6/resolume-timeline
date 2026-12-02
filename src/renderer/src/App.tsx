@@ -22,9 +22,12 @@ import { loadAutosave, writeAutosave, clearAutosave } from './autosave'
 import { TAG_COLORS } from './theme'
 import { resolveShow, laneFieldsFor, rememberClip, knownClip } from './resolver'
 import type { LaneStatusMap } from './laneStatus'
-import { decksOf } from './decks'
+import { decksOf, deckOfCue } from './decks'
 import { HealthBar } from './components/HealthBar'
 import { alarmsOf, type ClockStatus } from './alarms'
+import { MissingCues, missingKey, missingOf } from './missing'
+import { SHORTCUTS_EVENT, ShortcutSheet } from './components/ShortcutSheet'
+import { applyDelta, deltaRundown } from '../../shared/sessionDelta'
 import { ShowView } from './components/show/ShowView'
 import { ShowMain } from './components/show/ShowMain'
 import { useShowViewActive, clearForcedView } from './components/show/view'
@@ -119,6 +122,7 @@ const ltcToFrames = (hh: number, mm: number, ss: number, ff: number, fps: number
 
 function syncLayers(show: Show, comp: ResolumeComposition): Show {
   const layers = (comp.layers ?? []).filter(Boolean)
+  const shownDecks = decksOf(comp)
   const groups = (comp.layergroups ?? []).filter(Boolean)
   const groupOf = new Map<number, number>()   // layer id → group index in comp.layergroups
   groups.forEach((g, gi) => (g.layers ?? []).forEach(l => l && groupOf.set(l.id, gi)))
@@ -162,7 +166,16 @@ function syncLayers(show: Show, comp: ResolumeComposition): Show {
     let clipsChanged = false
     const clips = existing.clips.map(c => {
       const rc = clipById.get(c.clipId)
-      if (!rc || (rc.slot === c.clipIndex && rc.tag === c.resolumeColor)) return c
+      if (!rc) {
+        // Arena gives every clip a new id when it loads the composition again: the same clip
+        // (same name) still in the cue's slot of the deck shown is the cue's clip under a new id
+        const deck = deckOfCue(shownDecks, c)
+        const slot = layer.clips?.[c.clipIndex - 1]
+        if ((deck && !deck.selected) || !slot || rv(slot.connected as any, '') === 'Empty' || rv(slot.name, '') !== c.clipName) return c
+        clipsChanged = true
+        return { ...c, clipId: slot.id, resolumeColor: resolumeColor(slot.colorid) }
+      }
+      if (rc.slot === c.clipIndex && rc.tag === c.resolumeColor) return c
       clipsChanged = true
       return { ...c, clipIndex: rc.slot, resolumeColor: rc.tag }
     })
@@ -289,6 +302,12 @@ export default function App() {
   const [showfileError, setShowfileError] = useState<string | null>(null)
   const [autosaveFailed, setAutosaveFailed] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showKeys, setShowKeys] = useState(false)   // the keyboard shortcuts sheet (?)
+  useEffect(() => {
+    const open = () => setShowKeys(true)
+    window.addEventListener(SHORTCUTS_EVENT, open)
+    return () => window.removeEventListener(SHORTCUTS_EVENT, open)
+  }, [])
   // SHOW mode locks every editing gesture (QLab Show Mode / console "live" lock)
   // From this window's autosave when it wins at startup: a reload during a show must not drop
   // every device out of SHOW mode
@@ -318,7 +337,7 @@ export default function App() {
   const audioEngineRef = useRef(new AudioEngine())
   audioEngineRef.current.silent = REMOTE
   const [audioLoaded, setAudioLoaded] = useState(false)
-  const [, setAudioDuration] = useState(0)
+  const [audioDuration, setAudioDuration] = useState(0)
   const [waveformInfo, setWaveformInfo] = useState<WaveformInfo | null>(null)
   const audioLoadedRef = useRef(false)
   useEffect(() => { audioLoadedRef.current = audioLoaded }, [audioLoaded])
@@ -422,50 +441,65 @@ export default function App() {
   // ── Session sync ───────────────────────────────────────────────────────────
   // The engine keeps the session (session.json in the app's data folder) and passes every
   // change on to the other UIs: the app window and tablets show and edit the same timelines.
-  // Whole-session: each push names the revision it was based on, and a push based on an
-  // older one is refused (that UI takes the current session instead), so a UI that missed
-  // changes can't overwrite them. Also how the app finds the timelines made in the browser.
-  const sessionJsonRef = useRef('')   // last session sent or received
+  // Each push names the revision it was based on, and a push based on an older one is refused
+  // (that UI takes the current session instead), so a UI that missed changes can't overwrite
+  // them. Also how the app finds the timelines made in the browser.
+  // Deltas (shared/sessionDelta.ts): entries unchanged since that revision go as their id only,
+  // both ways; `baseRef` is the rundown this UI and the engine agree on at `sessionRevRef`.
+  // Unchanged = the same object (edits always make new ones), so nothing is serialized to
+  // find out what changed.
+  type Synced = { rundown: RundownEntry[]; activeId: string; showfile: ShowfileMeta; showfileDirty: boolean; showMode: boolean }
+  const sameSynced = (a: Synced, b: Synced | null) => !!b && a.rundown === b.rundown && a.activeId === b.activeId &&
+    a.showfile === b.showfile && a.showfileDirty === b.showfileDirty && a.showMode === b.showMode
+  const lastSyncedRef = useRef<Synced | null>(null)   // last session sent or received
+  const baseRef = useRef<RundownEntry[] | null>(null)
   const sessionRevRef = useRef<number | null>(null)
   const pushingRef = useRef(false)
   const [sessionReady, setSessionReady] = useState(false)
   const sessionReadyRef = useRef(false)
   sessionReadyRef.current = sessionReady
-  const adoptSession = useCallback((d: any, rev: number | null) => {
+  const fullFetchRef = useRef<() => void>(() => {})
+  const adoptSession = useCallback((d: any, rev: number | null, prevRev?: number | null) => {
     if (rev != null && sessionRevRef.current != null && rev <= sessionRevRef.current) return   // older reply
+    // A delta needs the revision it was made on; without it, the whole session is read
+    const rundown = applyDelta(d?.rundown, prevRev != null && prevRev === sessionRevRef.current ? baseRef.current : null)
+    if (!rundown) { if (d?.rundown) fullFetchRef.current(); return }
     if (rev != null) sessionRevRef.current = rev
-    if (!d || !isValidRundown(d.rundown)) return
-    const state = {
-      rundown: d.rundown as RundownEntry[],
-      activeId: d.rundown.some((e: RundownEntry) => e.id === d.activeId) ? d.activeId as string : d.rundown[0].id as string,
+    if (!isValidRundown(rundown)) return
+    const state: Synced = {
+      rundown,
+      activeId: rundown.some(e => e.id === d.activeId) ? d.activeId as string : rundown[0].id,
       showfile: (d.showfile ?? NEW_SHOWFILE) as ShowfileMeta,
       showfileDirty: d.showfileDirty ?? true,
       showMode: !!d.showMode,
     }
-    sessionJsonRef.current = JSON.stringify(state)
+    baseRef.current = rundown
+    lastSyncedRef.current = state
     activeIdRef.current = state.activeId
     setRundown(state.rundown); setActiveId(state.activeId)
     setShowfile(state.showfile); setShowfileDirty(state.showfileDirty)
     setShowMode(state.showMode)
   }, [])
+  fullFetchRef.current = () => { api.sessionGet().then((s: any) => { if (s?.rundown) adoptSession(s, s.rev ?? null) }, () => {}) }
   const pushSession = useCallback(async () => {
     // One push at a time: the next one must carry the revision the previous one created
     if (pushingRef.current) return
-    const json = JSON.stringify(autosaveRef.current)
-    if (json === sessionJsonRef.current) return
-    sessionJsonRef.current = json
+    const cur: Synced = { ...autosaveRef.current }
+    if (sameSynced(cur, lastSyncedRef.current)) return
+    lastSyncedRef.current = cur
     pushingRef.current = true
     let ok = false
     try {
-      const r = await api.sessionSet({ savedAt: Date.now(), ...autosaveRef.current }, sessionRevRef.current)
+      const base = sessionRevRef.current != null ? baseRef.current : null
+      const r = await api.sessionSet({ savedAt: Date.now(), ...cur, rundown: deltaRundown(cur.rundown, base) }, sessionRevRef.current)
       ok = !!r?.ok
-      if (ok) sessionRevRef.current = Math.max(r.rev, sessionRevRef.current ?? 0)
-      else if (r?.data) { sessionRevRef.current = null; adoptSession(r.data, r.rev) }
-    } catch { sessionJsonRef.current = '' /* retried with the next change */ }
+      if (ok) { sessionRevRef.current = Math.max(r.rev, sessionRevRef.current ?? 0); baseRef.current = cur.rundown }
+      else if (r?.data) { sessionRevRef.current = null; baseRef.current = null; adoptSession(r.data, r.rev) }
+    } catch { lastSyncedRef.current = null /* retried with the next change */ }
     finally { pushingRef.current = false }
     // Changed while the push was on its way (not after a refusal: this UI now shows the
     // engine's session, its own state is the one that was refused)
-    if (ok && JSON.stringify(autosaveRef.current) !== sessionJsonRef.current) pushSession()
+    if (ok && !sameSynced({ ...autosaveRef.current }, lastSyncedRef.current)) pushSession()
   }, [adoptSession])
   const fetchSession = useCallback(async (startup: boolean) => {
     const s = await api.sessionGet()
@@ -476,7 +510,7 @@ export default function App() {
       adoptSession(s, s.rev ?? null)
       // Notice only for unsaved work that autosave didn't write
       if (startup && !REMOTE) setRestoredAt(s.showfile && !s.showfile.autosave && s.showfileDirty ? s.savedAt ?? null : null)
-    } else sessionRevRef.current = s.rev ?? null
+    } else { sessionRevRef.current = s.rev ?? null; baseRef.current = s.rundown }
   }, [adoptSession])
   useEffect(() => {
     let live = true, timer: ReturnType<typeof setTimeout> | undefined
@@ -488,8 +522,8 @@ export default function App() {
       () => { if (live) setSessionReady(true) },
       () => { if (!live) return; if (REMOTE || !_restored) timer = setTimeout(first, 2000); else setSessionReady(true) })
     first()
-    const unsub = api.onSession(({ data, from, rev }: { data: any; from: string | null; rev: number }) => {
-      if (from !== api.clientId) adoptSession(data, rev)
+    const unsub = api.onSession(({ data, from, rev, prevRev }: { data: any; from: string | null; rev: number; prevRev?: number }) => {
+      if (from !== api.clientId) adoptSession(data, rev, prevRev)
     })
     const unsubRe = api.onReconnect(() => { fetchSession(false).catch(() => {}) })
     return () => { live = false; clearTimeout(timer); unsub(); unsubRe() }
@@ -617,6 +651,27 @@ export default function App() {
   const [placing, setPlacing] = useState<DragClipData[] | null>(null)
   const [autoLaneHeights, setAutoLaneHeights] = useState<Record<string, number>>({})
   const [layerRowHeights, setLayerRowHeights] = useState<Record<string, number>>({})
+  // Focus (F): one layer open, the others folded to a strip, to work on a dense layer without
+  // losing it among the others. A view of this window only: the show keeps its own expanded
+  // flags, and the folded layers keep playing their automation.
+  const [focusId, setFocusId] = useState<string | null>(null)
+  const focusOn = !!focusId && show.tracks.some(t => t.id === focusId && t.type === 'layer')
+  const viewTracks = useMemo(() => !focusOn ? show.tracks : show.tracks.map(t => t.type !== 'layer' ? t
+    : t.id === focusId ? (t as LayerTrack).expanded ? t : { ...t, expanded: true }
+    : (t as LayerTrack).expanded ? { ...t, expanded: false } : t), [show.tracks, focusId, focusOn])
+  const viewRowHeights = useMemo(() => !focusOn ? layerRowHeights : {
+    ...layerRowHeights,
+    ...Object.fromEntries(show.tracks.filter(t => t.type === 'layer' && t.id !== focusId).map(t => [t.id, MIN_LANE_H])),
+  }, [layerRowHeights, show.tracks, focusId, focusOn])
+  const toggleFocusRef = useRef(() => {})
+  // Each switch starts at the top: the scroll of the other view means nothing here
+  useEffect(() => { setScrollY(0) }, [focusId])
+  toggleFocusRef.current = () => {
+    if (focusOn) { setFocusId(null); return }
+    const sel = selectedTrackIdx != null ? show.tracks[selectedTrackIdx] : null
+    const target = sel?.type === 'layer' ? sel : show.tracks.find(t => t.type === 'layer' && (t as LayerTrack).automations.length)
+    if (target) setFocusId(target.id)
+  }
   const [bottomPanelHeight, setBottomPanelHeight] = useState(250)
   const [scrollY, setScrollY] = useState(0)
   const handleScrollY = useCallback((delta: number) => {
@@ -771,6 +826,10 @@ export default function App() {
 
   // The same array while the decks stay the same: a new one every composition poll (2 s)
   // repainted the whole timeline
+  // Cues on an empty slot, layers / groups Arena doesn't have (stable while nothing changes)
+  const missingNow = useMemo(() => missingOf(show, composition), [show, composition])
+  const missingK = missingKey(missingNow)
+  const missing = useMemo(() => missingNow, [missingK])
   const decksKey = JSON.stringify(decksOf(composition))
   const decks = useMemo(() => JSON.parse(decksKey) as ReturnType<typeof decksOf>, [decksKey])
   const selectedDeck = decks.find(d => d.selected)
@@ -1155,6 +1214,12 @@ export default function App() {
         e.preventDefault()
         if (!e.repeat) confirmedGoRef.current(1)
       }
+      // F: focus on the selected layer / back to all layers (an editor view, not in SHOW mode)
+      if (e.code === 'KeyF' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.repeat && !showModeRef.current) {
+        e.preventDefault(); toggleFocusRef.current(); return
+      }
+      // ?: the keyboard shortcuts
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setShowKeys(o => !o); return }
       // N: snap to grid on / off (as in DaVinci Resolve); an edit setting, so not in SHOW mode
       if (e.code === 'KeyN' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.repeat && !showModeRef.current) {
         e.preventDefault()
@@ -1551,6 +1616,14 @@ export default function App() {
     setAudioDuration(engine.duration)
     return true
   }, [unloadAudio])
+
+  // Views without the audio (tablets, the mini window) end the timeline with the file's length
+  useEffect(() => {
+    if (REMOTE || !audioLoaded || !show.audioTrack || !(audioDuration > 0)) return
+    const d = Math.round(audioDuration * 1000) / 1000
+    if (show.audioTrack.duration !== d)
+      syncShow(prev => prev.audioTrack ? { ...prev, audioTrack: { ...prev.audioTrack, duration: d } } : prev)
+  }, [audioLoaded, audioDuration, show.audioTrack, syncShow])
 
   const handleLoadAudioTrack = useCallback(async () => {
     if (REMOTE) return   // files live on the computer running the app
@@ -2213,8 +2286,9 @@ export default function App() {
   const editLanes = useCallback((
     fn: (lane: AutomationSubTrack, trackIdx: number, autoIdx: number, fps: number) => AutomationSubTrack | null,
     lanes: { trackIdx: number; autoIdx: number }[],
+    undoable = true,
   ) => {
-    setShow(prev => {
+    (undoable ? setShow : syncShow)(prev => {
       const tracks = [...prev.tracks]
       const seen = new Set<string>()
       for (const { trackIdx, autoIdx } of lanes) {
@@ -2235,9 +2309,11 @@ export default function App() {
       }
       return { ...prev, tracks }
     })
-  }, [setShow])
+  }, [setShow, syncShow])
 
-  const handleUpdateKeyframes = useCallback((items: { trackIdx: number; autoIdx: number; kfIdx: number; updates: Partial<Keyframe> }[]) => {
+  // revert: putting back what an open menu changed (its Cancel) is no undo step of its own, or
+  // ⌘Z would bring the cancelled change back
+  const handleUpdateKeyframes = useCallback((items: { trackIdx: number; autoIdx: number; kfIdx: number; updates: Partial<Keyframe> }[], revert = false) => {
     editLanes((lane, ti, ai) => {
       const mine = items.filter(i => i.trackIdx === ti && i.autoIdx === ai)
       const kfs = lane.keyframes.map((k, ki) => {
@@ -2245,7 +2321,7 @@ export default function App() {
         return u ? { ...k, ...u.updates } : k
       })
       return { ...lane, keyframes: kfs }
-    }, items)
+    }, items, !revert)
   }, [editLanes])
 
   const handleDeleteKeyframes = useCallback((items: { trackIdx: number; autoIdx: number; kfIdx: number }[]) => {
@@ -2327,8 +2403,10 @@ export default function App() {
       for (const c of (t as LayerTrack).clips)
         end = Math.max(end, smpteToFrames(c.time, fps) + smpteToFrames(c.duration, fps))
     }
-    if (audioLoaded && show.audioTrack)
-      end = Math.max(end, smpteToFrames(show.audioTrack.startOffset, fps) + Math.round(audioEngineRef.current.duration * fps))
+    // The file's own length where it is loaded, else the length it had there (tablets)
+    const audioSecs = audioLoaded ? audioEngineRef.current.duration : show.audioTrack?.duration ?? 0
+    if (show.audioTrack && audioSecs > 0)
+      end = Math.max(end, smpteToFrames(show.audioTrack.startOffset, fps) + Math.round(audioSecs * fps))
     return end
   }, [show.tracks, show.audioTrack, audioLoaded, waveformInfo, fps])  // waveformInfo: a new audio file
 
@@ -2351,14 +2429,18 @@ export default function App() {
   const entryArmed = stopArmed && !['stop', 'manual', 'setup'].includes(stopArmed) ? stopArmed : null
 
   // One set of alarms for the health bar and the show view
-  const brokenLanes = Object.values(laneStatus).filter(st => st.state === 'broken').length
+  const brokenLanes = show.tracks.flatMap(t => t.type === 'layer' || t.type === 'group'
+    ? (t as LayerTrack | GroupTrack).automations.filter(a => laneStatus[a.id]?.state === 'broken')
+      .map(a => `${t.type === 'layer' ? `L${(t as LayerTrack).resolumeLayerIndex}` : `G${(t as GroupTrack).resolumeGroupIndex}`} ${a.name}`)
+    : [])
   const health = {
     ...clock, active: showMode || engineState.playing, resolumeConnected: engineState.resolumeConnected,
-    brokenLanes, manual: manualLanes, arenaRec,
+    brokenLanes, missingClips: missing.clips, changedClips: missing.changed, missingTracks: missing.tracks, manual: manualLanes, arenaRec,
   }
   const alarms = alarmsOf(health)
 
   if (phoneRemote) return (
+    <MissingCues.Provider value={missing.cues}>
     <PanelBoundary name="Show view" resetKey={activeId}>
     <ShowView
       awake={awake} show={show} laneStatus={laneStatus}
@@ -2391,9 +2473,11 @@ export default function App() {
       }}
     />
     </PanelBoundary>
+    </MissingCues.Provider>
   )
 
   return (
+    <MissingCues.Provider value={missing.cues}>
     <div className={`app${showMode ? ' show-mode' : ''}${recordArmed && !showMode ? ' rec-armed' : ''}`}>
       <RundownStrip
         rundown={rundown}
@@ -2475,6 +2559,10 @@ export default function App() {
         snapAuto={formatSnapStep(gridSnapOf({ on: true, grid: 'auto' }, tempo, rulerMode, pxPerFrame, fps)!, fps)}
         onSetSnap={setSnap}
         lockEnvelopes={!!show.lockEnvelopes}
+        breakInfo={activeEntry?.type === 'break' ? {
+          duration: activeEntry.duration,
+          next: (() => { const n = rundown[rundown.findIndex(e => e.id === activeId) + 1]; return !n ? 'nothing (end of rundown)' : n.type === 'show' ? n.show.name : n.label || 'Break' })(),
+        } : null}
         onToggleLockEnvelopes={() => syncShow(prev => ({ ...prev, lockEnvelopes: prev.lockEnvelopes ? undefined : true }))}
       />
 
@@ -2489,7 +2577,7 @@ export default function App() {
       {/* SHOW mode (Desktop style): the show view's minimal picture instead of the lanes */}
       {showMode ? (
         <PanelBoundary name="Show picture" resetKey={activeId}>
-        <ShowMain show={show} next={rundown[rundown.findIndex(e => e.id === activeId) + 1] ?? null}
+        <ShowMain show={show} entry={activeEntry} next={rundown[rundown.findIndex(e => e.id === activeId) + 1] ?? null}
           isBreak={activeIsBreak} playing={engineState.playing} endFrame={endFrame} laneStatus={laneStatus}
           onSeek={handleSeek} onLocate={handleLocate} />
         </PanelBoundary>
@@ -2518,8 +2606,10 @@ export default function App() {
           />
           <div className="timeline-section">
             <LaneHeaders
-              tracks={show.tracks} selectedIdx={selectedTrackIdx}
-              layerRowHeights={layerRowHeights} autoLaneHeights={autoLaneHeights}
+              tracks={viewTracks} selectedIdx={selectedTrackIdx}
+              layerRowHeights={viewRowHeights} autoLaneHeights={autoLaneHeights}
+              focusName={focusOn ? (show.tracks.find(t => t.id === focusId)?.name ?? null) : null}
+              onExitFocus={() => setFocusId(null)}
               scrollY={scrollY}
               audioTrack={show.audioTrack}
               readOnly={showMode}
@@ -2553,13 +2643,13 @@ export default function App() {
               onPasteLane={ti => handlePasteLane(ti)} pasteLaneUnavailable={pasteLaneUnavailable} onPasteCurve={handlePasteCurve}
             />
             <TimelineCanvas
-              tracks={show.tracks} markers={show.markers} fps={fps} tempo={tempo} rulerMode={rulerMode} snap={snap}
+              tracks={viewTracks} markers={show.markers} fps={fps} tempo={tempo} rulerMode={rulerMode} snap={snap}
               onSetDownbeat={f => setShow(prev => ({ ...prev, downbeat: f > 0 ? framesToSmpte(f, prev.frameRate) : undefined }))}
               onSetMarkers={markers => setShow(prev => ({ ...prev, markers }))}
-              readOnly={showMode} laneStatus={laneStatus} overrides={overrides} decks={decks}
+              readOnly={showMode} laneStatus={laneStatus} overrides={overrides} decks={decks} missingCues={missing.cues} tcOffset={offsetFrames}
               pxPerFrame={pxPerFrame} scrollFrame={scrollFrame}
               draggingClip={draggingClip} autoLaneHeights={autoLaneHeights}
-              layerRowHeights={layerRowHeights}
+              layerRowHeights={viewRowHeights}
               audioTrack={show.audioTrack}
               audioDuration={audioLoaded ? audioEngineRef.current.duration : 0}
               waveformInfo={waveformInfo}
@@ -2611,7 +2701,7 @@ export default function App() {
         <BottomPanel
           track={selectedTrack} cue={selectedCue} readOnly={showMode}
           group={selectedTrackRaw?.type === 'group' ? selectedTrackRaw as GroupTrack : null}
-          decks={decks}
+          decks={decks} cueMissing={!!selectedCue && missing.cues.has(selectedCue.id)} tcOffset={offsetFrames}
           onToggleKey={handleToggleKey} onParamEdit={handleParamEdit} onSeek={handleSeek}
           cueIdx={selectedCueIdx} trackIdx={selectedTrackIdx} fps={fps}
           height={bottomPanelHeight} onResize={setBottomPanelHeight}
@@ -2640,6 +2730,8 @@ export default function App() {
           onClose={() => setEditingEntryId(null)}
         />
       )}
+      {showKeys && <ShortcutSheet onClose={() => setShowKeys(false)} />}
     </div>
+    </MissingCues.Provider>
   )
 }

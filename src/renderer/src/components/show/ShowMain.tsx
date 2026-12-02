@@ -3,7 +3,7 @@ import type { RundownEntry } from '../../../../shared/concert'
 import type { LaneStatusMap } from '../../laneStatus'
 import { tempoOf } from '../../grid'
 import { showModelOf } from '../../showModel'
-import { EMPTY_MODEL, LayerNow, SectionStrip } from './ShowView'
+import { BreakStrip, EMPTY_MODEL, LayerNow, SectionStrip } from './ShowView'
 import { Radar } from './Radar'
 import { ShowColumn } from './ShowColumn'
 import { useMedia, useShowSize } from './view'
@@ -12,8 +12,9 @@ import { useMedia, useShowSize } from './view'
 // minimal picture of the timeline instead of the editor's lanes — the sections, LAYER · NOW, the
 // radar of the next bars and COMING. During a break: what the next timeline opens with.
 
-export function ShowMain({ show, next, isBreak, playing, endFrame, laneStatus, onSeek, onLocate }: {
+export function ShowMain({ show, entry, next, isBreak, playing, endFrame, laneStatus, onSeek, onLocate }: {
   show: Show
+  entry: RundownEntry | undefined
   next: RundownEntry | null
   isBreak: boolean
   playing: boolean
@@ -31,7 +32,8 @@ export function ShowMain({ show, next, isBreak, playing, endFrame, laneStatus, o
   const fixedFrame = isBreak ? 0 : undefined
   return (
     <div className={`show-main size-${size}`}>
-      {!isBreak && <SectionStrip fps={fps} endFrame={endFrame} model={model} tempo={tempo} locked={playing} disabled={false}
+      {/* A break: its notes (what to do before the next song), as on the tablet */}
+      {isBreak ? <BreakStrip entry={entry} /> : <SectionStrip fps={fps} endFrame={endFrame} model={model} tempo={tempo} locked={playing} disabled={false}
         onSeek={onSeek} onLocate={onLocate} />}
       <div className="show-main-row">
         <LayerNow model={model} fps={fps} tempo={tempo} laneStatus={laneStatus} fixedFrame={fixedFrame} preview={isBreak} />

@@ -12,7 +12,8 @@ import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
 import { Scheduler, type LaneTarget } from './scheduler'
 import { rv } from '../shared/resolume'
-import { isValidRundown, isValidShow } from '../shared/concert'
+import { isValidRundown, isValidShow, type RundownEntry } from '../shared/concert'
+import { applyDelta } from '../shared/sessionDelta'
 import { SHOWFILE_EXT, SHOWFILE_FORMAT, isShowfile, showfileFileName } from '../shared/showfile'
 import type { Show, CueEvent, ClipCue } from '../shared/show'
 
@@ -178,12 +179,16 @@ export class EngineHost {
   }
 
   private setSession(data: Session, from?: string, baseRev?: number) {
-    if (!isValidRundown(data?.rundown)) return { ok: false, rev: this.rev, data: this.session }
     // Based on an older revision: refused, the UI takes the current session instead
     if (baseRev != null && baseRev !== this.rev && this.session) return { ok: false, rev: this.rev, data: this.session }
-    this.session = data
+    // Unchanged entries come as references to this revision's (sessionDelta.ts)
+    const rundown = applyDelta(data?.rundown, baseRev === this.rev ? this.session?.rundown as RundownEntry[] : null)
+    if (!rundown || !isValidRundown(rundown)) return { ok: false, rev: this.rev, data: this.session }
+    this.session = { ...data, rundown }
+    const prevRev = this.rev
     this.rev++
-    this.emit('session:changed', { data, from: from ?? null, rev: this.rev })
+    // Passed on as it came: the other UIs hold prevRev, or read the whole session
+    this.emit('session:changed', { data, from: from ?? null, rev: this.rev, prevRev })
     const result = { ok: true, rev: this.rev }
     if (this.sessionTimer) return result
     this.sessionTimer = setTimeout(() => this.flushSession(), SESSION_WRITE_MS)

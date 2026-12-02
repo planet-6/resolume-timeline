@@ -161,7 +161,7 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
         <button className="btn ghost browser-icon" onClick={() => refresh()} disabled={loading} title="Refresh from Resolume">
           {loading ? '…' : '↺'}
         </button>
-        <button className="btn ghost browser-icon" onClick={onClose} title="Close">✕</button>
+        <button className="btn ghost browser-icon" onClick={onClose} title="Close" aria-label="Close">✕</button>
       </div>
 
       {decks.length > 0 && (

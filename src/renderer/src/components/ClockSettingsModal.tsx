@@ -140,7 +140,7 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <span className="modal-title">Project settings <span className="modal-title-sub">{showfileName}</span></span>
-          <button className="btn ghost modal-close" onClick={onClose} title="Close">✕</button>
+          <button className="btn ghost modal-close" onClick={onClose} title="Close" aria-label="Close">✕</button>
         </div>
 
         <div className="modal-body">

@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Track, LayerTrack, GroupTrack, Show, AutomationSubTrack, Keyframe, LaneKind, ClipCue } from '../../../shared/show'
 import type { ResolumeComposition, ResolumeLayer } from '../../../shared/resolume'
 import { layerTransitionParam } from '../../../shared/resolume'
 import { ConfirmDialog } from './ConfirmDialog'
 import { LONG_PRESS_MS } from '../touch'
 import { formatValue, type ParamInfo } from '../../../shared/paramTree'
-import { laneColor } from '../laneColor'
 import { frameKeyframes, sampleLane } from '../../../shared/automation'
 import type { LaneStatusMap } from '../laneStatus'
 import { DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_LANE_H, MIN_AUTO_H } from '../layout'
+
+const STICKY_H = 24   // the sticky layer band (TimelineCanvas draws the same height)
 import { smpteToFrames } from './timeUtils'
 import { useFrame } from '../frameStore'
 import { ParamPicker, KIND_GLYPH, type PickBinding, type PickerClip } from './ParamPicker'
@@ -18,6 +19,8 @@ const remote: boolean = !!(window as any).timeline?.__remote
 
 interface Props {
   tracks: Track[]
+  focusName: string | null       // Focus (F): the one open layer, the others folded (App)
+  onExitFocus: () => void
   selectedIdx: number | null
   layerRowHeights: Record<string, number>
   autoLaneHeights: Record<string, number>
@@ -203,11 +206,12 @@ function splitLabel(auto: AutomationSubTrack): { owner: string; param: string } 
   if (!auto.ref) return { owner: sub, param }
   if (auto.ref.scope === 'clip') return { owner: sub ? `Clip · ${sub}` : 'Clip', param }
   if (auto.ref.scope === 'group') return { owner: sub ? `Group · ${sub}` : 'Group', param }
-  return { owner: sub || 'Layer', param }
+  // A layer's own parameter (Opacity, Master, Bypass) needs no owner: the lane is under its layer
+  return { owner: sub, param }
 }
 
 export function LaneHeaders({
-  tracks, selectedIdx, layerRowHeights, autoLaneHeights, scrollY, audioTrack, readOnly,
+  tracks, focusName, onExitFocus, selectedIdx, layerRowHeights, autoLaneHeights, scrollY, audioTrack, readOnly,
   composition, fps, laneStatus, overrides, onReenable, onToggleGroupCollapsed,
   onSelect, onToggleExpand, onSetAllExpanded, onToggleMute, onToggleLock, onResizeLayer, onResizeAutoLane,
   onAddParam, onRetarget, onUpdateAutomation, onSnapshot,
@@ -282,6 +286,22 @@ export function LaneHeaders({
 
   // Native non-passive listener: React's wheel handler is passive and cannot preventDefault
   const viewportRef = useRef<HTMLDivElement>(null)
+  // Sticky layer: while a layer's lanes fill the top of the view and its own row has scrolled
+  // away, a band names it (TimelineCanvas draws the same band over the lanes)
+  const innerRef = useRef<HTMLDivElement>(null)
+  const [sticky, setSticky] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const inner = innerRef.current
+    if (!inner) return
+    const top0 = inner.getBoundingClientRect().top
+    let found: number | null = null
+    for (const el of inner.querySelectorAll<HTMLElement>('.layer-block[data-ti]')) {
+      if (!el.querySelector('.auto-block')) continue
+      const r = el.getBoundingClientRect(), top = r.top - top0
+      if (top < scrollY && top + r.height > scrollY + STICKY_H + 8) { found = Number(el.dataset.ti); break }
+    }
+    setSticky(found)
+  }, [scrollY, tracks, layerRowHeights, autoLaneHeights])
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
@@ -415,7 +435,6 @@ export function LaneHeaders({
                       className={`lane-row auto-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${cue ? 'clip-lane' : ''}`}
                       style={{ height: autoH, ...(cue ? { ['--clip-color' as any]: cueColor } : {}) }}
                       onContextMenu={e => openMenu(e, i, ai)}>
-                      <div className="lane-stripe auto" style={{ background: broken ? 'var(--danger)' : laneColor(auto, lt, 'var(--live-fill)') }} />
                       {cue && <ClipThumb layerId={lt.resolumeLayerId} cue={cue} color={cueColor} height={autoH - 1} />}
                       <div className="lane-body">
                         {isEditingThis ? (
@@ -466,20 +485,24 @@ export function LaneHeaders({
                         )}
                         <div className="auto-line">
                           {ovrText == null && <LaneValue {...valueArgs} />}
-                          {ovrText == null && <button
-                            className={`bind-chip ${isLayerBound ? 'layer' : 'clip'}`}
-                            title={isLayerBound
-                              ? 'Fixed on the timeline — click to follow the clip'
-                              : 'Follows the clip — click to fix it on the timeline'}
+                          {/* Fixed on the timeline is the usual case and says nothing; a lane that
+                              moves with its clip says so (⛓ in the lane tools switches it) */}
+                          {ovrText == null && !isLayerBound && <button
+                            className="bind-chip clip"
+                            title="Follows the clip: moves when the clip moves. Click to fix it on the timeline."
                             disabled={readOnly}
                             onClick={e => { e.stopPropagation(); onToggleLayerBound(i, ai) }}
-                          >{isLayerBound ? 'LAYER' : 'CLIP'}</button>}
+                          >⛓ FOLLOWS CLIP</button>}
                           {ovrText != null && (
                             // Taken over: the operator's value replaces the playhead value and the
                             // LAYER/CLIP switch until handed back (the header has no room for all three)
                             <OvrChip {...valueArgs} ovrText={ovrText} onClick={() => onReenable([auto.id])} />
                           )}
                           <span className="auto-spacer" />
+                          {!readOnly && isLayerBound && (lt as Track).type === 'layer' && lt.clips.length > 0 && (
+                            <button className="lane-tool" title="Fixed on the timeline. Click: follow the clip (moves when the clip moves)"
+                              onClick={e => { e.stopPropagation(); onToggleLayerBound(i, ai) }}>⛓</button>
+                          )}
                           <button
                             className="lane-tool auto-hide"
                             title="Hide this lane (it keeps playing). Show it again from the hidden-lanes button on the layer."
@@ -554,12 +577,15 @@ export function LaneHeaders({
   return (
     <div className="lane-headers" style={{ userSelect: resizing ? 'none' : undefined }}>
       <div className="ruler-corner">
-        <span>Layers <span className="ruler-corner-count">{tracks.length}</span></span>
-        <button
+        {focusName != null
+          ? <button className="focus-crumb" onClick={onExitFocus} title={`Focus: only ${focusName} is open. F or click: all layers`}>
+              <span className="focus-name">{focusName}</span> ✕</button>
+          : <span>Layers <span className="ruler-corner-count">{tracks.length}</span></span>}
+        {focusName == null && <button
           className="corner-expand"
           title={anyExpanded ? 'Hide automation on all layers' : 'Show automation on all layers'}
           onClick={() => onSetAllExpanded(!anyExpanded)}
-        >{anyExpanded ? '▸ all' : '▾ all'}</button>
+        >{anyExpanded ? '▸ all' : '▾ all'}</button>}
         <div className="ruler-mode" role="group" aria-label="Ruler">
           {([['timecode', 'TC', 'Ruler in timecode'], ['bars', 'BARS', 'Ruler in bars and beats']] as const).map(([m, l, tip]) => (
             <button key={m} className={`ruler-mode-btn ${rulerMode === m ? 'on' : ''}`}
@@ -607,7 +633,7 @@ export function LaneHeaders({
 
       <div className="lanes-viewport" ref={viewportRef}
         onPointerDown={onTouchDown} onPointerMove={onTouchMove} onPointerUp={onTouchUp} onPointerCancel={onTouchUp}>
-        <div className="lanes-inner" style={{ transform: `translateY(-${scrollY}px)` }}>
+        <div className="lanes-inner" ref={innerRef} style={{ transform: `translateY(-${scrollY}px)` }}>
           {tracks.map((track, i) => {
             const h = layerRowHeights[track.id] ?? DEFAULT_LANE_H
             const isSelected = i === selectedIdx
@@ -700,8 +726,9 @@ export function LaneHeaders({
             const addKey = `add:${lt.id}`
             return (
               <div key={lt.id}
-                className={group ? 'member-block' : undefined}
-                style={group ? { ['--group-color' as any]: group.color ?? 'var(--group-none)' } : undefined}>
+                data-ti={i}
+                className={`layer-block${group ? ' member-block' : ''}${isSelected ? ' selected' : ''}`}
+                style={{ ['--layer-color' as any]: lt.color ?? 'var(--bg-splitter)', ...(group ? { ['--group-color' as any]: group.color ?? 'var(--group-none)' } : {}) }}>
                 <div
                   className={`lane-row layer-row ${isSelected ? 'selected' : ''} ${i % 2 ? 'alt' : ''} ${lt.muted || group?.muted ? 'muted' : ''} ${group ? 'in-group' : ''}`}
                   style={{ height: h }}
@@ -758,6 +785,18 @@ export function LaneHeaders({
             )
           })}
         </div>
+        {sticky != null && tracks[sticky]?.type === 'layer' && (() => {
+          const lt = tracks[sticky] as LayerTrack
+          const n = lt.automations.filter(a => a.visible !== false).length
+          return (
+            <div className="sticky-layer" style={{ ['--layer-color' as any]: lt.color ?? 'var(--bg-splitter)' }}
+              title={`${lt.name}: its row is above. Click to select it.`} onClick={() => onSelect(sticky)}>
+              <span className="lane-num">{lt.resolumeLayerIndex}</span>
+              <span className="sticky-name">{lt.name}</span>
+              <span className="sticky-meta">· {n} {n === 1 ? 'lane' : 'lanes'}</span>
+            </div>
+          )
+        })()}
       </div>
       {pickerEl}
       {confirmRemove && (() => {

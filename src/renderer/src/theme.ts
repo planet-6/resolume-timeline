@@ -5,6 +5,7 @@ export const T = {
   well: '#0a0909',
   monitor: '#151514',
   lane: '#1b1a19',
+  laneChild: '#121110',   // automation lanes under a layer (darker: they hang under it)
   laneAlt: '#201f1e',
   track: '#2a2a2a',
   header: '#2c2c2c',
@@ -15,8 +16,8 @@ export const T = {
 
   textHi: '#ffffff',
   text: '#e6e6e6',
-  textDim: '#9a9a9a',
-  textFaint: '#6e6e6e',
+  textDim: '#b0b0b0',
+  textFaint: '#8f8f8f',
   textOnLive: '#111111',
 
   live: '#a1fcd5',

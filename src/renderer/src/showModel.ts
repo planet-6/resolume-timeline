@@ -9,7 +9,7 @@ import type { LaneStatusMap } from './laneStatus'
 import { smpteToFrames } from './components/timeUtils'
 import { beatFrames, frameToBeats, type Tempo } from './grid'
 
-export interface ClipSpan { start: number; end: number; name: string; color?: string }
+export interface ClipSpan { id: string; start: number; end: number; name: string; color?: string }   // id: the cue's
 
 export interface ShowLane {
   lane: AutomationSubTrack
@@ -33,7 +33,7 @@ export interface ShowLayer {
 
 export type ShowEvent =
   | { kind: 'section'; frame: number; marker: Marker }
-  | { kind: 'clip'; frame: number; layer: ShowLayer; name: string; from: string | null }
+  | { kind: 'clip'; frame: number; layer: ShowLayer; name: string; from: string | null; cueId: string }
   | { kind: 'clear'; frame: number; layer: ShowLayer; name: string }
   | { kind: 'move'; frame: number; layer: ShowLayer; lane: ShowLane; move: Move }
   // A run of quick steps on one lane (a strobe, a flicker): one event, not one per step
@@ -102,7 +102,7 @@ function build(show: Show): ShowModel {
   for (const layer of layers) {
     layer.clips.forEach((c, i) => {
       const prev = layer.clips[i - 1]
-      events.push({ kind: 'clip', frame: c.start, layer, name: c.name, from: prev && c.start - prev.end <= changeGap ? prev.name : null })
+      events.push({ kind: 'clip', frame: c.start, layer, name: c.name, from: prev && c.start - prev.end <= changeGap ? prev.name : null, cueId: c.id })
       const next = layer.clips[i + 1]
       if (c.end !== Infinity && (!next || next.start - c.end > changeGap)) events.push({ kind: 'clear', frame: c.end, layer, name: c.name })
     })
@@ -139,7 +139,7 @@ function clipSpans(lt: LayerTrack, toF: (t: string) => number): ClipSpan[] {
     .filter((s, i, all) => i === 0 || all[i - 1].f !== s.f)
   return starts.map(({ c, f, d }, i) => {
     const nextF = i + 1 < starts.length ? starts[i + 1].f : Infinity
-    return { start: f, end: Math.min(d > 0 ? f + d : Infinity, nextF), name: c.clipName, color: c.color ?? c.resolumeColor }
+    return { id: c.id, start: f, end: Math.min(d > 0 ? f + d : Infinity, nextF), name: c.clipName, color: c.color ?? c.resolumeColor }
   })
 }
 

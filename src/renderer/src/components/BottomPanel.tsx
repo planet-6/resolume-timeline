@@ -23,6 +23,8 @@ interface Props {
   track: LayerTrack | null; cue: ClipCue | null
   group: GroupTrack | null      // selected Resolume layer group (Arena)
   decks: DeckInfo[]
+  cueMissing: boolean           // the cue's slot is empty in Arena (missing.ts)
+  tcOffset: number              // frames: the timeline's start TC (times show the clock's TC too)
   cueIdx: number | null; trackIdx: number | null; fps: number
   height: number
   readOnly: boolean
@@ -40,7 +42,7 @@ interface Props {
 }
 
 export function BottomPanel({
-  track, cue, group, decks, cueIdx, trackIdx, fps, height, readOnly, onResize,
+  track, cue, group, decks, cueMissing, tcOffset, cueIdx, trackIdx, fps, height, readOnly, onResize,
   onUpdateCue, onDeleteCue, onToggleKey, onParamEdit, onSeek, onSelectCue, onClose,
 }: Props) {
   const [tab, setTab] = useState<'cue' | 'layer' | 'clip'>('cue')
@@ -120,7 +122,7 @@ export function BottomPanel({
     />
   )
   const roChip = readOnly && <span className="chip">SHOW · read-only</span>
-  const closeBtn = <button className="btn ghost bp-icon" onClick={onClose} title="Close">✕</button>
+  const closeBtn = <button className="btn ghost bp-icon" onClick={onClose} title="Close" aria-label="Close">✕</button>
   const title = (t: LayerTrack, sub: string) => (
     <div className="bp-title">
       <span className="bp-stripe" style={{ background: t.color ?? 'var(--text-faint)' }} />
@@ -272,6 +274,8 @@ export function BottomPanel({
             <div className="bp-row">
               <span className="bp-label">Clip slot</span>
               <span className="bp-val mono">{cue.clipIndex}</span>
+              {cueMissing && <span className="bp-val bp-missing"
+                title="Put the clip back in this slot in Arena, or drop another clip on the cue from the clip browser">Empty in Arena · fires nothing</span>}
             </div>
             <div className="bp-row">
               <span className="bp-label">Deck</span>
@@ -291,6 +295,8 @@ export function BottomPanel({
             <div className="bp-row">
               <span className="bp-label">Start</span>
               <span className="bp-val mono">{cue.time}</span>
+              {/* The clock shows the timeline's start TC added (LTC): the same moment in its numbers */}
+              {tcOffset > 0 && <span className="bp-val mono bp-tc" title="On the clock (the timeline's start TC added)">TC {framesToSmpte(smpteToFrames(cue.time, fps) + tcOffset, fps)}</span>}
             </div>
             <div className="bp-row">
               <span className="bp-label">Duration</span>
@@ -355,7 +361,8 @@ export function BottomPanel({
             })()}
             <div className="bp-row bp-row-action">
               <span className="bp-label" />
-              <button className="btn bp-fire" onClick={() => fire(track, cue)}>▶ Fire</button>
+              <button className="btn bp-fire" disabled={cueMissing} title={cueMissing ? 'The slot is empty in Arena' : undefined}
+                onClick={() => fire(track, cue)}>▶ Fire</button>
             </div>
           </div>
         )}

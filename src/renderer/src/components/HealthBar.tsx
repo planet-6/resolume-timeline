@@ -26,6 +26,7 @@ const ago = (since: number, now: number) => {
 
 export function HealthBar(p: Props) {
   const { manual, fps, onDismissRecError, onReenable, onReconnect } = p
+  const [warnsOpen, setWarnsOpen] = useState(false)
   const alarms = alarmsOf(p)
   const get = (id: string) => alarms.find(a => a.id === id)
   const offline = get('offline'), noLtc = get('no-ltc')
@@ -43,7 +44,11 @@ export function HealthBar(p: Props) {
 
   if (!alarms.length) return null
   const recording = get('recording'), recArmed = get('rec-armed'), recError = get('rec-error')
-  const notHere = get('ltc-not-here'), manualAlarm = get('manual'), broken = get('broken')
+  const manualAlarm = get('manual')
+  // Warnings (nothing is off air): one row each, or one row for all of them when there are
+  // several, opened on a click; what stops the show (above) always has its own row
+  const warns = (['ltc-not-here', 'missing-tracks', 'missing-clips', 'changed-clips', 'broken'] as const).map(get).filter(a => !!a)
+  const folded = warns.length > 1 && !warnsOpen
   return (
     <div className="health-bar" role="alert">
       {recording && (
@@ -82,12 +87,7 @@ export function HealthBar(p: Props) {
           <span>{noLtc.detail}{ltcSince ? ` · ${ago(ltcSince, now)}` : ''}</span>
         </div>
       )}
-      {notHere && (
-        <div className="health-item warn">
-          <b>{notHere.title}</b>
-          <span>{notHere.detail}</span>
-        </div>
-      )}
+
       {manualAlarm && (
         <div className="health-item manual">
           <b>{manualAlarm.title}</b>
@@ -102,12 +102,18 @@ export function HealthBar(p: Props) {
             title="Give every taken-over parameter back to the timeline (it follows the timecode again)">↺ Back to timeline</button>
         </div>
       )}
-      {broken && (
-        <div className="health-item warn">
-          <b>{broken.title}</b>
-          <span>{broken.detail}</span>
+      {folded ? (
+        <button className="health-item warn health-fold" onClick={() => setWarnsOpen(true)} title="Show each warning">
+          <b>▸ {warns.length} WARNINGS</b>
+          <span className="health-detail">{warns.map(a => a.title.toLowerCase()).join(' · ')}</span>
+        </button>
+      ) : warns.map((a, k) => (
+        <div key={a.id} className="health-item warn">
+          <b>{a.title}</b>
+          <span className="health-detail">{a.detail}</span>
+          {k === 0 && warns.length > 1 && <button className="btn-sm" onClick={() => setWarnsOpen(false)}>Fold</button>}
         </div>
-      )}
+      ))}
     </div>
   )
 }

@@ -54,8 +54,10 @@ Timeline edits are locked. Stop and switching timelines need a second press whil
 ### SHOW mode: Tablet style
 
 The show view, readable from two metres: the clock, the section strip, the radar, the coming events and big **BACK · STOP · PLAY · GO** buttons.
-- Open it on any tablet with the link and QR code from the top bar's **Tablet** button.
-- `VIEW` sets its size (Compact, Normal or Large) and its scale.
+- Open it on any tablet with the link and QR code from the top bar's **Tablet** button. A tablet or phone shows only this view; the editor stays on the computer.
+- Tap **⛶ FULL SCREEN** (or anywhere on the view that isn't a button) to hide the browser. Android's Back leaves full screen, not the show.
+- `VIEW` sets its size (Compact, Normal or Large), its scale and full screen, and holds the rarely used **REC ARENA** and **SETUP**.
+- Over USB (Android, USB debugging): `adb reverse tcp:5180 tcp:5180` and open `http://localhost:5180/?k=…`. The screen then stays on through the browser's wake lock (**AWAKE**; on the Wi-Fi link it shows **AWAKE?**, so set the tablet's screen timeout).
 
 A **phone** always gets a compact version of this view.
 

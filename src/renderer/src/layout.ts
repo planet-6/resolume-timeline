@@ -4,7 +4,7 @@ import { TOUCH_LARGE } from './touch'
 export const RULER_H = 32         // time ruler + marker strip
 export const AUDIO_LANE_H = 64    // pinned audio lane under the ruler
 export const DEFAULT_LANE_H = TOUCH_LARGE ? 72 : 56  // layer (clip) lane (touch, Large: room for a finger)
-export const DEFAULT_AUTO_H = TOUCH_LARGE ? 72 : 56  // automation sub-lane
+export const DEFAULT_AUTO_H = TOUCH_LARGE ? 72 : 44  // automation sub-lane (lower than its layer: it hangs under it)
 export const MIN_LANE_H = 36
 export const MIN_AUTO_H = 40
 

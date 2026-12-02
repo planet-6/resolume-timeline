@@ -5,6 +5,7 @@ import { ViewMenu } from './ViewMenu'
 import { useFrame } from '../frameStore'
 import { framesToSmpte } from './timeUtils'
 import type { RundownEntry, ShowEntry, BreakEntry } from '../../../shared/concert'
+import { songNumber } from '../../../shared/concert'
 
 interface Props {
   rundown: RundownEntry[]
@@ -175,9 +176,9 @@ export function RundownStrip({
             {menu === 'file' && (
               <div className="dropdown" onClick={e => e.stopPropagation()}>
                 <button className={`dropdown-item ${confirmReplace === 'new' ? 'confirm' : ''}`} disabled={showMode}
-                  onClick={() => replace('new')}>{confirmReplace === 'new' ? 'Discard unsaved changes? Click again' : 'New showfile'}</button>
+                  onClick={() => replace('new')}>{confirmReplace === 'new' ? 'Unsaved changes · click again' : 'New showfile'}</button>
                 <button className={`dropdown-item ${confirmReplace === 'open' ? 'confirm' : ''}`} disabled={showMode}
-                  onClick={() => replace('open')}>{confirmReplace === 'open' ? 'Discard unsaved changes? Click again' : 'Open showfile…'}</button>
+                  onClick={() => replace('open')}>{confirmReplace === 'open' ? 'Unsaved changes · click again' : 'Open showfile…'}</button>
                 <div className="dropdown-sep" />
                 <button className="dropdown-item" onClick={() => { onSaveShowfile(); setMenu(null) }}>
                   Save<span className="dropdown-key">⌘S</span>
@@ -279,7 +280,7 @@ export function RundownStrip({
                   <div className="rd-stripe" style={{ background: entry.color }} />
                   <div className="rd-body">
                     <div className="rd-head">
-                      <span className="rd-num mono">{String(idx + 1).padStart(2, '0')}</span>
+                      <span className="rd-num mono">{songNumber(rundown, idx)}</span>
                       {isLive && <span className="chip live">▶ Live</span>}
                       {isActive && !isLive && <span className="chip">Now</span>}
                       {isNext && <span className="chip next">▷ Next</span>}
@@ -291,8 +292,9 @@ export function RundownStrip({
                       const sh = (entry as ShowEntry).show
                       const src = tcSourceLabel(sh.clock.source)
                       const start = sh.clock.offset || '00:00:00:00'
-                      const parts = [src, ...(src === 'INT' && start === '00:00:00:00' ? [] : [start]), ...(sh.bpm ? [`${sh.bpm} BPM`] : [])]
-                      return <div className="rd-meta mono" title={`Clock: ${src} · start ${start}${sh.bpm ? ` · ${sh.bpm} BPM ${sh.beatsPerBar ?? 4}/4` : ''}`}>{parts.join(' · ')}</div>
+                      const clock = [src, ...(src === 'INT' && start === '00:00:00:00' ? [] : [start])].join(' · ')
+                      return <div className="rd-meta mono" title={`Clock: ${src} · start ${start}${sh.bpm ? ` · ${sh.bpm} BPM ${sh.beatsPerBar ?? 4}/4` : ''}`}>
+                        <span className="rd-meta-tc">{clock}</span>{sh.bpm ? <span className="rd-meta-bpm">&nbsp;· {sh.bpm} BPM</span> : null}</div>
                     })() : (
                       <div className="rd-meta mono">⏸ {(entry as BreakEntry).duration}</div>
                     )}
@@ -307,7 +309,7 @@ export function RundownStrip({
                           Delete?
                         </button>
                       ) : (
-                        <button className="rd-ctl" title="Remove" onClick={e => { e.stopPropagation(); setConfirmDeleteId(entry.id) }}>✕</button>
+                        <button className="rd-ctl" title="Remove" aria-label="Remove" onClick={e => { e.stopPropagation(); setConfirmDeleteId(entry.id) }}>✕</button>
                       )}
                     </div>
                   )}
@@ -325,8 +327,16 @@ export function RundownStrip({
           <div className={`nn-card now ${playing ? 'live' : ''}`}>
             <div className="nn-head">
               <span className="nn-label">Now</span>
-              {active && <span className="nn-num mono">{String(activeIdx + 1).padStart(2, '0')}</span>}
-              <span className={`nn-state ${playing ? 'live' : ''}`}>{playing ? '▶ Live' : '■ Stopped'}</span>
+              {active && <span className="nn-num mono">{songNumber(rundown, activeIdx)}</span>}
+              {/* An LTC timeline in SHOW mode doesn't stop: it waits for its timecode to come in */}
+              {(() => {
+                const sh = active?.type === 'show' ? (active as ShowEntry).show : null
+                const ltc = sh ? tcSourceLabel(sh.clock.source) : 'INT'
+                const waits = !playing && showMode && ltc !== 'INT'
+                return <span className={`nn-state ${playing ? 'live' : waits ? 'waits' : ''}`}
+                  title={waits ? `Starts when ${ltc} reaches ${sh!.clock.offset || '00:00:00:00'}` : undefined}>
+                  {playing ? '▶ Live' : waits ? `◷ ${ltc} ${sh!.clock.offset || '00:00:00:00'}` : '■ Stopped'}</span>
+              })()}
             </div>
             <div className="nn-name" title={active ? `${entryName(active)}${showMode ? '' : ' — double-click to edit'}` : ''}
               onDoubleClick={() => { if (active && !showMode) onEdit(active.id) }}>{active ? entryName(active) : '—'}</div>
@@ -339,15 +349,17 @@ export function RundownStrip({
           <div className={`nn-card next ${next ? '' : 'empty'}`}>
             <div className="nn-head">
               <span className="nn-label">Next</span>
-              {next && <span className="nn-num mono">{String(activeIdx + 2).padStart(2, '0')}</span>}
+              {next && <span className="nn-num mono">{songNumber(rundown, activeIdx + 1)}</span>}
             </div>
             <div className="nn-name" title={next ? entryName(next) : ''}>{next ? entryName(next) : 'End of rundown'}</div>
             <div className="nn-sub">{next ? entryMeta(next) : 'No more entries'}</div>
           </div>
-          <button className="go-btn" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => onGo(1)} disabled={!next}
+          {/* SHOW mode while playing: the first press arms GO, and the button itself says so (as on
+              the tablet), not only the rundown card, which can be scrolled out of sight */}
+          <button className={`go-btn${next && confirmEntryId === next.id ? ' armed' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => onGo(1)} disabled={!next}
             title={next ? `GO: load “${entryName(next)}” (Enter)` : 'No next entry'}>
-            <span className="go-word">GO →</span>
-            <span className="go-hint">{next ? `load ${String(activeIdx + 2).padStart(2, '0')}` : 'end'}</span>
+            <span className="go-word">{next && confirmEntryId === next.id ? 'AGAIN' : 'GO →'}</span>
+            <span className="go-hint">{next && confirmEntryId === next.id ? 'to go' : next ? next.type === 'break' ? 'break' : `load ${songNumber(rundown, activeIdx + 1)}` : 'end'}</span>
           </button>
         </div>
       </div>

@@ -1,7 +1,8 @@
 // Show-safety alarms, one list for every view: the desktop's health bar and the show view's top
 // band show the same conditions with the same words. Shown while playing or in SHOW mode, when a
-// silent failure would otherwise go unnoticed from FOH; a manual takeover and Arena recording
-// are shown always.
+// silent failure would otherwise go unnoticed from FOH; a manual takeover, Arena recording and
+// what the timeline expects in Arena and Arena doesn't have (lanes, clips, layers) are shown
+// always, so the programmer sees them the night before.
 
 export type ArenaRecState = { armed: boolean; state: 'idle' | 'starting' | 'recording'; file?: string | null; error: string | null }
 
@@ -15,12 +16,16 @@ export interface ClockStatus {
 export interface HealthInput extends ClockStatus {
   active: boolean              // playing or SHOW mode
   resolumeConnected: boolean
-  brokenLanes: number
+  brokenLanes: string[]        // lanes whose parameter is gone: "L2 Blur"
+  missingClips: string[]       // cues on an empty slot: "L1 Intro loop"
+  changedClips: string[]       // cues whose slot holds another clip: "L1 Intro → Logo"
+  missingTracks: string[]      // timeline layers / groups Arena doesn't have
   manual: { id: string; name: string }[]   // automated parameters the operator took over in Resolume
   arenaRec: ArenaRecState
 }
 
 export type AlarmId = 'recording' | 'rec-armed' | 'rec-error' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
+  | 'missing-clips' | 'missing-tracks' | 'changed-clips'
 
 export interface Alarm {
   id: AlarmId
@@ -40,9 +45,26 @@ export function alarmsOf(h: HealthInput): Alarm[] {
   if (h.active && noLtc) out.push({ id: 'no-ltc', level: 'danger', title: 'NO LTC', detail: 'the timeline is not following timecode' })
   if (h.active && h.ltcNotHere && !noLtc) out.push({ id: 'ltc-not-here', level: 'warn', title: 'TIMELINE NOT RUNNING', detail: h.ltcNotHere })
   if (h.manual.length) out.push({ id: 'manual', level: 'warn', title: `MANUAL · ${h.manual.length}`, detail: h.manual.map(m => m.name).join(', ') })
-  if (h.active && h.brokenLanes > 0) out.push({
-    id: 'broken', level: 'warn', title: `${h.brokenLanes} ${h.brokenLanes === 1 ? 'LANE' : 'LANES'} WITHOUT TARGET`,
-    detail: 'their parameter no longer exists in Resolume — they send nothing',
+  const n = h.missingTracks.length, c = h.missingClips.length, b = h.brokenLanes.length
+  if (n) out.push({
+    id: 'missing-tracks', level: 'warn', title: `${n} ${n === 1 ? 'LAYER' : 'LAYERS'} NOT IN ARENA`,
+    detail: `${names(h.missingTracks)}: their clips and lanes send nothing`,
+  })
+  if (c) out.push({
+    id: 'missing-clips', level: 'warn', title: `${c} ${c === 1 ? 'CLIP' : 'CLIPS'} MISSING IN ARENA`,
+    detail: `${names(h.missingClips)}: the slot is empty, the cue fires nothing`,
+  })
+  const ch = h.changedClips.length
+  if (ch) out.push({
+    id: 'changed-clips', level: 'warn', title: `${ch} ${ch === 1 ? 'CLIP' : 'CLIPS'} CHANGED IN ARENA`,
+    detail: `${names(h.changedClips)}: the slot holds another clip now, the cue fires that one`,
+  })
+  if (b) out.push({
+    id: 'broken', level: 'warn', title: `${b} ${b === 1 ? 'LANE' : 'LANES'} WITHOUT TARGET`,
+    detail: `${names(h.brokenLanes)}: the parameter no longer exists in Resolume, the lane sends nothing`,
   })
   return out
 }
+
+/** The first few by name, then how many more. */
+const names = (list: string[]) => list.length > 3 ? `${list.slice(0, 3).join(', ')} +${list.length - 3} more` : list.join(', ')
