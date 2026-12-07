@@ -163,7 +163,7 @@ export class Scheduler {
   // effect at once while stopped: it is parked on the playhead again, or let go to run free.
   private linkedSig = new Map<number, string>()
   private relinkEdited() {
-    if (!this.show || this.transport.playing) return
+    if (!this.show || this.transport.playing || this.detached) return
     const fps = this.show.frameRate, T = this.transport.now()
     for (const track of this.show.tracks) {
       if (track.type !== 'layer') continue
@@ -197,6 +197,7 @@ export class Scheduler {
   }
 
   private pushTempo() {
+    if (this.detached) return
     const bpm = this.linkedBpm()
     // Unlinked (or no BPM): forget the last push, so linking again sends the tempo at once
     if (bpm == null) { this.tempoPushed = ''; return }
@@ -415,9 +416,10 @@ export class Scheduler {
 
   // connectMs: connect the clip here (prepared connect, see connectLayer), release after ms
   private async syncClip(layer: number, cue: ClipCue, check = false, connectMs?: number) {
-    if (!this.show || this.activeCue.get(layer) !== cue.id) return   // another clip took the layer
+    if (!this.show || this.detached || this.activeCue.get(layer) !== cue.id) return   // another clip took the layer
     const t0 = this.transport.exactFrame()
     const c = await this.clipJsonOf(layer, cue)
+    if (this.detached) return   // detached while Resolume answered
     const pos = c?.transport?.position, dirP = c?.transport?.controls?.playdirection
     if (connectMs !== undefined && (!pos || !dirP)) { this.osc.connectClip(layer, cue.clipIndex, connectMs); return }
     if (!pos || !dirP || this.activeCue.get(layer) !== cue.id) return
@@ -437,6 +439,11 @@ export class Scheduler {
       }
     }
     if (!playing && !check) await setDirection()   // pause first, so the position set below holds
+    if (this.detached) {
+      // UNLINK while the pause was in flight: it may have landed after detach's restore
+      if (!playing && !check && dir !== '||') { this.pausedDir.delete(cue.clipId); await this.rest.setParamById(dirP.id, dir) }
+      return
+    }
     if (check) {
       // Compare with where the media should have been when Resolume answered (the middle of
       // the request); a loop wrapping between the two counts the short way round
@@ -475,7 +482,9 @@ export class Scheduler {
       ms !== null ? this.rest.setParamById(pos.id, ms) : null,
     ])
     const restoreAway = () => { if (awayP && away && away !== 'Continue') setTimeout(() => this.rest.setParamById(awayP.id, away), AWAY_RESTORE_MS) }
-    if (this.activeCue.get(layer) !== cue.id) {   // another clip took the layer meanwhile
+    // Another clip took the layer meanwhile, or UNLINK came while the sets were in flight: no
+    // connect, and a clip we just paused plays on (its pause landed after detach's restore)
+    if (this.detached || this.activeCue.get(layer) !== cue.id) {
       if (hold && dir !== '||') this.rest.setParamById(dirP.id, dir)
       restoreAway()
       return
@@ -535,6 +544,43 @@ export class Scheduler {
     if (!armed && this.recordTimer) { clearTimeout(this.recordTimer); this.recordTimer = null; this.recordPending.clear() }
   }
 
+  // Detached (the emergency switch): the timeline lets go of Arena. Nothing is sent, connected,
+  // paused or cleared; clips in Arena play on as they are and parameters stay where they are.
+  // The transport is stopped and LTC ignored by the engine host. Selecting a timeline (GO, a
+  // card, Follow TC) or Re-attach ends it.
+  private detached = false
+  get isDetached() { return this.detached }
+
+  detach() {
+    if (this.detached) return
+    this.detached = true
+    this.epoch++                 // queued cross-deck connects are off
+    this.linkPending.clear()     // queued clip moves too
+    this.prerolled.clear()       // and their preroll marks (else a later Play skips the connect)
+    this.restPending.clear()     // values held back for sending
+    this.ws.clearPending()
+    if (this.recordTimer) { clearTimeout(this.recordTimer); this.recordTimer = null; this.recordPending.clear() }
+    // Clips we hold paused on the playhead (stopped) run on: Arena is on its own now
+    void this.restoreAllClips()
+  }
+
+  /** Back under the timeline: nothing is sent until the transport moves (Play, LTC, a locate). */
+  attach() {
+    if (!this.detached) return
+    this.detached = false
+    this.linkedPlaying = this.transport.playing   // no play / stop edge from the detached time
+    this.wasPlaying = this.transport.playing
+    this.lastFrame = this.transport.now()
+    // What the operator did in Arena meanwhile is the new baseline, not a MANUAL takeover; every
+    // lane sends again at the next move (Play on the same frame too), the timeline takes Arena back
+    this.lastSeen.clear()
+    this.lastSent.clear()
+    this.wasInside.clear()
+    // Which clip is on air is not known any more (the operator may have triggered others):
+    // the next Play / move connects the timeline's clips again instead of only moving them
+    this.activeCue.clear()
+  }
+
   /** The show's state at the playhead now (clips, lanes), whether or not the frame changed. */
   recallNow() {
     const T = this.transport.now()
@@ -558,7 +604,7 @@ export class Scheduler {
       this.lastSent.delete(id)
     }
     this.emitOverrides()
-    this.updateAllAutomation(this.transport.now(), true)
+    this.updateAllAutomation(this.transport.now(), true)   // nothing while detached
   }
 
   /** Value set by the app itself (engine or inspector fader): not an operator change. */
@@ -611,6 +657,7 @@ export class Scheduler {
   // A value of an automated parameter as Resolume reports it (WebSocket push or poll).
   // Not our own echo and different from the last one seen = the operator moved it.
   private observe(auto: AutomationSubTrack, target: LaneTarget, value: number | string | boolean) {
+    if (this.detached) return   // Arena is the operator's while detached
     const seen = this.lastSeen.get(auto.id)
     this.lastSeen.set(auto.id, value)
     if (seen === undefined || sameValue(seen, value, target)) return
@@ -664,7 +711,7 @@ export class Scheduler {
   // doesn't cover yet; every 2 s all of them, in case a push was missed.
   private watching = false
   private async watchManualChanges() {
-    if (this.watching || !this.show) return
+    if (this.watching || !this.show || this.detached) return
     this.watching = true
     try {
       const full = Date.now() - this.lastFullPoll > 2000
@@ -697,10 +744,12 @@ export class Scheduler {
     }
   }
   private tickFrame() {
+    if (this.detached) return
     const T = this.transport.now()
     if (this.transport.playing !== this.linkedPlaying) {
       this.linkedPlaying = this.transport.playing
-      if (!this.transport.playing) this.epoch++   // stopped: queued cross-deck connects are off
+      // Stopped: queued cross-deck connects are off, and their preroll marks with them
+      if (!this.transport.playing) { this.epoch++; this.prerolled.clear() }
       this.linkTransport(T)
     }
     // Stopped = the next frame change starts playback (the first frames after Play may not move)
@@ -827,7 +876,7 @@ export class Scheduler {
   }
 
   private updateAllAutomation(T: number, force = false) {
-    if (!this.show) return
+    if (!this.show || this.detached) return
     const fps = this.show.frameRate
     const mutedGroups = mutedGroupIds(this.show)
     for (const track of this.show.tracks) {

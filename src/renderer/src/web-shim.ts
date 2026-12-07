@@ -147,6 +147,7 @@ if (!w.timeline) {
     remoteCommand: (cmd: string) => rpc('remoteCommand', cmd, clientId),
     onRemoteCmd: on('remote:cmd'),
     stop: () => rpc('stop', clientId),
+    setDetached: (on: boolean) => rpc('setDetached', on, clientId),
     locate: (frame: number) => rpc('locate', frame, clientId),
     getState: () => rpc('getState'),
 

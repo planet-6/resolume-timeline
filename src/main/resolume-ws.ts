@@ -19,6 +19,9 @@ export class ResolumeWs {
   private stopped = true
   private updateCb: ((id: number, value: Value, initial: boolean) => void) | null = null
   private pending = new Map<number, Value>()   // values held back while the socket is backed up
+
+  /** Drop values held back (UNLINK: nothing more goes to Arena). */
+  clearPending() { this.pending.clear() }
   private pinger: NodeJS.Timeout | null = null
 
   constructor(private endpoint: () => { host: string; port: number }) {}

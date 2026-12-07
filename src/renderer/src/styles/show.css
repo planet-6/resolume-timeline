@@ -111,6 +111,8 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-alarm.danger i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-hi); animation: chip-blink 1s steps(2, start) infinite; }
 .sv-alarm.warn { box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
 .sv-alarm.manual { color: var(--loop); padding-right: 0; }
+.sv-alarm.danger.unlinked { background: var(--loop); color: var(--text-on-live); }
+.sv-alarm.danger.unlinked i { background: var(--text-on-live); }
 .sv-alarm.manual > b { color: var(--text-on-live); background: var(--loop); padding: 4px var(--sp-2); }
 .sv-giveback {
   height: calc(var(--s-band) - 8px); padding: 0 var(--sp-2); background: var(--bg-control); color: var(--text-hi);
@@ -303,7 +305,19 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 
 /* ── Controls ────────────────────────────────────────────────────────── */
 
-.sv-ctl { display: grid; grid-template-columns: var(--s-prev) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 1px; background: var(--bg-gutter); }
+.sv-ctl { display: grid; grid-template-columns: var(--s-prev) var(--s-prev) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 1px; background: var(--bg-gutter); }
+/* UNLINK (emergency): amber, set apart from BACK by a gap; unlinked it fills and pulses */
+.sv-btn.unlink { margin-right: var(--sp-3); color: var(--loop); box-shadow: inset 0 0 0 2px var(--loop); }
+.sv-btn.unlink .sv-sub { color: inherit; opacity: 0.8; }
+.sv-btn.unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; animation: sv-unlink-pulse 0.9s ease-in-out infinite alternate; }
+.sv-btn.unlink:disabled { box-shadow: none; color: var(--text-disabled); }
+@keyframes sv-unlink-pulse { to { opacity: 0.75; } }
+.sv-unlinked {
+  position: absolute; left: 0; right: 0; bottom: var(--s-ctl); z-index: 6; padding: var(--sp-2) var(--sp-3);
+  background: var(--loop); color: var(--text-on-live); font-size: var(--fs-label); font-weight: 700;
+}
+.sv-unlinked b { letter-spacing: 0.1em; margin-right: var(--sp-2); }
+.sv-phone .sv-unlinked { bottom: calc(var(--s-ctl) * 1.8 + 1px); }
 .sv-btn {
   min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   background: var(--bg-control); color: var(--text-hi); font-size: var(--s-lb); font-weight: 800; letter-spacing: 0.1em;
@@ -370,7 +384,8 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-pl-clip { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--live); font-weight: 700; }
 .sv-pl-clip.none { color: var(--text-faint); font-weight: 400; }
 .sv-pl-mv { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-hi); }
-.sv-phone .sv-ctl { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.4fr); grid-template-rows: var(--s-ctl) calc(var(--s-ctl) * 0.8); grid-template-areas: "stop stop play" "prev go go"; }
+.sv-phone .sv-ctl { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.4fr); grid-template-rows: var(--s-ctl) calc(var(--s-ctl) * 0.8); grid-template-areas: "unlink stop play" "prev go go"; }
+.sv-phone .sv-btn.unlink { grid-area: unlink; margin-right: 0; }
 .sv-phone .sv-btn.stop { grid-area: stop; }
 .sv-phone .sv-btn.play { grid-area: play; }
 .sv-phone .sv-btn.prev { grid-area: prev; }

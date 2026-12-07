@@ -568,6 +568,10 @@
 .pp-group.scope-clip .pp-group-name { color: var(--scope-clip); }
 
 /* REC in the transport group; re-enable on the right */
+/* UNLINK (emergency): amber outline, away from ■ / ▶; unlinked = amber fill (RELINK) */
+.tbtn.unlink { min-width: 84px; margin-left: 10px; color: var(--loop); box-shadow: inset 0 0 0 2px var(--loop); }
+.tbtn.unlink:hover { background: color-mix(in srgb, var(--loop) 20%, var(--bg-control)); }
+.tbtn.unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; animation: stop-pulse 0.9s ease-in-out infinite alternate; }
 .tbtn.rec { width: 72px; color: var(--text-dim); }
 .tbtn.rec .rec-dot { color: var(--danger); font-size: 14px; }
 .tbtn.rec:hover:not(:disabled) .tbtn-label { color: var(--text-hi); }
@@ -691,6 +695,10 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 }
 .health-manual-param:hover { background: var(--loop); color: var(--text-on-live); }
 .health-more { color: var(--text-dim); font-size: var(--fs-meta); white-space: nowrap; }
+/* UNLINKED: amber like a takeover (the operator has Arena), first in the list, RELINK on the right */
+.health-item.danger.unlinked { background: color-mix(in srgb, var(--loop) 40%, var(--bg-lane)); }
+.health-item.unlinked b { color: var(--text-hi); }
+.health-item .btn-sm.health-relink { background: var(--live); color: var(--text-on-live); font-weight: 800; border: none; }
 .health-item .btn-sm.health-back { background: var(--loop); color: var(--text-on-live); font-weight: 800; border: none; }
 
 /* BPM ↔ Resolume tempo link */

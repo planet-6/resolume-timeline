@@ -48,6 +48,8 @@ interface Props {
   goArmed: string | null        // SHOW mode: the entry a first GO press asked for
   manualArmed: boolean          // SHOW mode: first "give back" press done
   setupArmed: boolean           // SHOW mode while playing: first SETUP press done
+  detached: boolean             // UNLINK pressed: the timeline let go of Arena (the emergency switch)
+  onUnlink: (on: boolean) => void
   arenaRec: ArenaRecState
   alarms: Alarm[]
   manual: { id: string; name: string }[]
@@ -84,7 +86,7 @@ export function ShowView(p: Props) {
   const next = p.rundown[idx + 1] ?? null
   const isBreak = entry?.type === 'break'
   // SHOW mode while playing: the playhead only moves with the clock and GO
-  const locked = p.showMode && p.playing
+  const locked = (p.showMode && p.playing) || p.detached
   // No link to the engine: taps would go nowhere, so nothing pretends to work
   const off = !useEngineLink()
 
@@ -118,6 +120,9 @@ export function ShowView(p: Props) {
     <div className={`sv sv-${layout} size-${size}${big ? ' big' : ''}${huge ? ' huge' : ''}${p.showMode ? ' show-mode' : ''}${off ? ' offline' : ''}`}>
       <Band {...p} off={off} locked={locked} phone={layout === 'phone'} />
       {off && <div className="sv-offline">No connection to the app — reconnecting…</div>}
+      {p.detached && !off && <div className="sv-unlinked" role="alert">
+        <b>UNLINKED</b> Arena plays on its own · nothing is sent, timecode is ignored · GO → the next timeline runs as usual
+      </div>}
       <Head rundown={p.rundown} entry={entry} next={next} idx={idx} count={songCount(p.rundown)} fps={p.fps} tempo={p.tempo}
         offsetFrames={p.offsetFrames} endFrame={p.endFrame} model={isBreak ? EMPTY_MODEL : model} playing={p.playing && !off} showMode={p.showMode} />
       {isBreak
@@ -188,7 +193,7 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean }) {
               {p.manualArmed ? 'AGAIN ↺' : `ALL ${p.manual.length} ↺`}</button>}
           </span>
         ) : (
-          <span key={a.id} className={`sv-alarm ${a.level}`} title={a.detail}>{a.level === 'danger' && <i />}<b>{a.title}</b></span>
+          <span key={a.id} className={`sv-alarm ${a.level} ${a.id}`} title={a.detail}>{a.level === 'danger' && <i />}<b>{a.title}</b></span>
         ))}
       </div>
       {/* Only a tap away from going full screen: after a reload, or when Android took it away */}
@@ -594,6 +599,13 @@ function Controls(p: Props & { prev: RundownEntry | null; next: RundownEntry | n
   const prevArmed = !!p.prev && p.goArmed === p.prev.id
   return (
     <section className="sv-ctl">
+      {/* The emergency switch: one tap lets go (nothing changes on the output), one tap relinks */}
+      <button className={`sv-btn unlink${p.detached ? ' on' : ''}`} disabled={p.off}
+        onClick={() => { buzz(); p.onUnlink(!p.detached) }}
+        aria-label={p.detached ? 'Relink the timeline to its clock' : 'Unlink: the timeline stops, Arena keeps playing'}>
+        <span className="sv-lb">{p.detached ? 'RELINK' : 'UNLINK'}</span>
+        <span className="sv-sub">{p.detached ? 'to the clock' : 'Arena plays on'}</span>
+      </button>
       <button className={`sv-btn prev ${prevArmed ? 'armed' : ''}`} disabled={!p.prev || p.off} onClick={() => { buzz(); p.onGo(-1) }}
         aria-label={p.prev ? `Previous: ${entryName(p.prev)}` : 'No previous timeline'}>
         <span className="sv-ic">←</span><span className="sv-lb">{prevArmed ? 'AGAIN' : 'BACK'}</span>
@@ -603,7 +615,7 @@ function Controls(p: Props & { prev: RundownEntry | null; next: RundownEntry | n
       </button>
       {/* Only STOP stops: a second "did it register?" tap on PLAY must not end the show */}
       <button className={`sv-btn play ${p.playing ? 'on' : ''} ${p.arenaRec.armed && !recording ? 'rec-armed' : ''}`}
-        disabled={p.off || (p.isBreak && !p.playing)} aria-pressed={p.playing}
+        disabled={p.off || p.detached || (p.isBreak && !p.playing)} aria-pressed={p.playing}
         onClick={() => { if (p.playing) return; buzz(); p.onPlay() }}>
         <span className="sv-ic">{p.arenaRec.armed && !recording && !p.playing ? <><span className="sv-rec-dot">●</span>▶</> : '▶'}</span>
         <span className="sv-lb">{p.playing ? 'PLAYING' : p.arenaRec.armed ? 'PLAY + REC' : 'PLAY'}</span>

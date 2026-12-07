@@ -20,6 +20,7 @@ import { useMedia } from './view'
 
 const api = (window as any).timeline
 const CONFIRM_MS = 2500
+const CONFIRM_MIN_MS = 400   // the second tap of a double tap is not a confirmation
 
 type Session = { rundown: RundownEntry[]; activeId: string; showMode?: boolean }
 type Layout = { orientation: 'horizontal' | 'vertical'; size: 's' | 'm' | 'l' | null; edge?: 'top' | 'bottom' | 'left' | 'right' }
@@ -47,14 +48,20 @@ function useSession(): Session | null {
 
 /** The engine: the frame goes to frameStore (no re-render), play / Resolume state to React. */
 function useEngine() {
-  const [st, setSt] = useState({ playing: false, resolumeConnected: false })
+  const [st, setSt] = useState({ playing: false, resolumeConnected: false, detached: false })
   useEffect(() => {
     const take = (e: EngineState) => {
       frameStore.set(e.frame)
-      setSt(p => p.playing === e.playing && p.resolumeConnected === e.resolumeConnected ? p : { playing: e.playing, resolumeConnected: e.resolumeConnected })
+      const detached = !!e.detached
+      setSt(p => p.playing === e.playing && p.resolumeConnected === e.resolumeConnected && p.detached === detached ? p
+        : { playing: e.playing, resolumeConnected: e.resolumeConnected, detached })
     }
-    api.getState?.().then(take, () => {})
-    return api.onTick?.(take)
+    const read = () => api.getState?.().then(take, () => {})
+    read()
+    // A link back after a drop (browser mode): a Stop during the gap sent no tick, read the state again
+    const unRe = api.onReconnect?.(read)
+    const unTick = api.onTick?.(take)
+    return () => { unTick?.(); unRe?.() }
   }, [])
   return st
 }
@@ -70,7 +77,7 @@ function useClock(): ClockStatus | null {
 
 export function MiniShow() {
   const session = useSession()
-  const { playing, resolumeConnected } = useEngine()
+  const { playing, resolumeConnected, detached } = useEngine()
   const clock = useClock()
   const vertical = useMedia('(orientation: portrait)')
   const [menu, setMenu] = useState(false)
@@ -86,10 +93,14 @@ export function MiniShow() {
   // The second tap while a SHOW runs (STOP, GO, BACK): asked here, the main window just does it
   const [armed, setArmed] = useState<string | null>(null)
   const armTimer = useRef(0)
-  useEffect(() => { setArmed(null) }, [playing])
+  useEffect(() => { setArmed(null) }, [playing, detached])
+  const armedAt = useRef(0)
   const confirmFirst = (what: string, run: () => void) => {
+    if (armed === what && performance.now() - armedAt.current < CONFIRM_MIN_MS) return   // double tap
     clearTimeout(armTimer.current)
-    if (session?.showMode && playing && armed !== what) {
+    // Unlinked counts as running: Arena still plays the show
+    if (session?.showMode && (playing || detached) && armed !== what) {
+      armedAt.current = performance.now()
       setArmed(what); armTimer.current = window.setTimeout(() => setArmed(null), CONFIRM_MS)
       return
     }
@@ -112,7 +123,7 @@ export function MiniShow() {
   const setLayoutTo = (o: Layout['orientation'], size: Layout['size'], edge?: Layout['edge']) => api.miniLayout?.(o, size, edge).then(setLayout, () => {})
 
   return (
-    <div className={`mini ${vertical ? 'mini-v' : 'mini-h'}${session.showMode ? ' show-mode' : ''}${playing ? ' playing' : ''}`}>
+    <div className={`mini ${vertical ? 'mini-v' : 'mini-h'}${session.showMode ? ' show-mode' : ''}${playing ? ' playing' : ''}${detached ? ' unlinked' : ''}`}>
       {/* Drag the window here (the rest is buttons) */}
       <div className="mini-grip" title="Drag to move">
         <span className={`mini-dot ${resolumeConnected ? 'ok' : 'bad'}`} title={resolumeConnected ? 'Resolume connected' : 'Resolume offline'} />
@@ -127,8 +138,15 @@ export function MiniShow() {
         <button className={`mini-btn stop${armed === 'stop' ? ' armed' : ''}`} title="Stop (twice while a SHOW runs)" aria-label={armed === 'stop' ? 'Again to stop' : 'Stop'}
           onClick={() => confirmFirst('stop', () => send('stop'))}>{armed === 'stop' ? 'AGAIN' : '■'}</button>
         {/* Only STOP stops: a second "did it register?" tap on PLAY must not end the show */}
-        <button className={`mini-btn play${playing ? ' on' : ''}`} disabled={!playing && entry?.type === 'break'} title={playing ? 'Playing' : 'Play'} aria-label={playing ? 'Playing' : 'Play'}
+        <button className={`mini-btn play${playing ? ' on' : ''}`} disabled={detached || (!playing && entry?.type === 'break')} title={playing ? 'Playing' : 'Play'} aria-label={playing ? 'Playing' : 'Play'}
           onClick={() => { if (!playing) send('play') }}>▶</button>
+        {/* The emergency switch, straight to the engine (works while the main window is busy):
+            one tap each way, UNLINK and RELINK */}
+        <button className={`mini-btn unlink${detached ? ' on' : ''}`}
+          title={detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; GO works as usual'
+            : 'UNLINK (emergency): this timeline stops and lets go of Arena; its clips play on, timecode is ignored'}
+          onClick={() => api.setDetached?.(!detached)}>
+          {detached ? 'RELINK' : 'UNLINK'}</button>
       </div>
 
       <div className="mini-songs">

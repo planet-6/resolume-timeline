@@ -76,6 +76,7 @@ export function RundownStrip({
   const [dropSide, setDropSide] = useState<'before' | 'after'>('after')
   // Delete takes two clicks: the first arms the button, the second removes the entry
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const deleteArmedAt = useRef(0)
   const scrollRef = useRef<HTMLDivElement>(null)
   // The active card (and the next one) stay in view when the strip scrolls
   useEffect(() => {
@@ -300,16 +301,21 @@ export function RundownStrip({
                     )}
                   </div>
                   {!showMode && (
-                    <div className={`rd-controls${confirmDeleteId === entry.id ? ' confirming' : ''}`}>
+                    <div className={`rd-controls${confirmDeleteId === entry.id ? ' confirming' : ''}`} onDoubleClick={e => e.stopPropagation()}>
                       <button className="rd-ctl" title="Edit" onClick={e => { e.stopPropagation(); onEdit(entry.id) }}>✎</button>
                       {confirmDeleteId === entry.id ? (
                         <button className="rd-ctl armed"
                           title="Remove from the showfile"
-                          onClick={e => { e.stopPropagation(); setConfirmDeleteId(null); onDelete(entry.id) }}>
+                          onClick={e => {
+                            e.stopPropagation()
+                            // The second click of a double-click on ✕ is not the confirmation
+                            if (e.detail > 1 || performance.now() - deleteArmedAt.current < 400) return
+                            setConfirmDeleteId(null); onDelete(entry.id)
+                          }}>
                           Delete?
                         </button>
                       ) : (
-                        <button className="rd-ctl" title="Remove" aria-label="Remove" onClick={e => { e.stopPropagation(); setConfirmDeleteId(entry.id) }}>✕</button>
+                        <button className="rd-ctl" title="Remove" aria-label="Remove" onClick={e => { e.stopPropagation(); deleteArmedAt.current = performance.now(); setConfirmDeleteId(entry.id) }}>✕</button>
                       )}
                     </div>
                   )}

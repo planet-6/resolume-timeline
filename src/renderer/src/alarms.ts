@@ -15,6 +15,7 @@ export interface ClockStatus {
 
 export interface HealthInput extends ClockStatus {
   active: boolean              // playing or SHOW mode
+  detached: boolean            // UNLINK pressed: the timeline let go of Arena (engine setDetached)
   resolumeConnected: boolean
   brokenLanes: string[]        // lanes whose parameter is gone: "L2 Blur"
   missingClips: string[]       // cues on an empty slot: "L1 Intro loop"
@@ -24,7 +25,7 @@ export interface HealthInput extends ClockStatus {
   arenaRec: ArenaRecState
 }
 
-export type AlarmId = 'recording' | 'rec-armed' | 'rec-error' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
+export type AlarmId = 'unlinked' | 'recording' | 'rec-armed' | 'rec-error' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
   | 'missing-clips' | 'missing-tracks' | 'changed-clips'
 
 export interface Alarm {
@@ -36,14 +37,16 @@ export interface Alarm {
 
 export function alarmsOf(h: HealthInput): Alarm[] {
   const out: Alarm[] = []
+  // First: it explains why nothing else on the timeline moves
+  if (h.detached) out.push({ id: 'unlinked', level: 'danger', title: 'UNLINKED', detail: 'the timeline let go of Arena: its clips play on, nothing is sent and timecode is ignored · GO selects the next timeline as usual' })
   const r = h.arenaRec
   if (r.state === 'recording') out.push({ id: 'recording', level: 'rec', title: 'RECORDING IN ARENA', detail: r.file ? r.file.split('/').pop()! : '' })
   if (r.state === 'idle' && r.armed && !r.error) out.push({ id: 'rec-armed', level: 'rec', title: 'ARENA REC ARMED', detail: 'the next Play records from the timeline start until its end' })
   if (r.error) out.push({ id: 'rec-error', level: 'danger', title: 'ARENA REC', detail: r.error })
   const noLtc = h.ltcSelected && !h.ltcActive
   if (h.active && !h.resolumeConnected) out.push({ id: 'offline', level: 'danger', title: 'RESOLUME OFFLINE', detail: 'cues and automation are not reaching Arena' })
-  if (h.active && noLtc) out.push({ id: 'no-ltc', level: 'danger', title: 'NO LTC', detail: 'the timeline is not following timecode' })
-  if (h.active && h.ltcNotHere && !noLtc) out.push({ id: 'ltc-not-here', level: 'warn', title: 'TIMELINE NOT RUNNING', detail: h.ltcNotHere })
+  if (h.active && noLtc && !h.detached) out.push({ id: 'no-ltc', level: 'danger', title: 'NO LTC', detail: 'the timeline is not following timecode' })
+  if (h.active && h.ltcNotHere && !noLtc && !h.detached) out.push({ id: 'ltc-not-here', level: 'warn', title: 'TIMELINE NOT RUNNING', detail: h.ltcNotHere })
   if (h.manual.length) out.push({ id: 'manual', level: 'warn', title: `MANUAL · ${h.manual.length}`, detail: h.manual.map(m => m.name).join(', ') })
   const n = h.missingTracks.length, c = h.missingClips.length, b = h.brokenLanes.length
   if (n) out.push({

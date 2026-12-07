@@ -31,6 +31,7 @@ const api = {
   onMiniState: on<{ open: boolean; orientation: 'horizontal' | 'vertical'; size: 's' | 'm' | 'l' | null }>('mini:state'),
   onRemoteCmd: on<{ cmd: string; from: string | null }>('remote:cmd'),
   stop: () => ipcRenderer.invoke('engine:stop', clientId),
+  setDetached: (on: boolean) => ipcRenderer.invoke('engine:setDetached', on, clientId),
   locate: (frame: number) => ipcRenderer.invoke('engine:locate', frame, clientId),
   getState: (): Promise<EngineState> => ipcRenderer.invoke('engine:getState'),
 

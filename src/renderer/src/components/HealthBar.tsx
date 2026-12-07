@@ -10,6 +10,7 @@ interface Props extends HealthInput {
   onDismissRecError: () => void
   onReenable: (ids?: string[]) => void
   onReconnect: () => void
+  onRelink: () => void
 }
 
 /** Wall-clock time a condition has been true (null while false). */
@@ -25,7 +26,7 @@ const ago = (since: number, now: number) => {
 }
 
 export function HealthBar(p: Props) {
-  const { manual, fps, onDismissRecError, onReenable, onReconnect } = p
+  const { manual, fps, onDismissRecError, onReenable, onReconnect, onRelink } = p
   const [warnsOpen, setWarnsOpen] = useState(false)
   const alarms = alarmsOf(p)
   const get = (id: string) => alarms.find(a => a.id === id)
@@ -43,7 +44,7 @@ export function HealthBar(p: Props) {
   }, [ticking])
 
   if (!alarms.length) return null
-  const recording = get('recording'), recArmed = get('rec-armed'), recError = get('rec-error')
+  const recording = get('recording'), recArmed = get('rec-armed'), recError = get('rec-error'), unlinked = get('unlinked')
   const manualAlarm = get('manual')
   // Warnings (nothing is off air): one row each, or one row for all of them when there are
   // several, opened on a click; what stops the show (above) always has its own row
@@ -51,6 +52,16 @@ export function HealthBar(p: Props) {
   const folded = warns.length > 1 && !warnsOpen
   return (
     <div className="health-bar" role="alert">
+      {unlinked && (
+        <div className="health-item danger unlinked">
+          <span className="health-dot" />
+          <b>{unlinked.title}</b>
+          <span>{unlinked.detail}</span>
+          <button className="btn-sm health-relink" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={onRelink}
+            title="Put the timeline back on its clock: with timecode running it jumps to it and takes Arena over again">
+            RELINK</button>
+        </div>
+      )}
       {recording && (
         <div className="health-item recording">
           <span className="health-rec-dot" />

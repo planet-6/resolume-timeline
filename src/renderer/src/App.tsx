@@ -97,6 +97,9 @@ const LEGACY_FOLLOW_TC = (() => { try { return localStorage.getItem(FOLLOW_TC_KE
 const ARENA_REC_LATENCY_MS = 40   // Arena starts writing ~38 ms after the record command (measured, 7.24)
 const isLtcSource = (src: string) => src === 'ltc' || src === 'ltc-a' || src === 'ltc-b'
 const STOP_CONFIRM_MS = 2500   // SHOW mode: second Space / ■ within this stops (a finger on a tablet needs the time)
+// ...but not sooner than this: the second click of a double-click is not a confirmation
+// (measured 2026-12-07: a double-click on a card or GO switched timelines while a SHOW played)
+const CONFIRM_MIN_MS = 400
 
 /** LTC input a clock source listens to ('ltc' = legacy A). */
 const ltcInputOf = (src: string): 'a' | 'b' | null => src === 'ltc-b' ? 'b' : src === 'ltc-a' || src === 'ltc' ? 'a' : null
@@ -291,6 +294,7 @@ interface RundownStep { rundown: RundownEntry[]; activeId: string; at: number; w
 /** Engine states that differ only in the frame (the frame store has that). */
 const sameEngineState = (a: EngineState, b: EngineState) =>
   a.playing === b.playing && a.fps === b.fps && a.showName === b.showName && a.resolumeConnected === b.resolumeConnected
+  && !!a.detached === !!b.detached
 
 export default function App() {
   const [rundown, setRundown] = useState<RundownEntry[]>(_restored?.rundown ?? [_initEntry])
@@ -1164,7 +1168,7 @@ export default function App() {
       // (Arena needs ~40 ms), so the take begins on the timeline's first frame
       const rec = arenaRecRef.current
       const sh = showRef.current
-      if (rec.armed && rec.state === 'idle' && isLtcSource(sh.clock.source)) {
+      if (rec.armed && rec.state === 'idle' && isLtcSource(sh.clock.source) && !engineRef.current.detached) {
         const startSec = smpteToFrames(sh.clock.offset || '00:00:00:00', sh.frameRate) / sh.frameRate
         const dt = startSec - tcSec
         if (dt > 0 && dt <= 1) {
@@ -1175,7 +1179,8 @@ export default function App() {
       // One switch request per owner while the active id catches up (it updates a render
       // later); after that, request again (the operator may have picked another timeline)
       const now = performance.now()
-      if (owner && owner !== active && followTcRef.current && (owner !== followedTo || now - followedAt > 1000)) {
+      // Not while UNLINKED: the timecode that went wrong must not pick a timeline (GO does)
+      if (owner && owner !== active && followTcRef.current && !engineRef.current.detached && (owner !== followedTo || now - followedAt > 1000)) {
         followedTo = owner; followedAt = now
         selectEntryRef.current(owner)
       }
@@ -1293,6 +1298,8 @@ export default function App() {
   // ── Transport ──────────────────────────────────────────────────────────────
 
   const handlePlay = useCallback(() => {
+    // UNLINKED: Play does nothing (no audio blip, no Arena recording); RELINK or GO first
+    if (engineRef.current.detached) return
     if (arenaRecRef.current.armed && arenaRecRef.current.state === 'idle' && !isLtcSource(showRef.current.clock.source)) {
       // The aligned start runs where the recorder is: the app window
       if (REMOTE) api.remoteCommand('play')
@@ -1402,8 +1409,17 @@ export default function App() {
   }, [])
   /** SHOW mode while playing: true the first time (armed, do nothing), true again only after
    *  the confirmation window; false = go ahead. */
+  const armedAtRef = useRef(0)
   const needsConfirm = useCallback((what: string) => {
-    if (!showModeRef.current || !engineRef.current.playing || stopArmedRef.current === what) { disarm(); return false }
+    // Unlinked (the emergency switch) counts as running: Arena still plays the show
+    const running = engineRef.current.playing || !!engineRef.current.detached
+    if (!showModeRef.current || !running) { disarm(); return false }
+    if (stopArmedRef.current === what) {
+      // A double-click's second click: still armed, the real confirmation comes later
+      if (performance.now() - armedAtRef.current < CONFIRM_MIN_MS) return true
+      disarm(); return false
+    }
+    armedAtRef.current = performance.now()
     clearTimeout(stopTimerRef.current)
     stopArmedRef.current = what; setStopArmed(what)
     stopTimerRef.current = setTimeout(disarm, STOP_CONFIRM_MS)
@@ -1413,6 +1429,14 @@ export default function App() {
     if (needsConfirm('stop')) return
     handleStop()
   }, [handleStop, needsConfirm])
+  // The emergency switch (timecode gone wrong): UNLINK stops this timeline and lets go of Arena,
+  // whose clips play on; the same button again (RELINK) puts it back on its clock (with LTC running
+  // it jumps to the timecode). One press each way (user's choice 2026-12-07). GO / another
+  // timeline works as usual and ends it too (engine-host setDetached).
+  const requestUnlink = useCallback((on: boolean) => {
+    disarm()
+    api.setDetached(on)
+  }, [disarm])
   // A transport that stopped or started by itself (LTC lost / back) drops a pending confirmation
   useEffect(() => { disarm() }, [engineState.playing, disarm])
   useEffect(() => () => clearTimeout(stopTimerRef.current), [])
@@ -2596,8 +2620,9 @@ export default function App() {
     ? (t as LayerTrack | GroupTrack).automations.filter(a => laneStatus[a.id]?.state === 'broken')
       .map(a => `${t.type === 'layer' ? `L${(t as LayerTrack).resolumeLayerIndex}` : `G${(t as GroupTrack).resolumeGroupIndex}`} ${a.name}`)
     : [])
+  const detached = !!engineState.detached
   const health = {
-    ...clock, active: showMode || engineState.playing, resolumeConnected: engineState.resolumeConnected,
+    ...clock, detached, active: showMode || engineState.playing || detached, resolumeConnected: engineState.resolumeConnected,
     brokenLanes, missingClips: missing.clips, changedClips: missing.changed, missingTracks: missing.tracks, manual: manualLanes, arenaRec,
   }
   const alarms = alarmsOf(health)
@@ -2618,6 +2643,7 @@ export default function App() {
       goArmed={entryArmed}
       manualArmed={stopArmed === 'manual'}
       setupArmed={stopArmed === 'setup'}
+      detached={detached} onUnlink={requestUnlink}
       onSetup={() => {
         // Leaving SHOW mode is for every device: while it plays, it takes a second tap
         if (needsConfirm('setup')) return
@@ -2642,6 +2668,8 @@ export default function App() {
   return (
     <MissingCues.Provider value={missing.cues}>
     <div className={`app${showMode ? ' show-mode' : ''}${recordArmed && !showMode ? ' rec-armed' : ''}`}>
+      {/* A panel that fails must not take App with it (App runs LTC, GO, STOP): each in its own boundary */}
+      <PanelBoundary name="Rundown" resetKey={activeId}>
       <RundownStrip
         rundown={rundown}
         activeId={activeId}
@@ -2677,6 +2705,7 @@ export default function App() {
         onToggleShowMode={() => setShowMode(m => !m)}
         onReconnect={handleReconnect}
       />
+      </PanelBoundary>
 
       {(restoredAt || autosaveFailed) && (
         <div className={`notice-bar ${autosaveFailed ? 'warn' : ''}`}>
@@ -2691,6 +2720,7 @@ export default function App() {
       )}
 
 
+      <PanelBoundary name="Transport bar" resetKey={activeId}>
       <TransportBar
         engineState={engineState}
         show={show}
@@ -2709,6 +2739,7 @@ export default function App() {
         onPlay={handlePlay}
         onStop={requestStop}
         stopArmed={stopArmed === 'stop'}
+        detached={detached} onUnlink={requestUnlink}
         onLocate={handleLocate}
         onToggleBrowser={() => { setShowBrowser(b => !b); setShowAutoPanel(false) }}
         browserOpen={showBrowser}
@@ -2729,14 +2760,18 @@ export default function App() {
         } : null}
         onToggleLockEnvelopes={() => syncShow(prev => ({ ...prev, lockEnvelopes: prev.lockEnvelopes ? undefined : true }))}
       />
+      </PanelBoundary>
 
+      <PanelBoundary name="Health bar" resetKey={activeId}>
       <HealthBar
         {...health}
         fps={fps}
         onDismissRecError={() => setArenaRec({ error: null })}
         onReenable={ids => { if (!needsConfirm('manual')) handleReenable(ids) }}
         onReconnect={handleReconnect}
+        onRelink={() => requestUnlink(false)}
       />
+      </PanelBoundary>
 
       {/* SHOW mode (Desktop style): the show view's minimal picture instead of the lanes */}
       {showMode ? (

@@ -31,6 +31,8 @@ interface Props {
   onPlay: () => void
   onStop: () => void
   stopArmed: boolean          // SHOW mode: first stop press done, waiting for the second
+  detached: boolean           // UNLINK pressed: the timeline let go of Arena
+  onUnlink: (on: boolean) => void
   onLocate: (frame: number) => void
   onToggleBrowser: () => void
   browserOpen: boolean
@@ -61,7 +63,7 @@ const DANGER_S = 10
 
 export function TransportBar({
   engineState, show, offsetFrames, endFrame, ltcActive, ltcOutside, followTc, onToggleFollowTc, anyLtcTimeline, recordArmed, onToggleRecord, arenaRec, onToggleArenaRec,
-  readOnly, onPlay, onStop, stopArmed, onLocate, onToggleBrowser, browserOpen, onToggleAutoPanel, autoPanelOpen, automationMode, onToggleAutomationMode, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
+  readOnly, onPlay, onStop, stopArmed, detached, onUnlink, onLocate, onToggleBrowser, browserOpen, onToggleAutoPanel, autoPanelOpen, automationMode, onToggleAutomationMode, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
   snap, snapAuto, onSetSnap, lockEnvelopes, onToggleLockEnvelopes, breakInfo,
 }: Props) {
   // The timeline's own rate: the engine's state only follows on its next push (a showfile
@@ -133,10 +135,22 @@ export function TransportBar({
         {/* Playing, it stops too (as Space does): armed, it says so itself, where the finger is */}
         {/* SHOW mode: only ■ stops (a second "did it register?" press on ▶ must not end the show) */}
         <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className={`tbtn play ${playing ? 'on-live' : ''} ${stopArmed && !readOnly ? 'stop-armed' : ''}`}
-          onClick={playing ? (readOnly ? undefined : onStop) : onPlay}
-          title={playing ? (readOnly ? 'Playing — ■ stops (twice, SHOW mode)' : 'Playing — Space to stop') : 'Play (Space)'}>
+          onClick={playing ? (readOnly ? undefined : onStop) : onPlay} disabled={detached}
+          title={detached ? 'Unlinked: RELINK first, or GO to the next timeline' : playing ? (readOnly ? 'Playing: ■ stops (twice, SHOW mode)' : 'Playing: Space to stop') : 'Play (Space)'}>
           {stopArmed && !readOnly ? <>■<span className="tbtn-label">AGAIN TO STOP</span></> : <>▶{playing && <span className="tbtn-label">PLAYING</span>}</>}
         </button>
+        {/* The emergency switch (timecode gone wrong): always in SHOW mode, in the editor while it
+            plays. Apart from ■ and ▶ in its own colour, so it is never hit for them */}
+        {(readOnly || playing || detached) && (
+          <button tabIndex={-1} onMouseDown={e => e.preventDefault()}
+            className={`tbtn unlink ${detached ? 'on' : ''}`}
+            onClick={() => onUnlink(!detached)}
+            title={detached
+              ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; GO selects the next timeline as usual'
+              : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline stops and lets go of Arena. Clips playing in Arena play on, nothing more is sent, timecode is ignored. GO / the next timeline works as usual'}>
+            <span className="tbtn-label">{detached ? 'RELINK' : 'UNLINK'}</span>
+          </button>
+        )}
         {/* Record sits with the transport like in a DAW: arm it, then change parameters in Resolume
             (not in SHOW mode: nothing is edited there) */}
         {!readOnly && <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className={`tbtn rec ${recordArmed ? 'armed' : ''}`} onClick={onToggleRecord} disabled={remote}

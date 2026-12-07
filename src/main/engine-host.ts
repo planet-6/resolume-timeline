@@ -69,6 +69,7 @@ export interface Session { savedAt: number; rundown: unknown; [k: string]: unkno
 type Sink = (channel: string, payload: unknown) => void
 
 const SESSION_WRITE_MS = 1000
+const RELINK_GUARD_MS = 1000   // RELINK is ignored this long after UNLINK
 
 export class EngineHost {
   readonly transport = new Transport(25)
@@ -94,6 +95,7 @@ export class EngineHost {
   private arenaRec: unknown = null
   // The clock (LTC) as the app window last reported it: it decodes LTC, tablets show its alarms
   private clockStatus: unknown = null
+  private detachedAt = 0
 
   constructor() {
     try {
@@ -130,6 +132,7 @@ export class EngineHost {
     return {
       frame: this.transport.now(), playing: this.transport.playing, fps: this.transport.fps,
       showName: this.currentShow?.name ?? '', resolumeConnected: this.resolumeConnected,
+      detached: this.scheduler.isDetached,
     }
   }
 
@@ -207,9 +210,27 @@ export class EngineHost {
 
   /** Calls the UI makes, by name (Electron IPC and the web RPC use the same names). */
   readonly methods: Record<string, (...args: any[]) => unknown> = {
-    play: (from?: string) => { this.transport.play(); return this.transportCmd('play', from) },
+    // Detached: the playhead stays where the timeline let go (Re-attach or GO first)
+    play: (from?: string) => { if (!this.scheduler.isDetached) this.transport.play(); return this.transportCmd('play', from) },
     stop: (from?: string) => { this.transport.stop(); return this.transportCmd('stop', from) },
-    locate: (frame: number, from?: string) => { this.transport.locate(frame); return this.transportCmd('locate', from) },
+    locate: (frame: number, from?: string) => { if (!this.scheduler.isDetached) this.transport.locate(frame); return this.transportCmd('locate', from) },
+    // The emergency switch (timecode gone wrong): the timeline stops and lets go of Arena, whose
+    // clips play on as they are. Any UI may call it (show view, mini window, tablets); it lasts
+    // until Re-attach or another timeline is selected (GO, a card, Follow TC), which works as usual.
+    setDetached: (on: boolean, from?: string) => {
+      // The same button toggles: a "did it register?" second tap right after UNLINK must not
+      // relink onto the timecode that went wrong
+      if (!on && this.scheduler.isDetached && performance.now() - this.detachedAt < RELINK_GUARD_MS) return this.transportCmd('stop', from)
+      if (on && !this.scheduler.isDetached) this.detachedAt = performance.now()
+      if (on) {
+        this.scheduler.detach()      // first: the stop below must not pause the clips
+        this.transport.clearLtc()
+        this.transport.stop()
+        console.warn(`[engine] timeline detached${from ? ` by ${from}` : ''}`)
+      } else this.scheduler.attach()
+      this.emit('engine:detached', { detached: this.scheduler.isDetached, from: from ?? null })
+      return this.transportCmd('stop', from)
+    },
     getState: () => this.state(),
     recordStart: () => this.recorder.start(),
     recordStop: () => { this.recorder.stop(); return null },
@@ -232,6 +253,7 @@ export class EngineHost {
     selectShow: (show: Show, from?: string) => {
       if (!isValidShow(show)) return null   // refused: the running timeline goes on as it was
       this.transport.stop()
+      this.scheduler.attach()   // after the emergency switch: the next timeline runs as usual
       this.loadShow(show)
       this.transport.locate(0)
       this.scheduler.recallNow()
@@ -319,7 +341,7 @@ export class EngineHost {
     // LTC timecode from the renderer's audio decoder
     sendLtcFrame: (ltcAbsFrame: number) => {
       const show = this.currentShow
-      if (!show || typeof ltcAbsFrame !== 'number') return null   // NaN arrives as null over JSON
+      if (!show || typeof ltcAbsFrame !== 'number' || this.scheduler.isDetached) return null   // NaN arrives as null over JSON
       const src = show.clock.source
       if (src !== 'ltc' && src !== 'ltc-a' && src !== 'ltc-b') return null
       const offsetFrame = smpteToFrames(show.clock.offset || '00:00:00:00', this.transport.fps)
