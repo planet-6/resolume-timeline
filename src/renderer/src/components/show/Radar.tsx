@@ -26,6 +26,7 @@ interface Props {
 
 export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  // Okno v taktih pri začetnem tempu (z avtomatizacijo tempa so oznake +BARS približne, črte taktov pa točne)
   const span = tempo ? bars * barFrames(tempo.bpm, fps, tempo.beatsPerBar) : secs * fps
   // Ticks above the rows, from the playhead: "+2 BARS +4 +6 +8" / "+5 s +10 s +15 s"
   const steps = tempo ? 4 : 3
@@ -101,9 +102,9 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
   // Grid: bar lines (stronger every 4 bars), or every 5 seconds
   ctx.lineWidth = 1
   if (tempo) {
-    const bar = barFrames(tempo.bpm, fps, tempo.beatsPerBar)
+    // Vsaka črta takta posebej: z avtomatizacijo tempa takti niso enako dolgi
     let b = Math.ceil(frameToBeats(start, tempo) / tempo.beatsPerBar)
-    for (let f = beatsToFrame(b * tempo.beatsPerBar, tempo); f < start + span; f += bar, b++) {
+    for (let f = beatsToFrame(b * tempo.beatsPerBar, tempo); f < start + span; b++, f = beatsToFrame(b * tempo.beatsPerBar, tempo)) {
       ctx.strokeStyle = b % 4 === 0 ? T.splitter : T.track
       line(ctx, Math.round(x(f)) + 0.5, 0, H)
     }

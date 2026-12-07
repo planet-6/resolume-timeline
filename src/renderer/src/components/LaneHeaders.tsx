@@ -16,6 +16,7 @@ import { cleanClipName } from '../clipName'
 const STICKY_H = 24   // the sticky layer band (TimelineCanvas draws the same height)
 import { smpteToFrames } from './timeUtils'
 import { useFrame } from '../frameStore'
+import { bpmAt, formatBpm, type Tempo } from '../grid'
 import { ParamPicker, type PickBinding, type PickerClip } from './ParamPicker'
 
 // Tablet view: the audio track and files belong to the app on the computer
@@ -62,6 +63,11 @@ interface Props {
   audioOff?: boolean          // "No output" v nastavitvah projekta: zvok je naložen, a ne zveni
   rulerMode: 'timecode' | 'bars'          // in effect (always 'timecode' without a tempo)
   hasTempo: boolean
+  // Steza tempa pod zvokom (avtomatizacija tempa)
+  tempo: Tempo | null
+  tempoLaneOpen: boolean
+  tempoChanges: number                    // točk v mapi (brez prve)
+  onToggleTempoLane: () => void
   onSetRulerMode: (mode: 'timecode' | 'bars') => void
   // Right-click: copy a whole lane, paste it onto a layer / group (same parameter there) or its
   // curve onto another lane
@@ -182,7 +188,7 @@ export function LaneHeaders({
   onSelect, onToggleExpand, onSetAllExpanded, onToggleMute, onToggleLock, onResizeLayer, onResizeAutoLane,
   onAddParam, onRetarget, onUpdateAutomation, onSnapshot,
   onDeleteAutomation, onToggleLayerBound, onEditAutomationTarget, onScrollY,
-  onLoadAudio, onUpdateAudio, onDropAudio, onRemoveAudio, onAudioStartAtPlayhead, audioMissing, audioLoaded, audioOff, rulerMode, hasTempo, onSetRulerMode,
+  onLoadAudio, onUpdateAudio, onDropAudio, onRemoveAudio, onAudioStartAtPlayhead, audioMissing, audioLoaded, audioOff, rulerMode, hasTempo, tempo, tempoLaneOpen, tempoChanges, onToggleTempoLane, onSetRulerMode,
   laneClipboard, onCopyLane, onPasteLane, pasteLaneUnavailable, onPasteCurve, onSetTransition,
 }: Props) {
   const [resizing, setResizing] = useState<ResizeState | null>(null)
@@ -676,7 +682,26 @@ export function LaneHeaders({
             ♪ Load audio <span className="audio-load-hint">or drop a file</span>
           </button>
         )}
+        {/* Steza tempa: vklop pod zvokom (samo z BPM) */}
+        {hasTempo && (
+          <button className={`tempo-toggle${tempoLaneOpen ? ' on' : ''}`} aria-pressed={tempoLaneOpen}
+            title={tempoLaneOpen ? 'Hide the tempo lane' : 'Tempo lane: BPM changes in this song (steps and ramps)'}
+            onClick={e => { e.stopPropagation(); onToggleTempoLane() }}>TEMPO{tempoChanges > 0 ? ` ${tempoChanges + 1}` : ''}</button>
+        )}
       </div>
+      {tempoLaneOpen && tempo && (
+        <div className="tempo-head">
+          <div className="lane-stripe" style={{ background: 'var(--loop)' }} />
+          <div className="tempo-head-body">
+            <div className="tempo-head-top">
+              <span className="tempo-head-name">Tempo</span>
+              <TempoNow tempo={tempo} />
+            </div>
+            <span className="lane-meta" title="Click the lane: add a change · drag a point · click a point: delete · Option-click a point: ramp to the next one · Shift: fine">
+              {readOnly ? (tempoChanges ? `${tempoChanges} change${tempoChanges > 1 ? 's' : ''}` : 'one tempo') : 'click adds · ⌥-click ramps'}</span>
+          </div>
+        </div>
+      )}
 
       <div className="lanes-viewport" ref={viewportRef}
         onPointerDown={onTouchDown} onPointerMove={onTouchMove} onPointerUp={onTouchUp} onPointerCancel={onTouchUp}>
@@ -990,4 +1015,10 @@ function ResizeHandle({ onStart }: { onStart: (y: number) => void }) {
       onPointerDown={e => { e.stopPropagation(); e.preventDefault(); onStart(e.clientY) }}
     />
   )
+}
+
+/** BPM na playheadu (z avtomatizacijo tempa se spreminja med predvajanjem). */
+function TempoNow({ tempo }: { tempo: Tempo }) {
+  const frame = useFrame()
+  return <span className="tempo-head-val mono">{formatBpm(Math.round(bpmAt(tempo, frame) * 10) / 10)}</span>
 }

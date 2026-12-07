@@ -1,4 +1,5 @@
 import type { Show } from './show'
+import { isTempoMap } from './tempo'
 
 export type RundownEntry = ShowEntry | BreakEntry
 
@@ -67,6 +68,7 @@ export function isValidShow(s: any): s is Show {
     !!s.clock && typeof s.clock === 'object' && !!s.resolume && typeof s.resolume.host === 'string' &&
     Number.isFinite(s.resolume.oscPort) && Number.isFinite(s.resolume.restPort) &&
     (s.markers === undefined || (Array.isArray(s.markers) && s.markers.every((m: any) => m && isTime(m.time)))) &&
+    (s.tempoMap === undefined || isTempoMap(s.tempoMap, isTime)) &&
     Array.isArray(s.tracks) && s.tracks.every(isTrack)
 }
 

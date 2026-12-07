@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import type { Show, Track, LayerTrack, GroupTrack, AutomationSubTrack, ClipCue, EngineState, Keyframe, ParamRef } from '../../shared/show'
+import type { Show, Track, LayerTrack, GroupTrack, AutomationSubTrack, ClipCue, EngineState, Keyframe, ParamRef, TempoPoint } from '../../shared/show'
+import { normalizeTempoMap } from '../../shared/tempo'
 import type { ResolumeComposition } from '../../shared/resolume'
 import { isValidRundown, type RundownEntry, type ShowEntry, type BreakEntry } from '../../shared/concert'
 import { showfileData, showfileKey, isShowfile, settingsFromShow, withProject, type ShowfileMeta, type ShowfileData, type ProjectSettings } from '../../shared/showfile'
@@ -375,7 +376,14 @@ export default function App() {
   const engineShow = useMemo(() => withProject(show, settings), [show, settings])
   const fps = show.frameRate
   const offsetFrames = smpteToFrames(show.clock.offset || '00:00:00:00', fps)
-  const tempo = useMemo(() => tempoOf(show), [show.bpm, show.beatsPerBar, show.downbeat, show.frameRate])
+  const tempo = useMemo(() => tempoOf(show), [show.bpm, show.tempoMap, show.beatsPerBar, show.downbeat, show.frameRate])
+  // Steza tempa pod zvokom: odprtost je stanje pogleda (po timelineu, ni undo korak); privzeto
+  // odprta, ko ima timeline spremembe tempa
+  const [tempoLaneOpenById, setTempoLaneOpenById] = useState<Record<string, boolean>>({})
+  const tempoLaneOpen = !!tempo && (tempoLaneOpenById[activeId] ?? (show.tempoMap?.length ?? 0) > 1)
+  const tempoPoints = useMemo<TempoPoint[] | null>(() => !tempoLaneOpen || !show.bpm ? null
+    : show.tempoMap && show.tempoMap.length ? show.tempoMap : [{ time: '00:00:00:00', bpm: show.bpm }],
+  [tempoLaneOpen, show.tempoMap, show.bpm])
   const rulerMode = rulerModeOf(show)
   const snap = useMemo(() => snapOf(show), [show.snap, show.bpm, show.rulerMode])
 
@@ -411,6 +419,16 @@ export default function App() {
     lastEditRef.current = now
     syncShow(updater)
   }, [])
+  // Steza tempa: točke gredo skozi normalizacijo (prva na 0, bpm = prva točka), en undo korak
+  const handleSetTempoMap = useCallback((points: TempoPoint[]) => {
+    setShow(prev => {
+      const n = normalizeTempoMap(points, t => smpteToFrames(t, prev.frameRate), '00:00:00:00')
+      if (!n) return prev
+      const next: Show = { ...prev, bpm: n.bpm, tempoMap: n.tempoMap }
+      if (!n.tempoMap) delete next.tempoMap
+      return next
+    })
+  }, [setShow])
   const syncShow = useCallback((updater: Show | ((prev: Show) => Show)) => {
     setRundown(prev => {
       let changed = false
@@ -1582,6 +1600,8 @@ export default function App() {
         ...(refps ? { frameRate: updates.frameRate! } : {}),
         ...(reclocked ? { clock: { ...show.clock, ...updates.clock } } : {}),
         ...(retimed ? { bpm: t!.bpm, beatsPerBar: t!.beatsPerBar, downbeat: t!.downbeat, tempoResync: t!.tempoResync } : {}),
+        // BPM v ✎ je začetni tempo: prva točka mape mu sledi; brez BPM ni mape tempa
+        ...(retimed && show.tempoMap ? { tempoMap: t!.bpm ? show.tempoMap.map((p, i) => i === 0 ? { ...p, bpm: t!.bpm! } : p) : undefined } : {}),
       } : show
     }
     // The running timeline's name, clock and tempo are an undo step like any edit (else ⌘Z
@@ -2746,7 +2766,16 @@ export default function App() {
         onToggleAutoPanel={() => { setShowAutoPanel(o => !o); setShowBrowser(false) }}
         autoPanelOpen={showAutoPanel && !showBrowser}
         automationMode={automationMode} onToggleAutomationMode={() => setAutomationMode(m => !m)}
-        onSetBpm={bpm => setShow(prev => ({ ...prev, bpm }))}
+        onSetBpm={bpm => setShow(prev => {
+          // Brez BPM tudi brez mape tempa
+          if (bpm === undefined || !prev.tempoMap || prev.tempoMap.length < 2) { const next: Show = { ...prev, bpm }; if (bpm === undefined) delete next.tempoMap; return next }
+          // Z mapo: vpis (ali TAP) spremeni točko, ki velja na playheadu
+          const f = frameStore.get(), toF = (t: string) => smpteToFrames(t, prev.frameRate)
+          let at = 0
+          prev.tempoMap.forEach((p, i) => { if (toF(p.time) <= f) at = i })
+          const n = normalizeTempoMap(prev.tempoMap.map((p, i) => i === at ? { ...p, bpm } : p), toF, '00:00:00:00')
+          return n ? { ...prev, bpm: n.bpm, tempoMap: n.tempoMap } : prev
+        })}
         arenaBpm={arenaTempo ? arenaTempo.value : null}
         onToggleLinkTempo={() => setShow(prev => ({ ...prev, linkTempo: prev.linkTempo === false ? undefined : false }))}
         onPushTempo={() => { if (arenaTempo && show.bpm) api.setParamById(arenaTempo.id, show.bpm) }}
@@ -2839,6 +2868,8 @@ export default function App() {
               audioMissing={!!audioMissing} audioLoaded={audioLoaded} audioOff={!!settings.audioOut.off}
               onAudioStartAtPlayhead={() => handleUpdateAudioTrack({ startOffset: framesToSmpte(frameStore.get(), show.frameRate) })}
               rulerMode={rulerMode} hasTempo={!!tempo}
+              tempo={tempo} tempoLaneOpen={tempoLaneOpen} tempoChanges={Math.max(0, (show.tempoMap?.length ?? 1) - 1)}
+              onToggleTempoLane={() => setTempoLaneOpenById(m => ({ ...m, [activeId]: !tempoLaneOpen }))}
               onSetRulerMode={m => syncShow(prev => ({ ...prev, rulerMode: m }))}
               onSetTransition={(paramId, seconds) => { api.setParamById(paramId, seconds) }}
               laneClipboard={laneClipboard} onCopyLane={handleCopyLane}
@@ -2846,6 +2877,7 @@ export default function App() {
             />
             <TimelineCanvas
               tracks={viewTracks} markers={show.markers} fps={fps} tempo={tempo} rulerMode={rulerMode} snap={snap}
+              tempoPoints={tempoPoints} onSetTempoMap={handleSetTempoMap}
               onSetDownbeat={f => setShow(prev => ({ ...prev, downbeat: f > 0 ? framesToSmpte(f, prev.frameRate) : undefined }))}
               onSetMarkers={markers => setShow(prev => ({ ...prev, markers }))}
               readOnly={showMode} laneStatus={laneStatus} overrides={overrides} decks={decks} missingCues={missing.cues} tcOffset={offsetFrames}

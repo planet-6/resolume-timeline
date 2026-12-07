@@ -23,8 +23,10 @@ import { framesToSmpte, smpteToFrames } from './timeUtils'
 import { T, TAG_COLORS } from '../theme'
 import { laneColor } from '../laneColor'
 import { deckOfCue, type DeckInfo } from '../decks'
-import { RULER_H, AUDIO_LANE_H, DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_AUTO_H, PPF_MIN, PPF_MAX } from '../layout'
-import { type Tempo, type SnapSettings, musicalSteps, forEachGridLine, frameToBarBeat, formatBarBeat, isBarLine, isBeatLine, isOnStep, snapFrame, rulerSteps, gridSnapOf, snapToGrid } from '../grid'
+import { RULER_H, AUDIO_LANE_H, TEMPO_LANE_H, DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_AUTO_H, PPF_MIN, PPF_MAX } from '../layout'
+import type { TempoPoint } from '../../../shared/show'
+import { TEMPO_BPM_MAX, TEMPO_BPM_MIN } from '../../../shared/tempo'
+import { type Tempo, type SnapSettings, musicalSteps, forEachGridLine, frameToBarBeat, formatBarBeat, isBarLine, isBeatLine, isOnStep, snapFrame, rulerSteps, gridSnapOf, snapToGrid, bpmAt } from '../grid'
 
 // Picker offers the muted tags first; saturated ones stay for shows that already use them
 const SATURATED_COLORS = ['#E74C3C', '#E2934A', '#F1C40F', '#2ECC71', '#1ABC9C', '#3498DB', '#9B59B6', '#E91E63']
@@ -34,7 +36,11 @@ const CLIP_PAD = 2              // gap between block and lane edge (room for the
 const CLIP_TITLE_H = 16
 const RESIZE_HANDLE_W = TOUCH ? 18 : 10   // touch: finger-sized hit zones (here and below)
 const AUTO_RESIZE_ZONE = TOUCH ? 12 : 6   // px at bottom of auto lane to start resize
-const TRACKS_TOP = RULER_H + AUDIO_LANE_H
+// Steza tempa (avtomatizacija tempa) je pod zvokom, ko je odprta: vrh layerjev se premakne. Ena
+// sama instanca platna, zato je to spremenljivka modula, ki jo vsak render nastavi (risanje, layout
+// in zadetki jo berejo ob klicu).
+const TEMPO_TOP = RULER_H + AUDIO_LANE_H
+let TRACKS_TOP = RULER_H + AUDIO_LANE_H
 const STICKY_H = 24   // the sticky layer band (LaneHeaders draws the same height)
 const KF_R = 4                  // keyframe glyph: 8px, 10px on hover
 const KF_HIT = TOUCH ? 14 : 6    // half of the 12px (touch 28px) keyframe hit area
@@ -317,6 +323,9 @@ interface Props {
   markers: { id: string; time: string; name: string; color: string }[]
   fps: number
   tempo: Tempo | null                 // musical grid (null = no BPM)
+  // Steza tempa pod zvokom: točke mape (vsaj ena, na 0); null = steza zaprta
+  tempoPoints: TempoPoint[] | null
+  onSetTempoMap: (points: TempoPoint[]) => void
   onSetDownbeat: (frame: number) => void   // ruler right-click: where bar 1 beat 1 is
   onSetMarkers: (markers: Marker[]) => void // ruler: add, move, rename, recolour, delete markers
   rulerMode: 'timecode' | 'bars'      // in effect; 'bars' only with a tempo
@@ -389,7 +398,7 @@ interface Props {
 interface ClipColorPicker { x: number; y: number; trackIdx: number; cueIdx: number; frame: number }   // frame: where it was right-clicked
 
 export function TimelineCanvas({
-  tracks: tracksProp, markers, fps, tempo, rulerMode: rulerModeProp, snap, lockEnvelopes, playing, pxPerFrame, scrollFrame, draggingClip,
+  tracks: tracksProp, markers, fps, tempo, tempoPoints, onSetTempoMap, rulerMode: rulerModeProp, snap, lockEnvelopes, playing, pxPerFrame, scrollFrame, draggingClip,
   autoLaneHeights, layerRowHeights, audioTrack, audioDuration, waveformInfo, audioMissing, onDropAudio, automationMode,
   scrollY, readOnly, laneStatus, overrides, decks, missingCues, tcOffset, onScrollY, onScrollYTo, onScrollFrame, onSeek, onZoom, onSelectCue,
   onDropClip, placing, onPlaced, onUndo, canUndo, canRedo, onScaleRows, onUpdateCue, onEditTracks, historyTick, onAddKeyframe, onUpdateKeyframe, onDeleteKeyframe,
@@ -397,7 +406,10 @@ export function TimelineCanvas({
   onClipFade, onCrossfade, transitionSecs, clipFadeUnavailable, onCopyClipAutomation, onPasteClipAutomation, canPasteClipAutomation, laneClipboard, onPasteLaneOnCue, pasteLaneUnavailable, onSetDownbeat, onSetMarkers,
   onResizeAutoLane, selectedTrackIdx, selectedCueIdx,
 }: Props) {
+  TRACKS_TOP = RULER_H + AUDIO_LANE_H + (tempoPoints ? TEMPO_LANE_H : 0)
   const tracks = useMemo(() => toViewTracks(tracksProp), [tracksProp])
+  // Steza tempa: razpon vrednosti zamrznjen med vlečenjem (krivulja ne skače pod miško)
+  const tempoRangeRef = useRef<{ lo: number; hi: number } | null>(null)
   // Vrstni red prikaza (kot v Areni) in položaj vsake vrstice na zaslonu
   const order = useMemo(() => displayOrder(tracksProp), [tracksProp])
   const displayPos = useMemo(() => displayPositions(order), [order])
@@ -888,6 +900,11 @@ export function TimelineCanvas({
     drawAudioLane(ctx, W, audioTrack, fps, pxPerFrame, scrollFrame, audioDuration, waveformInfo ?? null, !!audioMissing, !!onDropAudio)
     // Bars mode: bar lines only, very faint, over the waveform, so the downbeat can be checked against the song
     if (bars) drawBarGrid(ctx, W, RULER_H, AUDIO_LANE_H - 1, pxPerFrame, scrollFrame, bars, true)
+    if (tempoPoints) {
+      const pts = tempoFrames(tempoPoints, fps)
+      drawTempoLane(ctx, W, pts, tempoRangeRef.current ?? tempoRangeOf(pts), pxPerFrame, scrollFrame, readOnly)
+      if (bars) drawBarGrid(ctx, W, TEMPO_TOP, TEMPO_LANE_H - 1, pxPerFrame, scrollFrame, bars, true)
+    }
 
     // Track area (below ruler + audio lane)
     ctx.save()
@@ -1268,7 +1285,7 @@ export function TimelineCanvas({
 
     ctx.restore() // end track clip region
     drawOverlayRef.current()
-  }, [tracks, markers, fps, bars, pxPerFrame, scrollFrame, selectedTrackIdx, selectedCueIdx, draggingClip, autoLaneHeights, layerRowHeights, scrollY, audioTrack, audioDuration, waveformInfo, audioMissing, onDropAudio, automationMode, readOnly, contextMenu, laneStatus, overrides, decks, missingCues, sel, hoverKf, clipSel, timeSel, lockEnvelopes, transitionSecs])
+  }, [tracks, markers, fps, bars, pxPerFrame, scrollFrame, selectedTrackIdx, selectedCueIdx, draggingClip, autoLaneHeights, layerRowHeights, scrollY, audioTrack, audioDuration, waveformInfo, audioMissing, onDropAudio, automationMode, readOnly, contextMenu, laneStatus, overrides, decks, missingCues, sel, hoverKf, clipSel, timeSel, lockEnvelopes, transitionSecs, tempoPoints])
 
 
   // ── Overlay: what moves with the playhead ─────────────────────────────────
@@ -1528,6 +1545,67 @@ export function TimelineCanvas({
     }
   }
 
+  // ── Steza tempa: klik doda točko, vlečenje premakne, klik na točko jo izbriše, Option-klik
+  //    preklopi prehod (ramp) do naslednje točke. Vse kot pri stezah avtomatizacije. ──────────
+  const startTempoEdit = (e: React.MouseEvent, x: number, y: number, free: boolean) => {
+    if (!tempoPoints || !tempo) return
+    const pts = tempoFrames(tempoPoints, fps)
+    const range = tempoRangeOf(pts)
+    const commit = (list: TempoPt[]) => onSetTempoMap(list.map(p => ({ time: framesToSmpte(p.f, fps), bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) })))
+    const snapF = (f: number) => free || !gridSnap ? Math.round(f) : snapToGrid(f, gridSnap.stepF, gridSnap.tempo)
+    let idx = tempoHit(pts, range, x, y, pxPerFrame, scrollFrame)
+    if (e.altKey) {
+      // Option-klik na točko: prehod do naslednje točke vklop / izklop (zadnja nima kam)
+      if (idx >= 0 && idx < pts.length - 1) { pts[idx] = { ...pts[idx], ramp: !pts[idx].ramp }; commit(pts) }
+      return
+    }
+    let created = false
+    if (idx < 0) {
+      // Nova točka na kliknjenem mestu, s tempom, ki ga mapa tam ima (krivulja se ne spremeni)
+      const f = Math.max(1, snapF(x / pxPerFrame + scrollFrame))
+      if (pts.some(p => p.f === f)) return
+      const at = pts.findIndex(p => p.f > f)
+      const i = at < 0 ? pts.length : at
+      const prev = pts[i - 1]
+      pts.splice(i, 0, { f, bpm: Math.round(bpmAt(tempo, f) * 100) / 100, ramp: !!prev?.ramp && i < pts.length })
+      idx = i; created = true
+      commit(pts)
+    }
+    tempoRangeRef.current = range
+    const h = TEMPO_LANE_H - 1 - 2 * TEMPO_PAD
+    const start = { x, y, f: pts[idx].f, bpm: pts[idx].bpm }
+    let moved = false
+    const onMove = (ev: PointerEvent) => {
+      const p = localXY(ev)
+      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) < 3) return
+      moved = true
+      const fine = ev.shiftKey ? 0.1 : 1   // Shift: fino
+      let bpm = start.bpm - ((p.y - start.y) / h) * (range.hi - range.lo) * fine
+      bpm = Math.round(Math.min(TEMPO_BPM_MAX, Math.max(TEMPO_BPM_MIN, bpm)) * (ev.shiftKey ? 100 : 10)) / (ev.shiftKey ? 100 : 10)
+      let f = start.f
+      if (idx > 0) {
+        // Med sosedama (prva točka ostane na 0)
+        const lo = pts[idx - 1].f + 1, hi = idx < pts.length - 1 ? pts[idx + 1].f - 1 : Infinity
+        f = Math.min(hi, Math.max(lo, (ev.metaKey || ev.ctrlKey) ? Math.round(start.f + (p.x - start.x) / pxPerFrame) : snapF(start.f + (p.x - start.x) / pxPerFrame)))
+      }
+      pts[idx] = { ...pts[idx], f, bpm }
+      commit(pts)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('blur', onUp)
+      tempoRangeRef.current = null
+      // Klik brez premika na obstoječo točko (ne prvo) jo izbriše, kot pri točkah avtomatizacije
+      if (!moved && !created && idx > 0) { pts.splice(idx, 1); commit(pts) }
+      // Zadnji render ima nove točke: drawRef, ne draw iz časa pritiska (ta bi narisal staro stanje)
+      else drawRef.current()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('blur', onUp)
+  }
+
   // ── Mouse down ─────────────────────────────────────────────────────────────
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -1540,6 +1618,10 @@ export function TimelineCanvas({
     const free = e.metaKey || e.ctrlKey   // ⌘: no snapping (Live)
     const rawF = x / pxPerFrame + scrollFrame
 
+    if (tempoPoints && y >= TEMPO_TOP && y < TRACKS_TOP) {
+      if (!readOnly) startTempoEdit(e, x, y, free)
+      return
+    }
     if (y < TRACKS_TOP) {
       setMarkerMenu(null)
       if (inMarkerStrip(y)) {
@@ -1624,7 +1706,7 @@ export function TimelineCanvas({
       return
     }
     selDragRef.current = { f0: f, row0: ri, startX: x, startY: y, moved: false }
-  }, [tracks, markers, fps, pxPerFrame, scrollFrame, readOnly, laneStatus, getLayout, hitTestClip, onSelectCue, onSeek, lockEnvelopes])
+  }, [tracks, markers, fps, pxPerFrame, scrollFrame, readOnly, laneStatus, getLayout, hitTestClip, onSelectCue, onSeek, lockEnvelopes, tempoPoints, tempo, onSetTempoMap, gridSnap?.stepF, gridSnap?.tempo])
 
   /** Mouse down on a clip's title bar or edge. */
   const clipMouseDown = (e: React.MouseEvent, hit: { trackIdx: number; cueIdx: number; part: string }, x: number, rawF: number) => {
@@ -1842,6 +1924,11 @@ export function TimelineCanvas({
     }
 
     // Cursor feedback
+    if (tempoPoints && y >= TEMPO_TOP && y < TRACKS_TOP) {
+      const pts = tempoFrames(tempoPoints, fps)
+      setCursor(readOnly ? 'default' : tempoHit(pts, tempoRangeOf(pts), x, y, pxPerFrame, scrollFrame) >= 0 ? 'grab' : 'copy')
+      return
+    }
     if (y < TRACKS_TOP) { setCursor(!readOnly && inMarkerStrip(y) && markerAt(x) ? 'grab' : 'pointer'); return }
     const layout = getLayout()
     const kfHit = hitTestKeyframe(x, y, layout, tracks, fps, frameToX, laneStatus)
@@ -1862,7 +1949,7 @@ export function TimelineCanvas({
         : clipHit.part === 'title' ? (e.altKey ? 'copy' : 'grab') : 'ew-resize') :
       ti == null ? 'default' : 'text'
     )
-  }, [draw, onSeek, onResizeAutoLane, hitTestClip, getLayout, tracks, markers, fps, bars, gridSnap?.stepF, gridSnap?.tempo, pxPerFrame, scrollFrame, readOnly, laneStatus])
+  }, [draw, onSeek, onResizeAutoLane, hitTestClip, getLayout, tracks, markers, fps, bars, gridSnap?.stepF, gridSnap?.tempo, pxPerFrame, scrollFrame, readOnly, laneStatus, tempoPoints])
 
   // ── Mouse up ───────────────────────────────────────────────────────────────
 
@@ -3347,6 +3434,72 @@ function normValue(kind: LaneKind, info: ParamInfo | undefined, range: { min?: n
   }
   if (typeof v !== 'number' || range.min == null || range.max == null || range.max === range.min) return null
   return Math.max(0, Math.min(1, (v - range.min) / (range.max - range.min)))
+}
+
+// ── Steza tempa ────────────────────────────────────────────────────────────
+
+const TEMPO_PAD = 6   // px nad najvišjo in pod najnižjo vrednostjo
+interface TempoPt { f: number; bpm: number; ramp?: boolean }
+
+/** Točke s sličicami, urejene. */
+function tempoFrames(points: TempoPoint[], fps: number): TempoPt[] {
+  return points.map(p => ({ f: smpteToFrames(p.time, fps), bpm: p.bpm, ramp: !!p.ramp })).sort((a, b) => a.f - b.f)
+}
+
+/** Razpon prikaza: tempi mape ±5 BPM, vsaj 10 BPM. */
+function tempoRangeOf(pts: TempoPt[]): { lo: number; hi: number } {
+  let lo = Math.min(...pts.map(p => p.bpm)), hi = Math.max(...pts.map(p => p.bpm))
+  lo -= 5; hi += 5
+  if (hi - lo < 10) { const c = (lo + hi) / 2; lo = c - 5; hi = c + 5 }
+  return { lo: Math.floor(lo), hi: Math.ceil(hi) }
+}
+
+const tempoY = (bpm: number, r: { lo: number; hi: number }) =>
+  TEMPO_TOP + TEMPO_PAD + (1 - (bpm - r.lo) / (r.hi - r.lo)) * (TEMPO_LANE_H - 1 - 2 * TEMPO_PAD)
+
+/** Indeks točke pod miško ali -1. */
+function tempoHit(pts: TempoPt[], r: { lo: number; hi: number }, x: number, y: number, ppf: number, sf: number): number {
+  let best = -1, bestD = Infinity
+  pts.forEach((p, i) => {
+    const dx = Math.abs((p.f - sf) * ppf - x), dy = Math.abs(tempoY(p.bpm, r) - y)
+    if (dx <= 7 && dy <= 9 && dx + dy < bestD) { best = i; bestD = dx + dy }
+  })
+  return best
+}
+
+function drawTempoLane(ctx: CanvasRenderingContext2D, W: number, pts: TempoPt[], r: { lo: number; hi: number }, ppf: number, sf: number, readOnly: boolean) {
+  const y0 = TEMPO_TOP, h = TEMPO_LANE_H - 1
+  ctx.fillStyle = T.lane; ctx.fillRect(0, y0, W, h)
+  ctx.fillStyle = T.gutter; ctx.fillRect(0, y0 + h, W, 1)
+  const xOf = (f: number) => (f - sf) * ppf
+  ctx.save()
+  ctx.beginPath(); ctx.rect(0, y0, W, h); ctx.clip()
+  // Krivulja: korak = vodoravno, nato navpično; prehod = ravna črta do naslednje točke
+  ctx.strokeStyle = T.loop; ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(Math.min(0, xOf(0)), tempoY(pts[0].bpm, r))
+  pts.forEach((p, i) => {
+    const next = pts[i + 1]
+    const x = xOf(p.f), y = tempoY(p.bpm, r)
+    ctx.lineTo(x, y)
+    if (!next) { ctx.lineTo(W, y); return }
+    if (p.ramp) ctx.lineTo(xOf(next.f), tempoY(next.bpm, r))
+    else ctx.lineTo(xOf(next.f), y)
+  })
+  ctx.stroke()
+  // Točke in njihov BPM (vidne samo na zaslonu)
+  ctx.font = `600 10px ${T.fontTc}`; ctx.textBaseline = 'bottom'; ctx.textAlign = 'left'
+  pts.forEach(p => {
+    const x = xOf(p.f), y = tempoY(p.bpm, r)
+    if (x < -40 || x > W + 4) return
+    ctx.fillStyle = T.loop
+    ctx.beginPath(); ctx.arc(x, y, readOnly ? 2.5 : 3.5, 0, Math.PI * 2); ctx.fill()
+    ctx.fillStyle = T.textFaint
+    const label = String(p.bpm) + (p.ramp ? ' ↗' : '')
+    const ly = y - 5 < y0 + 11 ? y + 14 : y - 4
+    ctx.fillText(label, x + 5, ly)
+  })
+  ctx.restore()
 }
 
 function drawAudioLane(

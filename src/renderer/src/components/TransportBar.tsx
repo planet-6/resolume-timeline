@@ -7,6 +7,7 @@ import { framesToSmpte, smpteToFrames } from './timeUtils'
 import {
   BPM_MIN, BPM_MAX, formatBarBeat, formatBpm, frameToBarBeat, roundBpm, tempoOf, validBpm,
   TC_SNAP_GRIDS, SNAP_GRID_LABEL, snapGridsFor, type SnapGrid, type SnapSettings,
+  bpmAt,
 } from '../grid'
 
 // Tablet view (see TabletAccess): recording and LTC belong to the app on the computer
@@ -195,7 +196,7 @@ export function TransportBar({
           </div>
           <div className="sb-sect">
             {section && <span style={{ color: section.marker.color }}>{section.marker.name || 'Marker'}</span>}
-            {nextSec && <span className="sb-sect-next">{section ? ' · ' : ''}◆ {nextSec.marker.name || 'Marker'} in {countdown(nextSec.start - frame, tempo, fps)}</span>}
+            {nextSec && <span className="sb-sect-next">{section ? ' · ' : ''}◆ {nextSec.marker.name || 'Marker'} in {countdown(nextSec.start - frame, tempo, fps, frame)}</span>}
             {!section && !nextSec && <span className="sb-sect-next">No sections — add markers to name the song parts</span>}
           </div>
         </div>
@@ -204,7 +205,7 @@ export function TransportBar({
           <span className="sb-remain-label">{endFrame === 0 ? 'EMPTY TIMELINE' : remaining === 0 ? 'TIMELINE END' : 'TO END'}</span>
           <span className="sb-prog"><i style={{ width: `${endFrame > 0 ? Math.min(100, frame / endFrame * 100) : 0}%` }} /></span>
         </div>
-        {tempo && <div className="sb-bpm"><span className="mono">{formatBpm(show.bpm)}</span><span>BPM</span></div>}
+        {tempo && <div className="sb-bpm"><span className="mono">{formatBpm(Math.round(bpmAt(tempo, frame) * 10) / 10)}</span><span>BPM</span></div>}
         <div className="sb-rec">{arenaRecButton}</div>
       </div>
     )
@@ -270,9 +271,11 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
   show: Show | null; readOnly: boolean; onSetBpm: (bpm: number | undefined) => void
   arenaBpm: number | null; onToggleLink: () => void; onPush: () => void
 }) {
-  const bpm = show?.bpm
-  const has = validBpm(bpm)
   const tempo = show ? tempoOf(show) : null
+  // Z avtomatizacijo tempa: tempo na playheadu (vpis spremeni odsek pod playheadom, App.onSetBpm)
+  const frame = useFrame()
+  const bpm = tempo?.map ? Math.round(bpmAt(tempo, frame) * 10) / 10 : show?.bpm
+  const has = validBpm(bpm)
   const sig = `${tempo?.beatsPerBar ?? show?.beatsPerBar ?? 4}/4`
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')

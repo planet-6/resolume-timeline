@@ -281,7 +281,7 @@ function Head({ rundown, entry, next, idx, count, fps, tempo, offsetFrames, endF
           </div>
           <div className="sv-sect">
             {cur && <span style={{ color: cur.marker.color }}>{cur.marker.name || 'Marker'}</span>}
-            {nextSec && <span className="sv-sect-next">{cur ? ' · ' : ''}◆ {nextSec.marker.name || 'Marker'} in {countdown(nextSec.start - frame, tempo, fps)}</span>}
+            {nextSec && <span className="sv-sect-next">{cur ? ' · ' : ''}◆ {nextSec.marker.name || 'Marker'} in {countdown(nextSec.start - frame, tempo, fps, frame)}</span>}
           </div>
         </div>
       )}
@@ -481,7 +481,7 @@ function LayerCell({ layer, frame, fps, tempo, laneStatus }: {
           </div>
         )
       })}
-      {upcoming && <div className="sv-cell-quiet">{upcoming.lane.name} in {countdown(upcoming.m.from - frame, tempo, fps)}</div>}
+      {upcoming && <div className="sv-cell-quiet">{upcoming.lane.name} in {countdown(upcoming.m.from - frame, tempo, fps, frame)}</div>}
     </div>
   )
 }
@@ -533,10 +533,10 @@ export function Coming({ model, tempo, fps, laneStatus, max, fixedFrame }: {
     <div className="sv-events">
       {groups.map((g, i) => {
         const d = g.frame - frame
-        const soon = i === 0 && imminent(d, tempo, fps)
+        const soon = i === 0 && imminent(d, tempo, fps, frame)
         return (
           <div key={g.frame} className={`sv-ev${i === 0 ? ' first' : ''}${soon ? ' imminent' : ''}`}>
-            <div className="sv-cd mono">{countdown(d, tempo, fps)}{tempo && <small>{seconds(d, fps)}</small>}</div>
+            <div className="sv-cd mono">{countdown(d, tempo, fps, frame)}{tempo && <small>{seconds(d, fps)}</small>}</div>
             <div className="sv-its">
               {(g.items.length > 4 ? g.items.slice(0, 3) : g.items).map((ev, k) => <div key={k} className={`sv-it${ev.kind === 'section' ? ' sec' : ''}`}>{eventText(ev, laneStatus, gone)}</div>)}
               {g.items.length > 4 && <div className="sv-it more">+{g.items.length - 3} more</div>}

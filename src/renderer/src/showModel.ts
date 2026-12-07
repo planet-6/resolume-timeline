@@ -7,7 +7,7 @@ import { movesOf, moveAtOrAfter, stepRuns, type Move, type StepRun } from '../..
 import { formatValue } from '../../shared/paramTree'
 import type { LaneStatusMap } from './laneStatus'
 import { smpteToFrames } from './components/timeUtils'
-import { beatFrames, frameToBeats, type Tempo } from './grid'
+import { beatsBetween, type Tempo } from './grid'
 import { displayOrder } from './trackOrder'
 
 export interface ClipSpan { id: string; start: number; end: number; name: string; color?: string }   // id: the cue's
@@ -208,10 +208,11 @@ export function moveText(lane: ShowLane, m: Move, laneStatus: LaneStatusMap): st
 }
 
 /** Frames from now to an event in the words a musician counts in: "2 BARS", "3 BEATS";
- *  without a tempo, seconds: "6 s", "1:05". */
-export function countdown(frames: number, tempo: Tempo | null, fps: number): string {
+ *  without a tempo, seconds: "6 s", "1:05". `from` = sličica "zdaj" (z avtomatizacijo tempa se dobe
+ *  štejejo po mapi med from in from + frames). */
+export function countdown(frames: number, tempo: Tempo | null, fps: number, from = 0): string {
   if (tempo) {
-    const beats = Math.max(0, frames / beatFrames(tempo.bpm, fps))
+    const beats = Math.max(0, beatsBetween(from, from + frames, tempo))
     if (beats <= tempo.beatsPerBar) { const n = Math.max(1, Math.ceil(beats - 1e-6)); return `${n} BEAT${n > 1 ? 'S' : ''}` }
     const n = Math.ceil(beats / tempo.beatsPerBar - 1e-6)
     return `${n} BAR${n > 1 ? 'S' : ''}`
@@ -228,8 +229,8 @@ export function seconds(frames: number, fps: number): string {
 }
 
 /** Under a bar (with a tempo) or two seconds: the row turns blue, the operator gets ready. */
-export function imminent(frames: number, tempo: Tempo | null, fps: number): boolean {
-  return tempo ? frameToBeats(frames, { ...tempo, downbeatF: 0 }) < tempo.beatsPerBar : frames < 2 * fps
+export function imminent(frames: number, tempo: Tempo | null, fps: number, from = 0): boolean {
+  return tempo ? beatsBetween(from, from + frames, tempo) < tempo.beatsPerBar : frames < 2 * fps
 }
 
 /** "0:06", "4:07", "1:02:30": a duration on a clock face (time to end). `up` rounds up. */

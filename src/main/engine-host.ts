@@ -227,7 +227,7 @@ export class EngineHost {
         this.transport.clearLtc()
         this.transport.stop()
         console.warn(`[engine] timeline detached${from ? ` by ${from}` : ''}`)
-      } else this.scheduler.attach()
+      } else { this.scheduler.attach(); this.scheduler.retakeTempo() }
       this.emit('engine:detached', { detached: this.scheduler.isDetached, from: from ?? null })
       return this.transportCmd('stop', from)
     },

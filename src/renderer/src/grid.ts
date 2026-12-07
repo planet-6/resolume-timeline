@@ -3,6 +3,7 @@
 // may be fractional frames; callers round only where a whole frame is needed (snapping).
 import type { Show, SnapGrid } from '../../shared/show'
 import { smpteToFrames } from './components/timeUtils'
+import { beatsAtFrame, frameAtBeats, tempoAt, tempoMapOf, type TempoMap } from '../../shared/tempo'
 
 export const BPM_MIN = 20
 export const BPM_MAX = 300
@@ -11,10 +12,13 @@ export const BEATS_PER_BAR_MAX = 12
 export const DEFAULT_BEATS_PER_BAR = 4
 
 export interface Tempo {
-  bpm: number
+  bpm: number         // začetni tempo (prva točka mape)
   beatsPerBar: number
   downbeatF: number   // timeline frame of bar 1 beat 1
   fps: number
+  // Avtomatizacija tempa (shared/tempo.ts): z njo se dobe štejejo po mapi, brez je tempo konstanten
+  map?: TempoMap
+  maxBpm?: number     // najhitrejši tempo v mapi (najgostejša mreža)
 }
 
 export interface BarBeat { bar: number; beat: number; sixteenth: number }
@@ -38,13 +42,22 @@ export const roundBpm = (bpm: number) => Math.round(bpm * 100) / 100
 export const formatBpm = (bpm: number | undefined) => (validBpm(bpm) ? String(roundBpm(bpm)) : '—')
 
 /** The show's tempo, or null when it has no (usable) BPM. */
-export function tempoOf(show: Pick<Show, 'bpm' | 'beatsPerBar' | 'downbeat' | 'frameRate'>): Tempo | null {
+export function tempoOf(show: Pick<Show, 'bpm' | 'tempoMap' | 'beatsPerBar' | 'downbeat' | 'frameRate'>): Tempo | null {
   const fps = show.frameRate
   if (!validBpm(show.bpm) || !(fps > 0)) return null
   const bpb = show.beatsPerBar
   const beatsPerBar = bpb != null && Number.isInteger(bpb) && bpb >= 1 ? bpb : DEFAULT_BEATS_PER_BAR
-  return { bpm: show.bpm, beatsPerBar, downbeatF: show.downbeat ? smpteToFrames(show.downbeat, fps) || 0 : 0, fps }
+  const t: Tempo = { bpm: show.bpm, beatsPerBar, downbeatF: show.downbeat ? smpteToFrames(show.downbeat, fps) || 0 : 0, fps }
+  // Mapa samo, ko ima spremembe: en tempo ostane na stari (konstantni) poti
+  if (show.tempoMap && show.tempoMap.length > 1) {
+    const map = tempoMapOf(show, tm => smpteToFrames(tm, fps))
+    if (map && map.segs.length > 1) { t.map = map; t.maxBpm = map.maxBpm }
+  }
+  return t
 }
+
+/** BPM at a frame (the map's, or the one tempo). */
+export const bpmAt = (t: Tempo, frame: number) => t.map ? tempoAt(t.map, frame) : t.bpm
 
 /** Ruler mode in effect: 'bars' only with a tempo; without an explicit choice, bars when a BPM is set. */
 export function rulerModeOf(show: Pick<Show, 'bpm' | 'rulerMode'>): 'timecode' | 'bars' {
@@ -56,8 +69,20 @@ export function rulerModeOf(show: Pick<Show, 'bpm' | 'rulerMode'>): 'timecode' |
 const EPS = 1e-6
 
 /** Beats from the downbeat (negative before it). */
-export const frameToBeats = (frame: number, t: Tempo) => (frame - t.downbeatF) / beatFrames(t.bpm, t.fps)
-export const beatsToFrame = (beats: number, t: Tempo) => t.downbeatF + beats * beatFrames(t.bpm, t.fps)
+export const frameToBeats = (frame: number, t: Tempo) => t.map
+  ? beatsAtFrame(t.map, frame) - beatsAtFrame(t.map, t.downbeatF)
+  : (frame - t.downbeatF) / beatFrames(t.bpm, t.fps)
+export const beatsToFrame = (beats: number, t: Tempo) => t.map
+  ? frameAtBeats(t.map, beats + beatsAtFrame(t.map, t.downbeatF))
+  : t.downbeatF + beats * beatFrames(t.bpm, t.fps)
+
+/** Frames between two positions `beats` apart from `frame` (a bar, a beat) at the tempo there. */
+export const framesForBeats = (frame: number, beats: number, t: Tempo) =>
+  t.map ? beatsToFrame(frameToBeats(frame, t) + beats, t) - frame : beats * beatFrames(t.bpm, t.fps)
+
+/** Beats between two frames (countdowns "in 4 BARS" across tempo changes). */
+export const beatsBetween = (from: number, to: number, t: Tempo) =>
+  t.map ? frameToBeats(to, t) - frameToBeats(from, t) : (to - from) / beatFrames(t.bpm, t.fps)
 
 /** Bar 1 starts at the downbeat; frames before it count down like a DAW pre-roll (bar 0, -1, …).
  *  Beat and sixteenth are 1-based; sixteenth = quarter of a beat. */
@@ -85,8 +110,9 @@ function ladder(beatsPerBar: number): number[] {
 
 /** Major = coarsest-to-finest first rung at least ~80 px apart (labelled); minor = finest rung that
  *  divides the major and is at least ~12 px apart (drawn). Mirrors rulerSteps in TimelineCanvas. */
-export function musicalSteps(ppf: number, t: Pick<Tempo, 'bpm' | 'fps' | 'beatsPerBar'>, majorPx = 80, minorPx = 12): MusicalSteps {
-  const beatPx = beatFrames(t.bpm, t.fps) * ppf
+export function musicalSteps(ppf: number, t: Pick<Tempo, 'bpm' | 'fps' | 'beatsPerBar' | 'maxBpm'>, majorPx = 80, minorPx = 12): MusicalSteps {
+  // Z mapo po najhitrejšem tempu: najkrajša doba je tista, ki mora imeti dovolj prostora
+  const beatPx = beatFrames(t.maxBpm ?? t.bpm, t.fps) * ppf
   const rungs = ladder(t.beatsPerBar)
   // Finest rung that is still ≥ majorPx apart (rungs are coarse → fine)
   let major = rungs[0]
@@ -113,6 +139,14 @@ export const isOnStep = onStep
 export function forEachGridLine(t: Tempo, step: number, f0: number, f1: number, fn: (f: number, beats: number) => void) {
   const bf = beatFrames(t.bpm, t.fps)
   if (!(step > 0) || !(bf > 0)) return
+  if (t.map) {
+    // Po mapi: črte so na celih korakih v dobah, sličica vsake se izračuna posebej
+    const first = Math.ceil(frameToBeats(f0, t) / step - EPS)
+    const last = Math.floor(frameToBeats(f1, t) / step + EPS)
+    if (last - first > 20000) return
+    for (let i = first; i <= last; i++) fn(beatsToFrame(i * step, t), i * step)
+    return
+  }
   const stepF = step * bf
   const first = Math.ceil((f0 - t.downbeatF) / stepF - EPS)
   const last = Math.floor((f1 - t.downbeatF) / stepF + EPS)
@@ -122,6 +156,7 @@ export function forEachGridLine(t: Tempo, step: number, f0: number, f1: number, 
 
 /** Nearest grid position (`step` beats, default one beat) to a frame, as a whole frame. */
 export function snapFrame(frame: number, t: Tempo, step = 1): number {
+  if (t.map) return Math.round(beatsToFrame(Math.round(frameToBeats(frame, t) / step) * step, t))
   const stepF = step * beatFrames(t.bpm, t.fps)
   return Math.round(t.downbeatF + Math.round((frame - t.downbeatF) / stepF) * stepF)
 }
@@ -198,6 +233,13 @@ export function snapStep(grid: SnapGrid, tempo: Tempo | null, rulerMode: 'timeco
  *  count from the downbeat, timecode grids (tempo null) from frame 0. */
 export function snapToGrid(frame: number, step: number, tempo: Tempo | null): number {
   if (!(step > 0)) return Math.max(0, Math.round(frame))
+  if (tempo?.map) {
+    // Korak je v sličicah pri začetnem tempu (snapStep): v dobah je natančen, mreža pa sledi mapi
+    const stepB = step / beatFrames(tempo.bpm, tempo.fps)
+    let b = Math.round(frameToBeats(frame, tempo) / stepB) * stepB
+    if (beatsToFrame(b, tempo) < -EPS) b = Math.ceil(frameToBeats(0, tempo) / stepB - EPS) * stepB
+    return Math.max(0, Math.round(beatsToFrame(b, tempo)))
+  }
   const o = tempo ? tempo.downbeatF : 0
   let f = o + Math.round((frame - o) / step) * step
   if (f < -EPS) f = o + Math.ceil((0 - o) / step - EPS) * step   // first line at or after frame 0

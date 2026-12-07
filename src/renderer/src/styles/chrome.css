@@ -332,8 +332,21 @@
 
 .audio-head {
   height: 64px; flex-shrink: 0; display: flex; background: var(--bg-monitor);
-  box-shadow: inset 0 -1px 0 var(--bg-gutter);
+  box-shadow: inset 0 -1px 0 var(--bg-gutter); position: relative;
 }
+/* Steza tempa: višina = TEMPO_LANE_H (layout.ts); vklop je čip v kotu glave zvoka */
+.tempo-toggle {
+  position: absolute; right: 30px; top: 6px; height: 20px; padding: 0 6px; border: none; cursor: pointer;
+  background: transparent; box-shadow: inset 0 0 0 1px var(--bg-splitter); color: var(--text-dim);
+  font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.08em;
+}
+.tempo-toggle:hover { color: var(--text-hi); }
+.tempo-toggle.on { color: var(--loop); box-shadow: inset 0 0 0 1px var(--loop); }
+.tempo-head { height: 48px; flex-shrink: 0; display: flex; background: var(--bg-monitor); box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.tempo-head-body { flex: 1; min-width: 0; padding: 6px 8px 6px 10px; display: flex; flex-direction: column; justify-content: space-between; }
+.tempo-head-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.tempo-head-name { font-size: var(--fs-ui); font-weight: 700; color: var(--text-hi); }
+.tempo-head-val { font-size: var(--fs-label); font-weight: 700; color: var(--loop); }
 .audio-head-body { flex: 1; min-width: 0; padding: 7px 8px 7px 10px; display: flex; flex-direction: column; justify-content: space-between; }
 .audio-head-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .audio-head-icon { color: var(--live-fill); font-size: var(--fs-label); }

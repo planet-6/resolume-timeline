@@ -3,6 +3,7 @@ import { TOUCH_LARGE } from './touch'
 // must stack rows identically or headers drift away from their lanes.
 export const RULER_H = 32         // time ruler + marker strip
 export const AUDIO_LANE_H = 64    // pinned audio lane under the ruler
+export const TEMPO_LANE_H = 48    // steza tempa pod zvokom (ko je odprta)
 export const DEFAULT_LANE_H = TOUCH_LARGE ? 72 : 56  // layer (clip) lane (touch, Large: room for a finger)
 // Steza avtomatizacije: krivulja potrebuje višino (44 px je dalo ~30 px za krivuljo)
 export const DEFAULT_AUTO_H = 76  // automation sub-lane (lower than its layer: it hangs under it)

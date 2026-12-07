@@ -256,7 +256,7 @@ function SectionBar({ show }: { show: Show }) {
         <span className="mini-sec-now" style={{ color }}>{cur ? cur.marker.name || 'Marker' : 'Start'}</span>
         {nextSec && <span className="mini-sec-next">
           <span style={{ color: nextSec.marker.color }}>◆ {nextSec.marker.name || 'Marker'}</span>
-          <b className="mono">{countdown(nextSec.start - frame, tempo, show.frameRate)}</b>
+          <b className="mono">{countdown(nextSec.start - frame, tempo, show.frameRate, frame)}</b>
         </span>}
       </div>
       <div className="mini-sec-prog"><i style={{ width: `${p * 100}%`, background: color }} /></div>
@@ -307,8 +307,8 @@ function Coming({ show, max, sections }: { show: Show; max: number; sections: bo
       {groups.map((g, i) => {
         const d = g.frame - frame
         return (
-          <div key={g.frame} className={`mini-ev${i === 0 && imminent(d, tempo, show.frameRate) ? ' imminent' : ''}`}>
-            <span className="mini-cd mono">{countdown(d, tempo, show.frameRate)}</span>
+          <div key={g.frame} className={`mini-ev${i === 0 && imminent(d, tempo, show.frameRate, frame) ? ' imminent' : ''}`}>
+            <span className="mini-cd mono">{countdown(d, tempo, show.frameRate, frame)}</span>
             <span className="mini-it">{eventText(g.items[0], {})}{g.items.length > 1 && <i> +{g.items.length - 1}</i>}</span>
           </div>
         )

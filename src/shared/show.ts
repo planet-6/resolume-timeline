@@ -6,7 +6,9 @@ export interface Show {
   name: string
   frameRate: number
   duration: string
-  bpm?: number              // tempo (20–300); none = no musical grid
+  bpm?: number              // tempo (20–300); none = no musical grid. Z tempoMap: BPM njene prve točke
+  // Spremembe tempa (avtomatizacija tempa, shared/tempo.ts): urejene, prva na 00:00:00:00; brez = en tempo
+  tempoMap?: TempoPoint[]
   beatsPerBar?: number      // time signature numerator (default 4)
   downbeat?: string         // SMPTE, timeline position of bar 1 beat 1 (timeline-relative, default 00:00:00:00)
   linkTempo?: boolean       // push bpm to Resolume's composition tempo + resync its beat (default true)
@@ -41,6 +43,9 @@ export interface Show {
   deckReturn?: boolean  // after firing a cue from another deck, select the previous deck again (default true)
   audioTrack?: AudioTrack
 }
+
+/** Sprememba tempa: od `time` je tempo `bpm`; `ramp` = linearen prehod do BPM naslednje točke. */
+export interface TempoPoint { time: string; bpm: number; ramp?: true }
 
 // ── Audio track (single, project-level) ──────────────────────────────────────
 export interface AudioTrack {

@@ -7,6 +7,7 @@ import { frameKeyframes, sampleLane } from '../shared/automation'
 import { toRestValue, normalize, type LaneTarget } from '../shared/paramTree'
 import { rv } from '../shared/resolume'
 import { continuesFrom, mediaStartOf } from '../shared/cues'
+import { beatsAtFrame, tempoAt, tempoMapOf, type TempoMap } from '../shared/tempo'
 
 export type { LaneTarget }
 
@@ -22,6 +23,10 @@ const DRIFT_CHECK_MS = 2000       // ... checked this often (and after any small
 const TAKEOVER_FRAMES = 2         // a clip starting this soon after the previous one ends replaces it (no clear)
 const AWAY_RESTORE_MS = 150      // a prepared connect puts the clip's playmodeaway back after this
 const LINK_AFTER_CONNECT_MS = 30   // Resolume restarts a clip on connect; position it after that (~10 ms measured)
+const TEMPO_RAMP_MS = 40          // tempo med prehodom gre v Areno največ tako pogosto (25 na sekundo)
+const TEMPO_JUMP_BPM = 0.5        // večja sprememba (korak) gre takoj
+const TEMPO_STOPPED_MS = 250      // ustavljeno: tempo na playheadu gre z zakasnitvijo (scrub ne utripa)
+const TEMPO_EPS = 0.01            // manjša razlika ni sprememba (zaokroževanje Arene)
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 // Equal within half a percent of the range (Resolume rounds floats), exact for discrete values
@@ -124,11 +129,14 @@ export class Scheduler {
   private restInFlight = new Set<number>()
   private restPending = new Map<number, number | string | boolean>()
 
-  // Resolume's composition tempo (tempocontroller) as last seen, and what we pushed to it.
-  // The BPM is pushed when a timeline loads or its BPM changes — not continuously, so an
-  // operator who changes Arena's tempo during live VJing is not overruled.
+  // Tempo kompozicije v Areni (tempocontroller) in kaj smo poslali. Timeline z BPM (in LINK) je
+  // master (odločitev uporabnika 7. 12. 2026): tempo na playheadu gre v Areno, tudi ustavljeno, med
+  // prehodi sproti; ročna sprememba v Areni (ponesrečen klik) se takoj vrne. Timeline brez BPM ali s
+  // FREE se tempa Arene ne dotika: tam je tempo operaterjev.
   private arenaTempo: { id: number; value: number } | null = null
-  private tempoPushed = ''
+  private tempoSent: number | null = null   // zadnji poslan BPM (null = pošlji znova)
+  private tempoSentAt = 0
+  private tempoTimer: NodeJS.Timeout | null = null
 
   // Operator changes arrive over Resolume's WebSocket; polling covers what it doesn't (yet)
   private ws: ResolumeWs
@@ -152,7 +160,6 @@ export class Scheduler {
     if (first) this.lastFrame = this.transport.now()
     this.dropGoneLanes()
     this.indexLanes()
-    this.pushTempo()
     // Only lanes whose value at the playhead changed are sent (dedupe by lane); re-sending
     // everything on every edit would overwrite what the operator does in Resolume.
     this.updateAllAutomation(this.transport.now())
@@ -185,29 +192,74 @@ export class Scheduler {
 
   /** Tempo parameter from the latest composition poll (composition.tempocontroller.tempo). */
   setArenaTempo(t: { id: number; value: number } | null) {
-    if (t?.id !== this.arenaTempo?.id) this.tempoPushed = ''   // new composition: push again
+    const changed = t?.id !== this.arenaTempo?.id
+    if (changed) this.tempoSent = null   // nova kompozicija: pošlji znova
     this.arenaTempo = t
-    this.pushTempo()
+    if (changed) this.syncWsParams()
+    if (t) this.onArenaTempo(t.value)
   }
 
-  private linkedBpm(): number | null {
+  /** Tempo mapa timelinea, ki vodi tempo Arene; null = timeline tempa Arene ne vodi (brez BPM, FREE). */
+  private linkedTempo(): TempoMap | null {
     const s = this.show
-    if (!s || s.linkTempo === false || typeof s.bpm !== 'number' || !(s.bpm >= 20 && s.bpm <= 300)) return null
-    return s.bpm
+    if (!s || s.linkTempo === false) return null
+    return tempoMapOf(s, t => smpteToFrames(t, s.frameRate))
   }
 
-  private pushTempo() {
-    if (this.detached) return
-    const bpm = this.linkedBpm()
-    // Unlinked (or no BPM): forget the last push, so linking again sends the tempo at once
-    if (bpm == null) { this.tempoPushed = ''; return }
-    if (!this.arenaTempo) return
-    const key = `${this.show!.name}|${bpm}|${this.arenaTempo.id}`
-    if (key === this.tempoPushed) return
-    this.tempoPushed = key
-    if (Math.abs(this.arenaTempo.value - bpm) < 0.001) return
-    this.rest.setParamById(this.arenaTempo.id, bpm)
-      .then(ok => { if (ok && this.arenaTempo) this.arenaTempo.value = bpm; else if (!ok) this.tempoPushed = '' })
+  private tempoTarget(T: number): number | null {
+    const m = this.linkedTempo()
+    return m ? Math.round(tempoAt(m, T) * 100) / 100 : null
+  }
+
+  private sendTempo(bpm: number) {
+    if (!this.arenaTempo || this.detached) return
+    this.tempoSent = bpm
+    this.tempoSentAt = performance.now()
+    this.noteSent(this.arenaTempo.id, bpm)
+    this.restSend(this.arenaTempo.id, bpm)
+  }
+
+  /** Tempo na playheadu v Areno: med predvajanjem sproti (prehod največ vsakih TEMPO_RAMP_MS, korak
+   *  takoj), ustavljeno z zakasnitvijo; force = takoj (skok, nov timeline). */
+  private updateTempo(T: number, force = false) {
+    if (this.detached || !this.arenaTempo) return
+    const target = this.tempoTarget(T)
+    if (target == null) { if (this.tempoTimer) { clearTimeout(this.tempoTimer); this.tempoTimer = null } return }
+    const same = this.tempoSent !== null && Math.abs(target - this.tempoSent) < TEMPO_EPS
+    if (same && !force) return
+    if (force || this.transport.playing) {
+      const jump = this.tempoSent === null || Math.abs(target - this.tempoSent) > TEMPO_JUMP_BPM
+      if (!force && !jump && performance.now() - this.tempoSentAt < TEMPO_RAMP_MS) return
+      if (this.tempoTimer) { clearTimeout(this.tempoTimer); this.tempoTimer = null }
+      if (!same) this.sendTempo(target)
+      return
+    }
+    if (this.tempoTimer) clearTimeout(this.tempoTimer)
+    this.tempoTimer = setTimeout(() => {
+      this.tempoTimer = null
+      const t = this.tempoTarget(this.transport.now())
+      if (t != null && (this.tempoSent === null || Math.abs(t - this.tempoSent) >= TEMPO_EPS)) this.sendTempo(t)
+    }, TEMPO_STOPPED_MS)
+  }
+
+  /** Tempo, kot ga javlja Arena (WebSocket ali poll). Drugačen od tempa timelinea in ne naš odmev =
+   *  nekdo ga je spremenil v Areni: takoj nazaj (dokler timeline z BPM vodi tempo). */
+  private onArenaTempo(value: number) {
+    if (this.arenaTempo) this.arenaTempo.value = value
+    if (this.detached || !this.arenaTempo || !Number.isFinite(value)) return
+    const target = this.tempoTarget(this.transport.now())
+    if (target == null || Math.abs(value - target) < TEMPO_EPS) return
+    const now = Date.now()
+    const echo = (this.recentSent.get(this.arenaTempo.id) ?? []).some(e => now - e.at < ECHO_MS && Math.abs(Number(e.value) - value) < TEMPO_EPS)
+    if (echo) return
+    this.sendTempo(target)
+  }
+
+  /** WebSocket naročila: parametri stez in tempo kompozicije. */
+  private syncWsParams() {
+    const ids = new Set([...this.targets.values()].map(t => t.paramId))
+    if (this.arenaTempo) ids.add(this.arenaTempo.id)
+    this.ws.setParams(ids)
   }
 
   // Playing over a bar line resyncs Arena's beat, so clips the operator triggers by hand
@@ -218,14 +270,16 @@ export class Scheduler {
   // line is seen on the next frame, so the press lands up to a frame late.
   private resyncedSinceStart = false
   private resyncAtBars(lo: number, hi: number) {
-    const bpm = this.linkedBpm()
+    const m = this.linkedTempo()
     // Only while playing (scrubbing across a bar line stopped doesn't press it)
-    if (bpm == null || !this.arenaTempo || !this.show || this.show.tempoResync !== 'start' || !this.transport.playing) return
+    if (m == null || !this.arenaTempo || !this.show || this.show.tempoResync !== 'start' || !this.transport.playing) return
     const fps = this.show.frameRate
-    const barF = (fps * 60 / bpm) * (this.show.beatsPerBar ?? 4)
+    const bpb = this.show.beatsPerBar ?? 4
     const db = this.show.downbeat ? smpteToFrames(this.show.downbeat, fps) : 0
-    if (hi < db || !(barF > 0)) return
-    if (this.resyncedSinceStart || Math.floor((lo - db) / barF) >= Math.floor((hi - db) / barF)) return
+    if (hi < db || !(bpb > 0)) return
+    // Takti po mapi tempa (z avtomatizacijo tempa niso enako dolgi)
+    const bar = (f: number) => Math.floor((beatsAtFrame(m, f) - beatsAtFrame(m, db)) / bpb)
+    if (this.resyncedSinceStart || bar(lo) >= bar(hi)) return
     this.resyncedSinceStart = true
     this.osc.send('/composition/tempocontroller/resync', 1)   // press + release, like the button
     setTimeout(() => this.osc.send('/composition/tempocontroller/resync', 0), 30)
@@ -235,7 +289,7 @@ export class Scheduler {
   setTargets(map: Record<string, LaneTarget>) {
     this.targets = new Map(Object.entries(map))
     this.dropGoneLanes()
-    this.ws.setParams(new Set([...this.targets.values()].map(t => t.paramId)))
+    this.syncWsParams()
     this.indexLanes()
     this.updateAllAutomation(this.transport.now())
   }
@@ -559,6 +613,7 @@ export class Scheduler {
     this.prerolled.clear()       // and their preroll marks (else a later Play skips the connect)
     this.restPending.clear()     // values held back for sending
     this.ws.clearPending()
+    if (this.tempoTimer) { clearTimeout(this.tempoTimer); this.tempoTimer = null }   // tempo tudi
     if (this.recordTimer) { clearTimeout(this.recordTimer); this.recordTimer = null; this.recordPending.clear() }
     // Clips we hold paused on the playhead (stopped) run on: Arena is on its own now
     void this.restoreAllClips()
@@ -576,9 +631,17 @@ export class Scheduler {
     this.lastSeen.clear()
     this.lastSent.clear()
     this.wasInside.clear()
+    this.tempoSent = null   // tempo timelinea gre spet v Areno
     // Which clip is on air is not known any more (the operator may have triggered others):
     // the next Play / move connects the timeline's clips again instead of only moving them
     this.activeCue.clear()
+  }
+
+  /** Tempo timelinea takoj v Areno (RELINK): timeline z BPM je spet master, tudi ustavljen in
+   *  tudi, če je kdo med UNLINK tempo v Areni spremenil. */
+  retakeTempo() {
+    this.tempoSent = null
+    this.updateTempo(this.transport.now(), true)
   }
 
   /** The show's state at the playhead now (clips, lanes), whether or not the frame changed. */
@@ -698,6 +761,7 @@ export class Scheduler {
   }
 
   private onParamUpdate(id: number, value: number | string | boolean, initial: boolean) {
+    if (id === this.arenaTempo?.id && !initial) this.onArenaTempo(Number(value))
     for (const [auto, target] of this.lanesByParam.get(id) ?? []) {
       if (initial) { if (!this.lastSeen.has(auto.id)) this.lastSeen.set(auto.id, value) }
       else this.observe(auto, target, value)
@@ -877,6 +941,7 @@ export class Scheduler {
 
   private updateAllAutomation(T: number, force = false) {
     if (!this.show || this.detached) return
+    this.updateTempo(T, force)
     const fps = this.show.frameRate
     const mutedGroups = mutedGroupIds(this.show)
     for (const track of this.show.tracks) {
