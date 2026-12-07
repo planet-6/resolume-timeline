@@ -124,6 +124,9 @@ export interface ClipCue {
   // clip always starts at mediaStart, whatever is trimmed (VJ loops).
   mediaStart?: number
   trim?: 'loop' | 'edit'
+  // Dolžina medija v sličicah pri fps showa, prebrana iz Resolume ob spustu clipa (manjka =
+  // ni znana). Clip 'edit' se ne more raztegniti čez konec medija; 'loop' se lahko.
+  mediaLength?: number
 }
 
 export interface AutomationSubTrack {

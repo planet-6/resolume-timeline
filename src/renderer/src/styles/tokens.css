@@ -25,7 +25,7 @@
   --text-hi: #ffffff;
   --text: #e6e6e6;
   --text-dim: #b0b0b0;       /* ≥ 4.6:1 up to --bg-menu (labels on buttons) */
-  --text-faint: #8f8f8f;     /* ≥ 4.3:1 on --bg-header, 5:1 on lanes (meta, countdowns, numbers) */
+  --text-faint: #979797;     /* ≥ 4.3:1 on --bg-header, 5:1 on lanes (meta, countdowns, numbers) */
   --text-disabled: #6e6e6e;  /* disabled controls only (exempt from contrast) */
   --text-on-live: #111111;
 
@@ -82,7 +82,7 @@
   --tabs-h: 32px;
   --rundown-h: 64px;
   --transport-h: 64px;
-  --headers-w: 232px;
+  --headers-w: 248px;
   --group-none: #7a7a7a;  /* rail of a group without a Resolume colour tag */
   --browser-w: 260px;
   --radius-chip: 2px;

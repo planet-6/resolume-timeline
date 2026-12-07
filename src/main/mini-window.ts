@@ -9,6 +9,7 @@ import { BrowserWindow, screen, type Rectangle } from 'electron'
 import { join } from 'path'
 import { readFileSync, writeFileSync } from 'fs'
 import { appDataDir } from './engine-host'
+import { guardNavigation } from './navigation-guard'
 
 export type MiniOrientation = 'horizontal' | 'vertical'
 export type MiniSize = 's' | 'm' | 'l'
@@ -108,6 +109,8 @@ export function openMini(rendererUrl: string | undefined, rendererFile: string) 
   if (rendererUrl) mini.loadURL(`${rendererUrl}?mini=1`)
   else mini.loadFile(rendererFile, { query: { mini: '1' } })
   mini.once('ready-to-show', () => mini?.showInactive())
+  // Tudi mini okno: spuščena datoteka ne sme zamenjati strani
+  guardNavigation(mini.webContents)
   // Let go after a drag: docks to the nearest edge of the screen it is on
   mini.on('moved', () => {
     if (!mini || placing) return

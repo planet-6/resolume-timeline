@@ -47,6 +47,9 @@ function cleanHost(raw: string): string {
   return h || '127.0.0.1'
 }
 
+// Vrednost izbire "No output" (ni id naprave: ti so dolgi hash nizi ali "default")
+const NO_OUTPUT = '__none__'
+
 export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: Props) {
   useEscape(onClose)
   const [ltcDeviceA, setLtcDeviceA] = useState(settings.ltcA.device ?? '')
@@ -56,6 +59,9 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
   const [audioOutputDevice, setAudioOutputDevice] = useState(settings.audioOut.device ?? '')
   const [audioOutputChannelL, setAudioOutputChannelL] = useState(settings.audioOut.left)
   const [audioOutputChannelR, setAudioOutputChannelR] = useState(settings.audioOut.right)
+  // "No output": izbrana naprava ostane shranjena, da se ob ponovnem vklopu vrne
+  const [audioOff, setAudioOff] = useState(!!settings.audioOut.off)
+  const [playInShow, setPlayInShow] = useState(!!settings.audioOut.playInShow)
   const [host, setHost] = useState(settings.resolume.host)
   const [oscPort, setOscPort] = useState(settings.resolume.oscPort)
   const [restPort, setRestPort] = useState(settings.resolume.restPort)
@@ -129,7 +135,10 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
       resolume: { host: cleanHost(host), oscPort, restPort },
       ltcA: { device: ltcDeviceA || undefined, channel: ltcChannelA },
       ltcB: { device: ltcDeviceB || undefined, channel: ltcChannelB },
-      audioOut: { device: audioOutputDevice || undefined, left: audioOutputChannelL, right: audioOutputChannelR },
+      audioOut: {
+        device: audioOutputDevice || undefined, left: audioOutputChannelL, right: audioOutputChannelR,
+        ...(audioOff ? { off: true } : {}), ...(playInShow ? { playInShow: true } : {}),
+      },
       deckReturn, followTc,
     })
     onClose()
@@ -150,9 +159,14 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
             <Row label="Audio output">
               <select
                 className="modal-inp modal-sel-wide"
-                value={audioOutputDevice}
-                onChange={e => setAudioOutputDevice(e.target.value)}
+                value={audioOff ? NO_OUTPUT : audioOutputDevice}
+                onChange={e => {
+                  const v = e.target.value
+                  setAudioOff(v === NO_OUTPUT)
+                  if (v !== NO_OUTPUT) setAudioOutputDevice(v)
+                }}
               >
+                <option value={NO_OUTPUT}>No output</option>
                 <option value="">— default device —</option>
                 {audioOutputs.map(d => (
                   <option key={d.deviceId} value={d.deviceId}>
@@ -167,15 +181,21 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
                   ? Array.from({ length: n }, (_, i) => <option key={i} value={i}>Ch {i + 1}</option>)
                   : Array.from({ length: 16 }, (_, i) => <option key={i} value={i}>Ch {i + 1}</option>)
                 return <>
-                  <select className="modal-inp modal-sel" value={audioOutputChannelL}
+                  <select className="modal-inp modal-sel" value={audioOutputChannelL} disabled={audioOff}
                     onChange={e => setAudioOutputChannelL(Number(e.target.value))}
                     title="Left channel">{opts}</select>
-                  <select className="modal-inp modal-sel" value={audioOutputChannelR}
+                  <select className="modal-inp modal-sel" value={audioOutputChannelR} disabled={audioOff}
                     onChange={e => setAudioOutputChannelR(Number(e.target.value))}
                     title="Right channel">{opts}</select>
                   <span className="modal-hint inline">L / R</span>
                 </>
               })()}
+            </Row>
+            <Row label="In SHOW">
+              <label className="modal-check" title="Off: the audio track goes silent when you switch to SHOW and plays again back in SETUP. The waveform stays, timecode and cues are not affected.">
+                <input type="checkbox" checked={playInShow} disabled={audioOff} onChange={e => setPlayInShow(e.target.checked)} />
+                <span>Play the audio track in SHOW mode</span>
+              </label>
             </Row>
             <Row label="SMPTE A">
               <select

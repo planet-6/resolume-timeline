@@ -87,6 +87,11 @@ export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBu
   return audioBuffer
 }
 
+// Razlika med zvokom in playheadom, ki jo zvok še pusti (LTC skoki so precej večji), in najkrajši
+// razmik med dvema skokoma zvoka (zvok, ki je ravno začel, ima prvih nekaj ms lahko zamik)
+const FOLLOW_TOLERANCE_S = 0.2
+const FOLLOW_GAP_MS = 400
+
 export class AudioEngine {
   private ctx: AudioContext | null = null
   private buffer: AudioBuffer | null = null
@@ -223,13 +228,21 @@ export class AudioEngine {
 
   /** No output (a tablet UI: the app on the computer plays the audio track). */
   silent = false
+  /** Utišano: "No output" v nastavitvah projekta ali SHOW način brez zvoka. Naloženo ostane (valovna oblika). */
+  muted = false
+
+  // Kje je predvajanje začelo: frame na timelineu in čas AudioContexta ob tem trenutku
+  private _playFrame = 0
+  private _playCtxTime = 0
 
   play(fromFrame: number) {
-    if (this.silent || !this.ctx || !this.buffer || !this.gainNode) return
+    if (this.silent || this.muted || !this.ctx || !this.buffer || !this.gainNode) { this.stop(); return }
     this.stop()
     const offsetSec = (fromFrame - this._startOffsetFrames) / this._fps
     if (offsetSec >= this.buffer.duration) return
     if (this.ctx.state === 'suspended') this.ctx.resume()
+    this._playFrame = fromFrame
+    this._playCtxTime = this.ctx.currentTime
     this.source = this.ctx.createBufferSource()
     this.source.buffer = this.buffer
     this.source.connect(this.gainNode)
@@ -245,6 +258,30 @@ export class AudioEngine {
       this.source = null
     }
   }
+
+  /**
+   * Sledi playheadu, od koderkoli pride (LTC, ki v Abletonu skače naprej in nazaj, tablica, Play):
+   * zvok, ki ne igra, začne; zvok, ki se od playheada razlikuje za več kot FOLLOW_TOLERANCE_S,
+   * skoči nanj. Majhne razlike (tresenje LTC, zamik dostave tickov) ostanejo, da zvok ne poskakuje.
+   */
+  follow(frame: number) {
+    if (this.silent || this.muted || !this.buffer) return
+    const pos = this.positionFrame()
+    if (pos !== null && Math.abs(pos - frame) <= FOLLOW_TOLERANCE_S * this._fps) return
+    const now = performance.now()
+    if (now - this._followAt < FOLLOW_GAP_MS) return
+    this._followAt = now
+    this.play(frame)
+  }
+  private _followAt = -Infinity
+
+  /** Frame na timelineu, ki ga zvok trenutno predvaja; null, ko ne igra. */
+  positionFrame(): number | null {
+    if (!this.source || !this.ctx) return null
+    return this._playFrame + (this.ctx.currentTime - this._playCtxTime) * this._fps
+  }
+
+  get isPlaying() { return this.source !== null }
 
   seek(_frame: number) {
     // Only matters when playing; transport handles stop/play on seek

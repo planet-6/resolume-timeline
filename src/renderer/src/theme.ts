@@ -17,7 +17,7 @@ export const T = {
   textHi: '#ffffff',
   text: '#e6e6e6',
   textDim: '#b0b0b0',
-  textFaint: '#8f8f8f',
+  textFaint: '#979797',
   textOnLive: '#111111',
 
   live: '#a1fcd5',

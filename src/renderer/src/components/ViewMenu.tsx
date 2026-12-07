@@ -5,6 +5,11 @@ import { SHOW_ONLY, clearForcedView, showSize, showStyle, usePhone, useShowSize,
 import { FULLSCREEN_SUPPORTED, enterFullscreen, exitFullscreen, useFullscreen } from '../fullscreen'
 import { SHORTCUTS_EVENT } from './ShortcutSheet'
 
+// Ali ima ta naprava zaslon na dotik. Mac (app ali Chrome) ga nima: nastavitve za tablice
+// (Touch, slog Tablet) se tam ne pokažejo, razen če so že vklopljene (da jih lahko izklopiš).
+const TOUCH_CAPABLE = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0
+  || (typeof matchMedia === 'function' && matchMedia('(any-pointer: coarse)').matches)
+
 // VIEW menu, per device: what SHOW mode looks like here (Tablet / Desktop), full screen, touch
 // mode, size and scale. In the editor's top bar and in the show view's band (a tablet must reach
 // Scale there too), where it also holds the band's rare actions (children: REC ARENA, SETUP).
@@ -53,7 +58,7 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
           {!SHOW_ONLY && <button className="dropdown-item" onClick={() => { setOpen(false); window.dispatchEvent(new Event(SHORTCUTS_EVENT)) }}>
             Keyboard shortcuts<span className="dropdown-key">?</span></button>}
           {/* What SHOW mode looks like on this device (a tablet or phone has only the show view) */}
-          {!phone && <>
+          {!phone && (TOUCH_CAPABLE || style === 'tablet') && <>
           <div className="view-menu-row" title="How this device looks in SHOW mode. Tablet: big clock, radar of the next bars and the coming events, no editor around it. Desktop: the same with the editor's top bar and show bar.">
             <span>Show view</span>
             {(['tablet', 'desktop'] as const).map(v => (
@@ -72,15 +77,16 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
               ))}
             </div>
           )}
-          {/* The show view's type, bars and buttons (changes at once, no reload) */}
-          <div className="view-menu-row" title="Size of the show view: Compact fits more, Large reads from further away">
+          {/* The show view's type, bars and buttons (changes at once, no reload); only in SHOW,
+              where it shows */}
+          {(showMode || SHOW_ONLY) && <div className="view-menu-row" title="Size of the show view: Compact fits more, Large reads from further away">
             <span>Show size</span>
             {(['compact', 'normal', 'large'] as const).map(z => (
               <button key={z} className={`seg-btn${size === z ? ' on' : ''}`} onClick={() => showSize.set(z)}>
                 {z === 'compact' ? 'Compact' : z === 'normal' ? 'Normal' : 'Large'}</button>
             ))}
-          </div>
-          {!SHOW_ONLY && <>
+          </div>}
+          {!SHOW_ONLY && (TOUCH_CAPABLE || TOUCH) && <>
           <div className="dropdown-sep" />
           <div className="view-menu-row">
             <span>Touch</span>

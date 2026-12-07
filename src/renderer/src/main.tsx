@@ -22,6 +22,16 @@ window.onunhandledrejection = (e) => {
   console.error('[UNHANDLED REJECTION]', e.reason)
 }
 
+// Varnost showa: datoteka, spuščena kamorkoli, kjer je nihče ne sprejme, ne sme odpreti
+// datoteke namesto appa (Chrome in Electron to naredita privzeto). Cilji, ki spust sprejmejo
+// (platno, steza zvoka), pokličejo preventDefault sami in imajo prednost.
+window.addEventListener('dragover', e => {
+  if (e.defaultPrevented) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+})
+window.addEventListener('drop', e => { if (!e.defaultPrevented) e.preventDefault() })
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>

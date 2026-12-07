@@ -324,3 +324,53 @@ input[type=range].bp-slider {
 .keys-body h3 { margin: var(--sp-2) 0 var(--sp-1); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
 .keys-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: var(--sp-3); align-items: baseline; padding: 3px 0; font-size: var(--fs-ui); color: var(--text); }
 .keys-row kbd { font-family: var(--font-tc); font-size: var(--fs-ui); color: var(--text-hi); white-space: nowrap; }
+
+/* Pregled avtomatizacij (desni panel, izmenično s CLIPS) */
+.auto-panel { width: 280px; }
+.auto-panel-tools { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--bg-gutter); }
+.auto-panel-tools .btn { height: var(--target-min); font-size: var(--fs-ui); }
+.auto-panel-tools .kbd { margin-left: 4px; color: var(--text-faint); font-family: var(--font-tc); font-size: var(--fs-meta); }
+.auto-panel-manual {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
+  border: none; border-bottom: 1px solid var(--bg-gutter); background: color-mix(in srgb, var(--loop) 18%, var(--bg-well));
+  color: var(--loop); font-size: var(--fs-ui); font-weight: 700; text-align: left; cursor: pointer;
+}
+.auto-panel-manual span { color: var(--text-hi); font-weight: 600; white-space: nowrap; }
+.auto-panel-manual:hover { background: color-mix(in srgb, var(--loop) 28%, var(--bg-well)); }
+.ap-group { border-bottom: 1px solid var(--bg-gutter); }
+.ap-group-head {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
+  background: var(--bg-header); box-shadow: inset 4px 0 0 var(--layer-color);
+}
+.ap-group-head .lane-num { margin-left: 4px; }
+.ap-group-name { min-width: 0; font-family: var(--font-cond); font-size: var(--fs-label); font-weight: 700; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-row {
+  width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; min-height: 40px;
+  border: none; background: transparent; color: var(--text); text-align: left; cursor: pointer;
+  box-shadow: inset 4px 0 0 color-mix(in srgb, var(--layer-color) 50%, transparent);
+}
+.ap-row:hover { background: var(--bg-hover); }
+.ap-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ap-name { font-size: var(--fs-label); font-weight: 600; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-sub { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-spark { flex-shrink: 0; }
+.ap-spark-base { stroke: var(--bg-splitter); stroke-width: 1; }
+.ap-spark-line { fill: none; stroke: color-mix(in srgb, var(--layer-color) 55%, var(--text-hi)); stroke-width: 1.5; }
+.ap-row.off .ap-name { color: var(--text-faint); text-decoration: line-through; }
+.ap-row.off .ap-spark-line { stroke: var(--text-faint); }
+.ap-row.ovr .ap-sub { color: var(--loop); }
+.ap-row.ovr .ap-spark-line { stroke: var(--loop); }
+.ap-row.broken .ap-name { color: var(--danger); }
+
+/* Inšpektor: trajanje kot timecode polje, brisanje daleč od ✕ */
+.bp-tc {
+  width: 104px; height: var(--target-min); padding: 0 6px; background: var(--bg-well); color: var(--text-hi);
+  border: none; box-shadow: inset 0 0 0 1px var(--border-field); font-size: var(--fs-label);
+}
+.bp-tc:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.bp-tc:disabled { color: var(--text-dim); box-shadow: none; background: transparent; }
+.btn.bp-delete { margin-left: auto; margin-right: 12px; }
+/* Fire in Delete clip vedno vidna na dnu inšpektorja (prej pod robom okna in 1400 px narazen) */
+.bp-row-action { position: sticky; bottom: 0; z-index: 2; background: var(--bg-header); box-shadow: 0 -1px 0 var(--bg-gutter); }
+.btn.bp-delete { margin-left: 24px; margin-right: 0; }
+.bp-val.bp-offline { color: var(--text-faint); }

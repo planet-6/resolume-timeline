@@ -6,7 +6,7 @@ import { promisify } from 'util'
 
 const execFileAsync = promisify(execFile)
 
-export const AUDIO_EXTENSIONS = ['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'aiff', 'opus']
+export const AUDIO_EXTENSIONS = ['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'aif', 'aiff', 'opus']
 
 export async function loadAudioFile(filePath: string): Promise<{ filePath: string; data: Uint8Array } | null> {
   // Only audio files: the path can come from a show file or the dev bridge

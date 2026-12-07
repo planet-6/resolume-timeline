@@ -350,6 +350,18 @@
 }
 .audio-load:hover:not(:disabled) { color: var(--text-hi); border-color: var(--text-dim); }
 .audio-load:disabled { cursor: default; color: var(--text-disabled); }
+.audio-load-hint { color: var(--text-faint); margin-left: 4px; }
+/* Spust zvočne datoteke na glavo: obroba pokaže, da jo sprejme */
+.audio-head.drop { box-shadow: inset 0 0 0 2px var(--live); }
+.audio-head.missing .audio-head-name { color: var(--loop); }
+.audio-head-missing { display: flex; align-items: center; gap: 8px; font-size: var(--fs-ui); color: var(--loop); }
+.audio-relink {
+  height: 22px; padding: 0 10px; border: 1px solid var(--loop); background: transparent; color: var(--loop);
+  font-size: var(--fs-ui); cursor: pointer;
+}
+.audio-relink:hover { background: var(--loop); color: var(--text-on-live); }
+.audio-menu-anchor { position: relative; }
+.dropdown-item.danger { color: var(--danger); }
 
 .lanes-viewport { flex: 1; overflow: hidden; position: relative; background: var(--bg-well); }
 .lanes-inner { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
@@ -373,7 +385,6 @@
   color: var(--text-dim); font-size: var(--fs-meta);
 }
 .lane-expand:hover { color: var(--text-hi); }
-.lane-expand.empty { color: var(--text-faint); }
 
 .lane-body { flex: 1; min-width: 0; padding: 0 4px 0 2px; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
 .auto-row .lane-body { padding-left: 48px; }   /* under the layer's name */
@@ -422,12 +433,6 @@
 .lane-tool.danger:hover { color: var(--danger); }
 .lane-tool.armed { background: var(--danger-fill); color: var(--text-hi); font-weight: 700; }
 
-.bind-chip {
-  height: 16px; padding: 0 4px; border: none; cursor: pointer; flex-shrink: 0;
-  font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.04em;
-}
-.bind-chip.clip { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--border-field); }
-.bind-chip:disabled { cursor: default; }
 
 /* Layer header: line 1 = identity + toggles, line 2 = live strip (what Resolume plays) */
 .layer-head { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
@@ -435,7 +440,6 @@
 .layer-line .lane-name { flex: 1; min-width: 0; }
 .layer-line .lane-toggles { padding-right: 6px; }
 .layer-row .lane-expand { width: auto; min-width: 18px; padding: 0 2px 0 4px; height: 22px; display: inline-flex; align-items: center; gap: 2px; }
-.lane-auto-count { font-size: var(--fs-meta); font-weight: 700; color: var(--text-dim); }
 .lane-row.muted .layer-line .lane-num, .lane-row.muted .layer-line .lane-name, .lane-row.muted .live-strip { opacity: 0.45; }
 .lane-toggle.lane-add { font-size: 14px; font-weight: 600; }
 .lane-toggle.lane-add.open { background: var(--bg-hover); color: var(--text-hi); }
@@ -460,19 +464,17 @@
    line 2 = value at playhead, scope, enable, snapshot, delete */
 .auto-row .lane-body { gap: 2px; padding-right: 0; }
 .auto-title { display: flex; align-items: center; gap: 5px; min-width: 0; height: 20px; padding-right: 8px; }
-.auto-glyph { width: 12px; flex-shrink: 0; text-align: center; color: var(--text-dim); font-size: var(--fs-ui); }
 .auto-label {
   flex: 1; min-width: 0; height: 20px; padding: 0 2px; border: none; background: transparent; cursor: pointer;
   text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-ui);
 }
 .auto-label:hover:not(:disabled), .auto-label.open { background: var(--bg-hover); }
 .auto-label:disabled { cursor: default; }
-.auto-owner { color: var(--text-dim); }
 .auto-param { color: var(--text); font-weight: 600; }
 .auto-broken { color: var(--danger); font-weight: 700; }
 .auto-row.broken { box-shadow: inset 3px 0 0 var(--danger), inset 0 -1px 0 var(--bg-gutter); }
-.auto-row.broken .auto-owner, .auto-row.broken .auto-param { color: var(--danger); }
-.auto-row.disabled .auto-owner, .auto-row.disabled .auto-param,
+.auto-row.broken .auto-param { color: var(--danger); }
+.auto-row.disabled .auto-param,
 .auto-row.disabled .auto-value { color: var(--text-faint); }
 .auto-osc {
   flex-shrink: 0; height: 16px; padding: 0 4px; display: inline-flex; align-items: center;
@@ -488,8 +490,6 @@
 }
 .auto-value.outside { color: var(--text-faint); }
 .auto-spacer { flex: 1; }
-.auto-enable { flex-shrink: 0; width: 16px; height: 16px; cursor: pointer; }
-.auto-enable:disabled { cursor: default; }
 .auto-line .lane-tool { margin-right: 0; }
 .auto-line .lane-tool:last-child { margin-right: 2px; }
 .lane-tool:disabled { color: var(--text-disabled); cursor: default; background: transparent; }
@@ -632,21 +632,16 @@
 
 /* Clip-scope lanes look like their clip: thumbnail + clip-colour tint */
 .lane-row.auto-row.clip-lane { background: color-mix(in srgb, var(--clip-color) 9%, var(--bg-lane-child)); }
-.auto-thumb {
-  align-self: stretch; margin-bottom: 1px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--bg-gutter); box-shadow: inset 0 0 0 1px var(--clip-color); overflow: hidden;
-}
-.auto-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.auto-thumb-ph { font-size: var(--fs-ui); color: var(--clip-color); }
-.clip-lane .lane-body { padding-left: 6px; }
-.clip-lane .auto-thumb { margin-left: 42px; }
-.clip-lane .auto-owner { color: color-mix(in srgb, var(--clip-color) 60%, var(--text)); }
 
 /* Hide a lane / show hidden lanes */
 .auto-hide { display: inline-flex; align-items: center; justify-content: center; }
 /* Lane tools (hide, snapshot, remove) show on the row the pointer is on: a header reads as name,
    value and state, not as a row of icons. Touch screens and keyboard focus show them always */
-html:not(.touch) .auto-row:not(:hover):not(:focus-within) .lane-tool { display: none; }
+html:not(.touch) .auto-row:not(:hover):not(:focus-within) .hover-tools { display: none; }
+/* Orodja glave layerja (+, M in L, ko sta izklopljena, prehod 0 s) se pokažejo samo na vrstici
+   pod miško ali s fokusom; vklopljena M in L ostaneta vedno vidna (stanje) */
+html:not(.touch) .lane-row:not(:hover):not(:focus-within) .hover-tool { visibility: hidden; }
+html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.on) { visibility: hidden; }
 .transition-chip {
   align-self: center; height: 18px; padding: 0 4px; border: none; background: transparent;
   color: var(--text-faint); font-size: var(--fs-meta); font-family: var(--font-tc); white-space: nowrap; cursor: pointer;
@@ -821,3 +816,66 @@ html:not(.touch) .auto-row:not(:hover):not(:focus-within) .lane-tool { display: 
 }
 .focus-crumb:hover { filter: brightness(1.1); }
 .focus-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-cond); font-size: var(--fs-ui); }
+
+/* ── Prenova glav (2026-12-05): layer = identiteta + čipi avtomatizacij, steza = ime,
+   lastnik, vrednost in razpon ─────────────────────────────────────────────────────── */
+.lane-expand-gap { width: 18px; flex-shrink: 0; }
+.layer-row .lane-name { font-size: 14px; }
+.lane-toggle { width: 24px; height: 24px; }
+.auto-badge {
+  flex-shrink: 0; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; gap: 3px;
+  font-size: var(--fs-ui); font-weight: 700; color: var(--live); background: transparent; border: none;
+}
+.auto-badge.btn-badge { cursor: pointer; }
+.auto-badge.btn-badge:hover { background: var(--bg-hover); color: var(--text-hi); }
+.auto-chips { display: flex; align-items: center; gap: 4px; min-width: 0; height: 22px; padding-left: 24px; overflow: hidden; }
+.group-sub .auto-chips { padding-left: 0; }
+.group-sub { padding-left: 24px; }
+.auto-chip {
+  flex-shrink: 1; min-width: 0; max-width: 120px; height: 20px; padding: 0 8px; border: none; border-radius: 10px;
+  background: color-mix(in srgb, var(--layer-color, var(--group-color, var(--text))) 22%, var(--bg-track));
+  color: var(--text); font-size: var(--fs-ui); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.auto-chip:hover { background: var(--bg-hover); color: var(--text-hi); }
+.auto-chip.hidden { background: transparent; box-shadow: inset 0 0 0 1px var(--border-field); color: var(--text-dim); }
+.auto-chip.off { color: var(--text-faint); text-decoration: line-through; }
+.auto-chip.ovr { box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
+.auto-chip.broken { box-shadow: inset 0 0 0 1px var(--danger); color: var(--danger); }
+.auto-chip.more { flex-shrink: 0; background: transparent; color: var(--text-dim); padding: 0 4px; }
+
+/* Steza: ime parametra (14 px), lastnik in način, vrednost (15 px) in razpon */
+.auto-row .lane-body { padding-left: 30px; gap: 2px; justify-content: center; }
+.auto-title { height: 20px; }
+.auto-label { font-size: 14px; }
+.auto-param { color: var(--text-hi); font-weight: 600; }
+.auto-sub { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; padding-right: 8px; }
+.auto-owner-line { flex: 0 1 auto; min-width: 0; font-size: var(--fs-ui); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip-lane .auto-owner-line { color: color-mix(in srgb, var(--clip-color) 60%, var(--text)); }
+.bind-mode {
+  flex-shrink: 0; height: 18px; padding: 0 5px; border: none; background: transparent; cursor: pointer;
+  font-size: var(--fs-meta); color: var(--text-faint);
+}
+.bind-mode.clip { color: var(--text); box-shadow: inset 0 0 0 1px var(--border-field); }
+.bind-mode:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.bind-mode:disabled { cursor: default; }
+.auto-line { height: 22px; gap: 6px; padding-right: 6px; }
+.auto-value { font-size: 15px; font-weight: 600; color: var(--live); min-width: 0; }
+.auto-row.disabled .auto-value { color: var(--text-faint); }
+.auto-range { font-size: var(--fs-meta); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.auto-off { flex-shrink: 0; padding: 0 4px; font-size: var(--fs-meta); font-weight: 800; color: var(--text-on-live); background: var(--text-faint); }
+.hover-tools { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; }
+.lane-tool.on-off { color: var(--loop); }
+/* Nizka steza: brez vrstice lastnika, vrednost ostane */
+.auto-row.short .auto-sub { display: none; }
+.clip-lane .lane-body { padding-left: 30px; }
+.clip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+
+/* SETUP: nižja vrstica timelineov (več višine za časovnico); SHOW ostane, kot je */
+.app:not(.show-mode) { --rundown-h: 52px; }
+.app:not(.show-mode) .rd-body { padding: 3px 8px 4px; }
+/* Mreža snapa se bere: "Auto · 5 fr", "1/2 beat" (prej A·5F v 70 px) */
+.snap-grid { width: auto; min-width: 70px; max-width: 132px; text-transform: none; letter-spacing: 0; }
+/* Vrednost ob playheadu se nikoli ne skrči (orodja na hover so skrčila "0.376" v "0.…") */
+.auto-value { flex-shrink: 0; }
+.auto-range { flex: 0 1 auto; }

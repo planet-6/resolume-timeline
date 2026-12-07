@@ -8,6 +8,7 @@ import { formatValue } from '../../shared/paramTree'
 import type { LaneStatusMap } from './laneStatus'
 import { smpteToFrames } from './components/timeUtils'
 import { beatFrames, frameToBeats, type Tempo } from './grid'
+import { displayOrder } from './trackOrder'
 
 export interface ClipSpan { id: string; start: number; end: number; name: string; color?: string }   // id: the cue's
 
@@ -70,7 +71,8 @@ function build(show: Show): ShowModel {
   // A muted group mutes its layers; muted tracks and disabled lanes send nothing, so they don't show
   const mutedGroups = new Set(show.tracks.filter(t => t.type === 'group' && (t as GroupTrack).muted).map(t => (t as GroupTrack).resolumeGroupId))
   const layers: ShowLayer[] = []
-  for (const t of show.tracks) {
+  // Kot v Areni in na časovnici: najvišji layer zgoraj
+  for (const t of displayOrder(show.tracks).map(i => show.tracks[i])) {
     if (t.type !== 'layer' && t.type !== 'group') continue
     const tr = t as LayerTrack | GroupTrack
     if (tr.muted || (t.type === 'layer' && (t as LayerTrack).groupId != null && mutedGroups.has((t as LayerTrack).groupId!))) continue

@@ -48,7 +48,8 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
     try {
       const comp = await api.getComposition()
       if (!comp) {
-        setError('Resolume is unreachable.\nPreferences → Webserver → Enable')
+        // Ne vemo, ali Arena ne teče ali ima izklopljen webserver: najprej pogostejši vzrok
+        setError('No answer from Resolume.\nIs Arena running? If it is: Arena › Preferences › Webserver › Enable.')
       } else {
         setComposition(comp)
         // Collapse all by default when composition first loads
@@ -209,7 +210,8 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
         {loading && <div className="browser-msg">Loading…</div>}
         {!loading && error && <div className="browser-msg error">{error}</div>}
 
-        {!loading && !error && composition && (composition.layers ?? []).map((layer, li) => {
+        {!loading && !error && composition && (composition.layers ?? []).map((layer, li) => ({ layer, li })).reverse().map(({ layer, li }) => {
+          // Kot v Areni: najvišji layer zgoraj
           if (!layer) return null
           const layerName = layerDisplayName(rv(layer.name, `Layer ${li + 1}`), li + 1)
           const hasTrack = trackedIds.has(layer.id)

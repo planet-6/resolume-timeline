@@ -10,6 +10,7 @@ import { knownClip } from '../resolver'
 import { mediaStartOf, trimModeFields } from '../../../shared/cues'
 import { frameKeyframes, lowerBound } from '../../../shared/automation'
 import { TOUCH } from '../touch'
+import { cleanClipName } from '../clipName'
 
 const api = (window as any).timeline
 
@@ -206,7 +207,7 @@ export function BottomPanel({
                     onKeyDown={e => { if (e.key === 'Enter') onSelectCue(trackIdx, ci) }}>
                     <span className="bp-cue-swatch" style={{ background: c.color ?? track.color ?? 'var(--text-faint)' }} />
                     <span className="bp-cue-slot">#{c.clipIndex}</span>
-                    <span className="bp-cue-name" title={c.clipName}>{c.clipName || `Clip ${c.clipIndex}`}</span>
+                    <span className="bp-cue-name" title={c.clipName}>{c.clipName ? cleanClipName(c.clipName) : `Clip ${c.clipIndex}`}</span>
                     <span className="bp-cue-time mono">{c.time}</span>
                     <span className="bp-cue-dur mono">{durF === 0 ? 'TRIGGER' : c.duration}</span>
                     <button className="btn bp-fire bp-icon" title="Fire the clip in Resolume"
@@ -231,7 +232,6 @@ export function BottomPanel({
   }
 
   const durFrame = smpteToFrames(cue.duration, fps)
-  const durMax = Math.max(fps * 60, durFrame * 2)
   const setDur = (f: number) => onUpdateCue(trackIdx, cueIdx, { duration: framesToSmpte(Math.max(0, f), fps) })
   // Layer params stay at absolute times; clip params move with this clip
   const binding: Binding = tab === 'layer' ? 'layer' : { cueId: cue.id }
@@ -241,7 +241,7 @@ export function BottomPanel({
       {handle}
 
       <div className="bp-header">
-        {title(track, cue.clipName || `Clip ${cue.clipIndex}`)}
+        {title(track, cue.clipName ? cleanClipName(cue.clipName) : `Clip ${cue.clipIndex}`)}
 
         <div className="bp-tabs">
           {(['cue', 'layer', 'clip'] as const).map(t => (
@@ -253,13 +253,6 @@ export function BottomPanel({
 
         <div className="bp-actions">
           {roChip}
-          <button
-            className={`btn ${delArmed ? 'on-danger' : 'ghost'}`}
-            disabled={readOnly}
-            onClick={() => { if (delArmed) onDeleteCue(trackIdx, cueIdx); else setDelArmed(true) }}
-            onMouseLeave={() => setDelArmed(false)}
-            title="Delete cue (two clicks)"
-          >{delArmed ? 'Confirm delete' : 'Delete'}</button>
           {closeBtn}
         </div>
       </div>
@@ -283,6 +276,9 @@ export function BottomPanel({
                 const d = deckOfCue(decks, cue)
                 if (cue.deckIndex === undefined && cue.deckId === undefined)
                   return <span className="bp-val" title="Older cue: fires on whichever deck Resolume shows">Current deck</span>
+                // Brez povezave z Areno seznama deckov ni: to ni manjkajoč deck (rdeča le, ko res manjka)
+                if (!decks.length)
+                  return <span className="bp-val bp-offline" title="Resolume is not connected: the deck can't be checked">D{cue.deckIndex ?? '?'} · {cue.deckName ?? 'deck'} · offline</span>
                 return (
                   <span className={`bp-val deck-val ${d ? '' : 'missing'}`} style={{ ['--deck-color' as any]: d?.color ?? 'var(--danger)' }}
                     title={d ? `Fires from deck ${d.index} (${d.name}); the app switches to it when needed` : 'This deck no longer exists in Resolume'}>
@@ -300,12 +296,10 @@ export function BottomPanel({
             </div>
             <div className="bp-row">
               <span className="bp-label">Duration</span>
-              <span className="bp-val mono bp-num">{cue.duration}</span>
+              {/* Timecode se vpiše, drsnik pri 10 min ni imel natančnosti (~1 s na piksel) */}
+              <TcField key={cue.id} frames={durFrame} fps={fps} disabled={readOnly} onChange={setDur} />
               <button className="btn ghost bp-icon" disabled={readOnly || durFrame === 0}
                 onClick={() => setDur(durFrame - 1)} title="−1 frame">−</button>
-              <input type="range" className="bp-slider bp-dur-slider" min={0} max={durMax} value={durFrame}
-                style={pct(durFrame, 0, durMax)} disabled={readOnly}
-                onChange={e => setDur(Number(e.target.value))} />
               <button className="btn ghost bp-icon" disabled={readOnly}
                 onClick={() => setDur(durFrame + 1)} title="+1 frame">+</button>
               {durFrame === 0 && <span className="chip next" title="Duration 0: trigger only, no automatic release">Trigger</span>}
@@ -363,6 +357,14 @@ export function BottomPanel({
               <span className="bp-label" />
               <button className="btn bp-fire" disabled={cueMissing} title={cueMissing ? 'The slot is empty in Arena' : undefined}
                 onClick={() => fire(track, cue)}>▶ Fire</button>
+              {/* Brisanje je daleč od ✕ (zapri): dva klika */}
+              <button
+                className={`btn bp-delete ${delArmed ? 'on-danger' : 'ghost'}`}
+                disabled={readOnly}
+                onClick={() => { if (delArmed) onDeleteCue(trackIdx, cueIdx); else setDelArmed(true) }}
+                onMouseLeave={() => setDelArmed(false)}
+                title="Delete this clip from the timeline (two clicks)"
+              >{delArmed ? 'Confirm delete' : 'Delete clip'}</button>
             </div>
           </div>
         )}
@@ -509,5 +511,44 @@ function KeyNav({ lane, fps, readOnly, onToggle, onSeek }: {
           onClick={() => nextKey !== undefined && onSeek(nextKey)} title="Next keyframe">▶</button>
       )}
     </span>
+  )
+}
+
+/** Polje za timecode: vpiši (1:30:00 = 00:01:30:00, deli se štejejo z desne), Enter ali izhod
+ *  potrdi, Esc prekliče, ↑/↓ ±1 sličica, ⇧↑/↓ ±1 s. */
+function TcField({ frames, fps, disabled, onChange }: { frames: number; fps: number; disabled?: boolean; onChange: (f: number) => void }) {
+  const shown = framesToSmpte(frames, fps)
+  const [text, setText] = useState<string | null>(null)
+  const cancelRef = useRef(false)   // Esc: blur ne sme potrditi vpisa
+  const parse = (t: string): number | null => {
+    const parts = t.trim().split(/[:;.]/).filter(p => p !== '').map(Number)
+    if (!parts.length || parts.length > 4 || parts.some(n => !Number.isFinite(n) || n < 0)) return null
+    const [ff = 0, ss = 0, mm = 0, hh = 0] = [...parts].reverse()
+    return Math.round((hh * 3600 + mm * 60 + ss) * fps + ff)
+  }
+  const commit = () => {
+    if (cancelRef.current) { cancelRef.current = false; setText(null); return }
+    if (text == null) return
+    const f = parse(text)
+    setText(null)
+    if (f != null && f !== frames) onChange(f)
+  }
+  return (
+    <input className="bp-tc mono" value={text ?? shown} disabled={disabled} spellCheck={false}
+      aria-label="Duration (timecode)"
+      onFocus={e => { setText(shown); e.currentTarget.select() }}
+      onChange={e => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => {
+        e.stopPropagation()
+        if (e.key === 'Enter') { e.preventDefault(); commit(); cancelRef.current = true; e.currentTarget.blur() }
+        else if (e.key === 'Escape') { e.preventDefault(); cancelRef.current = true; e.currentTarget.blur() }
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          const d = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? fps : 1)
+          const f = Math.max(0, (parse(text ?? shown) ?? frames) + d)
+          setText(framesToSmpte(f, fps)); onChange(f)
+        }
+      }} />
   )
 }

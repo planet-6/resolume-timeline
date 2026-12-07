@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDismiss } from './useEscape'
 import { showModelOf, sectionAt, countdown, clockText } from '../showModel'
 import { useFrame, useLtcTc } from '../frameStore'
 import type { Show, EngineState } from '../../../shared/show'
@@ -26,8 +27,6 @@ interface Props {
   // Arena recording (Arena's own recorder): armed = the next Play records from the timeline start
   arenaRec: { armed: boolean; state: 'idle' | 'starting' | 'recording' }
   onToggleArenaRec: () => void
-  overrideCount: number       // lanes the operator took over in Resolume
-  onReenable: () => void
   readOnly: boolean
   onPlay: () => void
   onStop: () => void
@@ -35,6 +34,10 @@ interface Props {
   onLocate: (frame: number) => void
   onToggleBrowser: () => void
   browserOpen: boolean
+  onToggleAutoPanel: () => void
+  autoPanelOpen: boolean
+  automationMode: boolean
+  onToggleAutomationMode: () => void
   onSetBpm: (bpm: number | undefined) => void   // undefined = no BPM
   arenaBpm: number | null                        // Resolume's composition tempo (null = offline)
   onToggleLinkTempo: () => void
@@ -58,7 +61,7 @@ const DANGER_S = 10
 
 export function TransportBar({
   engineState, show, offsetFrames, endFrame, ltcActive, ltcOutside, followTc, onToggleFollowTc, anyLtcTimeline, recordArmed, onToggleRecord, arenaRec, onToggleArenaRec,
-  overrideCount, onReenable, readOnly, onPlay, onStop, stopArmed, onLocate, onToggleBrowser, browserOpen, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
+  readOnly, onPlay, onStop, stopArmed, onLocate, onToggleBrowser, browserOpen, onToggleAutoPanel, autoPanelOpen, automationMode, onToggleAutomationMode, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
   snap, snapAuto, onSetSnap, lockEnvelopes, onToggleLockEnvelopes, breakInfo,
 }: Props) {
   // The timeline's own rate: the engine's state only follows on its next push (a showfile
@@ -213,7 +216,7 @@ export function TransportBar({
           {remainClass === 'danger' ? '!! End' : remainClass === 'warn' ? '▲ End' : 'Remaining'}
         </span>
         <span className="remain-value mono">
-          {endFrame === 0 ? '--:--:--' : `−${framesToSmpte(remaining, fps)}`}
+          {endFrame === 0 ? '--:--:--' : framesToSmpte(remaining, fps)}
         </span>
       </div>
 
@@ -226,6 +229,20 @@ export function TransportBar({
       <div className="spacer" />
 
 
+      {!readOnly && (
+        <button className={`btn toggle clips-toggle ${automationMode ? 'on' : ''}`} onClick={onToggleAutomationMode}
+          tabIndex={-1} onMouseDown={e => e.preventDefault()}
+          title="Curves over clips (A): each layer row shows its automation curve over the clips. Hold A to peek.">
+          Curves
+        </button>
+      )}
+      {!readOnly && (
+        <button className={`btn toggle clips-toggle ${autoPanelOpen ? 'on' : ''}`} onClick={onToggleAutoPanel}
+          tabIndex={-1} onMouseDown={e => e.preventDefault()}
+          title="Every automation of this timeline, by layer">
+          Automation
+        </button>
+      )}
       <button className={`btn toggle clips-toggle ${browserOpen ? 'on' : ''}`} onClick={onToggleBrowser}
         title="Show or hide Resolume clips">
         Clips
@@ -371,17 +388,6 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
 
 // Snap to grid: on/off toggle + grid size menu. Neither control ever takes keyboard focus
 // (Enter must stay GO, Space play/stop); the menu is a flat popup, not a native <select>.
-/** "1/2 beat" → "1/2", "1 beat" → "BEAT", "4 bars" → "4BAR", "15 s" → "15S", "5 frames" → "5F". */
-function shortStep(t: string): string {
-  const m = /^([\d./]+) (bars?|beats?|s|min|frames?)$/.exec(t)
-  if (!m) return t
-  const [, n, unit] = m
-  if (unit.startsWith('bar')) return n === '1' ? 'BAR' : `${n}BAR`
-  if (unit.startsWith('beat')) return n === '1' ? 'BEAT' : n.includes('/') ? n : `${n}BT`
-  if (unit === 's') return `${n}S`
-  if (unit === 'min') return `${n}M`
-  return `${n}F`
-}
 
 function SnapBlock({ snap, hasTempo, grids, autoText, disabled, readOnly, onSetSnap, lockEnvelopes, onToggleLockEnvelopes }: {
   snap: SnapSettings; hasTempo: boolean; grids: readonly SnapGrid[]; autoText: string; disabled: boolean; readOnly: boolean
@@ -391,19 +397,14 @@ function SnapBlock({ snap, hasTempo, grids, autoText, disabled, readOnly, onSetS
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const musical = grids.includes('beat')
-  // Auto shows what it snaps to right now, short enough for the button: A·1/2, A·BEAT, A·4BAR, A·15S, A·5F
-  const autoShort = shortStep(autoText)
+  // Auto shows what it snaps to right now
+  // Berljivo: "5 fr", "1/2 beat", "4 bars", "15 s" (prej "A·5F")
+  const autoReadable = autoText.replace(/frames?$/, 'fr')
 
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-  // Close on any mousedown outside the block and on Escape
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => { if (!rootRef.current?.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey, true)
-    return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey, true) }
-  }, [open])
+  // Zapre se kot vsi meniji (useDismiss): pritisk zunaj samo zapre
+  const closeGrid = useCallback(() => setOpen(false), [])
+  useDismiss(open, rootRef, closeGrid)
 
   const label = (g: SnapGrid) => SNAP_GRID_LABEL[g]
   const toggleTitle = readOnly ? 'Snap to grid (locked in SHOW mode)'
@@ -428,7 +429,7 @@ function SnapBlock({ snap, hasTempo, grids, autoText, disabled, readOnly, onSetS
           onClick={() => setOpen(o => !o)}
           aria-haspopup="menu" aria-expanded={open} title={gridTitle}
         >
-          <span className="snap-grid-label">{snap.grid === 'auto' ? <>A<span className="snap-grid-auto">·{autoShort}</span></> : label(snap.grid)}</span>
+          <span className="snap-grid-label">{snap.grid === 'auto' ? <>Auto<span className="snap-grid-auto"> · {autoReadable}</span></> : label(snap.grid)}</span>
           <span className="snap-grid-caret">▾</span>
         </button>
         {/* Ableton Live's Lock Envelopes */}

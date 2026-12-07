@@ -4,7 +4,7 @@ import { frameStore } from '../frameStore'
 import type { Track, LayerTrack, GroupTrack, ClipCue, Keyframe, Show, AutomationSubTrack, LaneKind, Marker } from '../../../shared/show'
 import { MarkerMenu, DEFAULT_MARKER_COLOR } from './MarkerMenu'
 import { useDismiss } from './useEscape'
-import { BASIC_CURVES, FAMILY_CURVES, curveLabel, curveOf, lowerBound, sampleLane } from '../../../shared/automation'
+import { BASIC_CURVES, FAMILY_CURVES, curveLabel, curveOf, frameKeyframes, lowerBound, sampleLane } from '../../../shared/automation'
 import {
   type Material, type Row, type TimeSel, type EditCtx, type KeyMove,
   extractTime, deleteTime, extractCues, deleteCues, pasteMaterial, splitAt, moveKeys, keysIn, isEmptyMaterial, pruneAddedKeys,
@@ -14,9 +14,11 @@ import type { CurveName, FrameKeyframe } from '../../../shared/automation'
 import type { WaveformInfo } from '../audio-engine'
 import type { DragClipData } from '../App'
 import type { LaneStatus, LaneStatusMap } from '../laneStatus'
-import { formatValue } from '../../../shared/paramTree'
+import { formatValue, type ParamInfo } from '../../../shared/paramTree'
 import { TOUCH, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_PX } from '../touch'
 import { continuesFrom, mediaStartOf, trimModeFields } from '../../../shared/cues'
+import { displayOrder, displayPositions } from '../trackOrder'
+import { cleanClipName } from '../clipName'
 import { framesToSmpte, smpteToFrames } from './timeUtils'
 import { T, TAG_COLORS } from '../theme'
 import { laneColor } from '../laneColor'
@@ -150,11 +152,15 @@ function toViewTracks(tracks: Track[]): Track[] {
 
 function buildLayout(
   tracks: Track[], clipH: (id: string) => number,
-  autoH: (id: string) => number, scrollY = 0
+  autoH: (id: string) => number, scrollY = 0, order?: number[]
 ): TrackLayout[] {
-  // Start below ruler + pinned audio lane, offset by vertical scroll
+  // Start below ruler + pinned audio lane, offset by vertical scroll. Vrstice si sledijo v
+  // vrstnem redu prikaza (kot v Areni), rezultat pa je indeksiran po `tracks`.
   let y = TRACKS_TOP - scrollY
-  return tracks.map(track => {
+  const out: TrackLayout[] = []
+  for (const ti of order ?? tracks.map((_, i) => i)) out[ti] = place(tracks[ti])
+  return out
+  function place(track: Track): TrackLayout {
     if ((track as ViewTrack).hidden) return { y, totalH: 0, autoLanes: [], hidden: true }
     const curClipH = clipH(track.id)
     const autoLanes: AutoLaneLayout[] = []
@@ -170,7 +176,7 @@ function buildLayout(
     const layout: TrackLayout = { y, totalH, autoLanes }
     y += totalH
     return layout
-  })
+  }
 }
 
 function getTrackAtY(layout: TrackLayout[], y: number) {
@@ -325,6 +331,9 @@ interface Props {
   audioTrack?: Show['audioTrack']
   audioDuration: number
   waveformInfo?: WaveformInfo | null
+  audioMissing?: boolean                       // zvok timelinea je, datoteke pa ni mogoče prebrati
+  automationMode?: boolean                     // način A: krivulja čez clipe v vrstici layerja
+  onDropAudio?: (file: File) => void           // zvočna datoteka iz Finderja postane zvok timelinea
   scrollY: number
   readOnly: boolean   // SHOW mode: selection and seeking only
   laneStatus: LaneStatusMap  // runtime target state per automation lane id (range, options, broken)
@@ -381,7 +390,7 @@ interface ClipColorPicker { x: number; y: number; trackIdx: number; cueIdx: numb
 
 export function TimelineCanvas({
   tracks: tracksProp, markers, fps, tempo, rulerMode: rulerModeProp, snap, lockEnvelopes, playing, pxPerFrame, scrollFrame, draggingClip,
-  autoLaneHeights, layerRowHeights, audioTrack, audioDuration, waveformInfo,
+  autoLaneHeights, layerRowHeights, audioTrack, audioDuration, waveformInfo, audioMissing, onDropAudio, automationMode,
   scrollY, readOnly, laneStatus, overrides, decks, missingCues, tcOffset, onScrollY, onScrollYTo, onScrollFrame, onSeek, onZoom, onSelectCue,
   onDropClip, placing, onPlaced, onUndo, canUndo, canRedo, onScaleRows, onUpdateCue, onEditTracks, historyTick, onAddKeyframe, onUpdateKeyframe, onDeleteKeyframe,
   onUpdateKeyframes, onDeleteKeyframes,
@@ -389,6 +398,9 @@ export function TimelineCanvas({
   onResizeAutoLane, selectedTrackIdx, selectedCueIdx,
 }: Props) {
   const tracks = useMemo(() => toViewTracks(tracksProp), [tracksProp])
+  // Vrstni red prikaza (kot v Areni) in položaj vsake vrstice na zaslonu
+  const order = useMemo(() => displayOrder(tracksProp), [tracksProp])
+  const displayPos = useMemo(() => displayPositions(order), [order])
   const bars = rulerModeProp === 'bars' && tempo ? tempo : null   // musical ruler + grid in effect
   // Snap to grid: null when off. 'auto' follows the zoom, so it is recomputed every render.
   const gridSnap = gridSnapOf(snap, tempo, rulerModeProp, pxPerFrame, fps)
@@ -598,8 +610,8 @@ export function TimelineCanvas({
   /** Rows on screen, top to bottom: each track's clip row, then its shown lanes. */
   const viewRows = (layout: TrackLayout[]): ViewRow[] => {
     const out: ViewRow[] = []
-    tracks.forEach((t, ti) => {
-      const l = layout[ti]
+    order.forEach(ti => {
+      const t = tracks[ti], l = layout[ti]
       if (!l || l.hidden) return
       out.push({ row: { trackId: t.id }, trackIdx: ti, autoIdx: null, y: l.y, h: clipH(t.id) })
       l.autoLanes.forEach((lane, ai) => {
@@ -667,9 +679,9 @@ export function TimelineCanvas({
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-    const layout = buildLayout(tracks, clipH, autoH, scrollY)
-    const last = layout[layout.length - 1]
-    const tracksBottom = Math.min(H, last ? last.y + last.totalH : TRACKS_TOP)
+    const layout = buildLayout(tracks, clipH, autoH, scrollY, order)
+    // Dno vrstic: zadnja vrstica v podatkih je zdaj zgoraj (vrstni red Arene), zato največji spodnji rob
+    const tracksBottom = Math.min(H, layout.reduce((m, l) => l && !l.hidden ? Math.max(m, l.y + l.totalH) : m, TRACKS_TOP))
     const tips: { text: string; x: number; y: number }[] = []
     const kd = kfDragRef.current
     const pxToFrame = (px: number) => px / pxPerFrame + scrollFrame
@@ -708,7 +720,7 @@ export function TimelineCanvas({
           ctx.beginPath(); ctx.rect(b.x, ly, b.w, lh); ctx.clip()
           ctx.font = `10px ${T.fontCond}`; ctx.fillStyle = 'rgba(255,255,255,0.7)'
           ctx.textAlign = 'right'; ctx.textBaseline = 'top'
-          ctx.fillText(fitText(ctx, clip.clipName || `Clip ${clip.clipIndex}`, tw), right, ly + 3)
+          ctx.fillText(fitText(ctx, clip.clipName ? cleanClipName(clip.clipName) : `Clip ${clip.clipIndex}`, tw), right, ly + 3)
           ctx.restore()
         }
       }
@@ -735,20 +747,11 @@ export function TimelineCanvas({
       ctx.beginPath(); ctx.rect(0, lane.y, W, lane.h - 1); ctx.clip()
       ctx.textAlign = 'left'
 
-      // Display range (real units) at the left edge
-      if (kind === 'range') {
-        // On a plate, so a curve or key under them doesn't cross the numbers
-        ctx.font = `11px ${T.fontUi}`
-        const hiTxt = formatValue('range', 1, range, undefined, range.suffix), loTxt = formatValue('range', 0, range, undefined, range.suffix)
-        ctx.fillStyle = rgba(T.laneChild, 0.85)
-        ctx.fillRect(6, lane.y + 1, ctx.measureText(hiTxt).width + 4, 13)
-        ctx.fillRect(6, lane.y + lane.h - 18, ctx.measureText(loTxt).width + 4, 13)
-        ctx.fillStyle = T.textDim
-        ctx.textBaseline = 'top'
-        ctx.fillText(hiTxt, 8, lane.y + 2)
-        ctx.textBaseline = 'bottom'
-        ctx.fillText(loTxt, 8, lane.y + lane.h - 5)
-      }
+      // Nežna mreža 0, ½, 1 namesto številk: razpon in vrednost sta v glavi steze, krivulja
+      // ima tako vso višino zase
+      ctx.fillStyle = rgba(T.text, 0.06)
+      // (steza clipa ima svojo mrežo ozadja: tam samo robova)
+      for (const v of kind === 'range' && !isClipLane(auto) ? [0, 0.5, 1] : [0, 1]) ctx.fillRect(0, Math.round(toY(v)), W, 1)
 
       // Keyframes as drawn (dragged ones at their drag position). Only the ones on screen are
       // drawn, plus one beyond each edge so the curve reaches the edges.
@@ -791,7 +794,7 @@ export function TimelineCanvas({
           }
         }
 
-        ctx.strokeStyle = lineC; ctx.lineWidth = kind === 'boolean' ? 1 : 1.5
+        ctx.strokeStyle = lineC; ctx.lineWidth = kind === 'boolean' ? 1 : 2
         ctx.setLineDash(disabled || overridden ? [4, 3] : [])
         ctx.beginPath()
         pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])))
@@ -825,6 +828,17 @@ export function TimelineCanvas({
               ctx.fillText(label, x0, above ? a.y - 3 : a.y + 3)
             }
           })
+        }
+      }
+
+      // Steza brez točk: črtkana črta na trenutni vrednosti v Resolume (kot v Abletonu); prva
+      // točka jo naredi polno
+      if (!sorted.length) {
+        const v = normValue(kind, status?.info, range)
+        if (v != null) {
+          ctx.strokeStyle = rgba(lineC, 0.6); ctx.lineWidth = 1.5; ctx.setLineDash([5, 5])
+          ctx.beginPath(); ctx.moveTo(0, Math.round(toY(v)) + 0.5); ctx.lineTo(W, Math.round(toY(v)) + 0.5); ctx.stroke()
+          ctx.setLineDash([])
         }
       }
 
@@ -871,7 +885,7 @@ export function TimelineCanvas({
     ctx.fillRect(0, 0, W, H)
 
     drawRuler(ctx, W, fps, pxPerFrame, scrollFrame, markers, bars)
-    drawAudioLane(ctx, W, audioTrack, fps, pxPerFrame, scrollFrame, audioDuration, waveformInfo ?? null)
+    drawAudioLane(ctx, W, audioTrack, fps, pxPerFrame, scrollFrame, audioDuration, waveformInfo ?? null, !!audioMissing, !!onDropAudio)
     // Bars mode: bar lines only, very faint, over the waveform, so the downbeat can be checked against the song
     if (bars) drawBarGrid(ctx, W, RULER_H, AUDIO_LANE_H - 1, pxPerFrame, scrollFrame, bars, true)
 
@@ -886,10 +900,27 @@ export function TimelineCanvas({
       const { y, autoLanes, hidden } = layout[i]
       if (hidden) return
       const curClipH = clipH(track.id)
-      const base = i % 2 === 0 ? T.lane : T.laneAlt
+      const base = displayPos[i] % 2 === 0 ? T.lane : T.laneAlt
       const vt = track as ViewTrack
       ctx.fillStyle = base
       ctx.fillRect(0, y, W, curClipH - 1)
+      // Zložen layer (steze niso odprte): kljukice točk vseh njegovih avtomatizacij na dnu
+      // vrstice, kot v disguise, da se vidi, kje se kaj spreminja
+      if (track.type === 'layer' && !autoLanes.some(l => l.h > 0)) {
+        const autos = (track as LayerTrack).automations
+        if (autos.length) {
+          ctx.fillStyle = rgba(T.select, 0.85)
+          const toF = (t: string) => smpteToFrames(t, fps)
+          const f0 = scrollFrame, f1 = scrollFrame + W / pxPerFrame
+          for (const a of autos) {
+            if (a.enabled === false) continue
+            // Samo točke na zaslonu (pri 10k točkah se riše ob vsakem premiku miške)
+            const kfs = frameKeyframes(a.keyframes, fps, toF)
+            for (let k = lowerBound(kfs, f0); k < kfs.length && kfs[k].frame <= f1; k++)
+              ctx.fillRect(Math.round(frameToX(kfs[k].frame)), y + curClipH - 7, 1, 5)
+          }
+        }
+      }
       if (vt.group) {
         // Group row: tinted with the group colour; collapsed, it summarises member clips
         ctx.fillStyle = rgba(vt.group.color ?? T.text, 0.1); ctx.fillRect(0, y, W, curClipH - 1)
@@ -1065,25 +1096,18 @@ export function TimelineCanvas({
           ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
           ctx.fillStyle = T.textHi; ctx.font = `bold 12px ${T.fontCond}`
           // ⟳: runs free in Resolume (doesn't pause / scrub with the playhead)
-          const title = `${gone ? 'EMPTY SLOT · ' : ''}${clip.follow === false ? '⟳ ' : ''}${clip.clipName || `Clip ${clip.clipIndex}`}`
+          const title = `${gone ? 'EMPTY SLOT · ' : ''}${clip.follow === false ? '⟳ ' : ''}${clip.clipName ? cleanClipName(clip.clipName) : `Clip ${clip.clipIndex}`}`
           ctx.fillText(fitText(ctx, title, textW), tx, by + titleH / 2 + 0.5)
           if (bh - titleH >= 13) {
             // The body line starts at the clip's edge (the title line makes room for the deck badge)
             const bx = Math.max(0, x) + 6, bw = Math.min(x + blockW, W) - bx - 4
             ctx.font = `10px ${T.fontTc}`; ctx.fillStyle = 'rgba(255,255,255,0.7)'
             ctx.textBaseline = 'top'
-            const slot = `#${clip.clipIndex}`
-            const slotW = ctx.measureText(slot).width
-            if (slotW <= bw) ctx.fillText(slot, bx, by + titleH + 3)
-            if (durF > 0) {
-              const dur = framesToSmpte(durF, fps)
-              const durW = ctx.measureText(dur).width
-              if (slotW + 8 + durW <= bw) ctx.fillText(dur, bx + slotW + 8, by + titleH + 3)
-              // Edit trim mode, and where in its media the clip starts
-              const ms = mediaStartOf(clip)
-              const inTxt = [clip.trim === 'edit' ? 'edit' : '', ms > 0 ? `▸${framesToSmpte(ms, fps)}` : ''].filter(Boolean).join(' ')
-              if (inTxt && slotW + 16 + durW + ctx.measureText(inTxt).width <= bw) ctx.fillText(inTxt, bx + slotW + durW + 16, by + titleH + 3)
-            }
+            // Samo to, kar ni privzeto: Loop (novi clipi so Edit) in kje v mediju clip začne.
+            // Reža in trajanje sta v tooltipu in inšpektorju.
+            const ms = mediaStartOf(clip)
+            const meta = [clip.trim === 'edit' ? '' : 'loop', ms > 0 ? `from ${framesToSmpte(ms, fps)}` : ''].filter(Boolean).join(' · ')
+            if (meta && ctx.measureText(meta).width <= bw) ctx.fillText(meta, bx, by + titleH + 3)
           }
           ctx.restore()
         }
@@ -1154,6 +1178,20 @@ export function TimelineCanvas({
 
       if (lt.locked) hatch(ctx, 0, y, W, totalH - 1, 'rgba(255,255,255,0.05)')
 
+      // Način A: čez clipe layerja njegova prva krivulja s točkami (clipi zbledijo), kot v
+      // Abletonu. Samo pogled; točke se urejajo v stezi pod layerjem.
+      if (automationMode && lt.automations.length) {
+        const ai = lt.automations.findIndex(a => a.keyframes.length > 0 && a.enabled !== false)
+        const rowH = clipH(lt.id)
+        if (ai >= 0 && rowH >= 24) {
+          ctx.fillStyle = rgba(T.well, 0.6); ctx.fillRect(0, y, W, rowH - 1)
+          drawAutoLane(trackIdx, ai, lt.automations[ai], { y: y + 2, h: rowH - 4, id: lt.automations[ai].id })
+          ctx.font = `600 11px ${T.fontUi}`; ctx.textAlign = 'right'; ctx.textBaseline = 'top'
+          ctx.fillStyle = T.textDim
+          ctx.fillText(laneTitle(lt.automations[ai]), W - 8, y + 4)
+        }
+      }
+
       // Automation lanes
       autoLanes.forEach((lane, ai) => {
         const auto = lt.automations[ai]
@@ -1205,7 +1243,7 @@ export function TimelineCanvas({
 
     // Sticky layer: while a layer's lanes are on screen and its own row has scrolled away, a
     // band at the top names it (with its clips), as in the header (LaneHeaders' sticky band)
-    for (let i = 0; i < tracks.length; i++) {
+    for (const i of order) {
       const t = tracks[i], L = layout[i]
       if (t.type !== 'layer' || L.hidden || !(t as LayerTrack).expanded) continue
       if (L.y >= TRACKS_TOP || L.y + L.totalH <= TRACKS_TOP + STICKY_H + 8) continue
@@ -1230,7 +1268,7 @@ export function TimelineCanvas({
 
     ctx.restore() // end track clip region
     drawOverlayRef.current()
-  }, [tracks, markers, fps, bars, pxPerFrame, scrollFrame, selectedTrackIdx, selectedCueIdx, draggingClip, autoLaneHeights, layerRowHeights, scrollY, audioTrack, audioDuration, waveformInfo, readOnly, contextMenu, laneStatus, overrides, decks, missingCues, sel, hoverKf, clipSel, timeSel, lockEnvelopes, transitionSecs])
+  }, [tracks, markers, fps, bars, pxPerFrame, scrollFrame, selectedTrackIdx, selectedCueIdx, draggingClip, autoLaneHeights, layerRowHeights, scrollY, audioTrack, audioDuration, waveformInfo, audioMissing, onDropAudio, automationMode, readOnly, contextMenu, laneStatus, overrides, decks, missingCues, sel, hoverKf, clipSel, timeSel, lockEnvelopes, transitionSecs])
 
 
   // ── Overlay: what moves with the playhead ─────────────────────────────────
@@ -1251,7 +1289,7 @@ export function TimelineCanvas({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, W, H)
 
-    const layout = buildLayout(tracks, clipH, autoH, scrollY)
+    const layout = buildLayout(tracks, clipH, autoH, scrollY, order)
     const frame = frameStore.get()
     const lx = frameToX(frame)
     // Playhead line first: what sits on it (a key just added at the playhead, the lanes' value
@@ -1399,7 +1437,7 @@ export function TimelineCanvas({
 
   // ── Hit test helpers ───────────────────────────────────────────────────────
 
-  const getLayout = useCallback(() => buildLayout(tracks, clipH, autoH, scrollY),
+  const getLayout = useCallback(() => buildLayout(tracks, clipH, autoH, scrollY, order),
     [tracks, autoLaneHeights, layerRowHeights, scrollY])
 
   /** The clip under the cursor and which part: the title bar selects and moves it (Live: only
@@ -1784,7 +1822,9 @@ export function TimelineCanvas({
         // The clip end is what snaps; never shorter than one frame
         const own = (tracks[rs.trackIdx] as LayerTrack).clips[rs.cueIdx]
         const { f, guide } = snapDrag(end + (x - rs.startX) / pxPerFrame, free, { skip: new Set(own ? [own.id] : []) })
-        const newDur = Math.max(1, f - rs.startF)
+        // Clip 'edit' z znano dolžino medija se ustavi na koncu medija (kot clip brez Loop v Abletonu)
+        const maxDur = own?.trim === 'edit' && own.mediaLength ? Math.max(1, own.mediaLength - mediaStartOf(own)) : Infinity
+        const newDur = Math.min(maxDur, Math.max(1, f - rs.startF))
         snapGuideRef.current = guide != null && rs.startF + newDur === guide ? guide : null
         ghostDurRef.current = { trackIdx: rs.trackIdx, cueIdx: rs.cueIdx, durF: newDur }
       } else {
@@ -2064,10 +2104,9 @@ export function TimelineCanvas({
   // The content height only when rows change (renders come with every hover and drag),
   // the view height from the resize observer (reading clientHeight here forced a reflow)
   const contentH = useMemo(() => {
-    const lay = buildLayout(tracks, clipH, autoH, 0).filter(l => !l.hidden)
-    const last = lay[lay.length - 1]
-    return last ? last.y + last.totalH - TRACKS_TOP : 0
-  }, [tracks, layerRowHeights, autoLaneHeights])   // eslint-disable-line react-hooks/exhaustive-deps
+    const lay = buildLayout(tracks, clipH, autoH, 0, order).filter(l => l && !l.hidden)
+    return lay.reduce((m, l) => Math.max(m, l.y + l.totalH - TRACKS_TOP), 0)
+  }, [tracks, order, layerRowHeights, autoLaneHeights])   // eslint-disable-line react-hooks/exhaustive-deps
   const viewH = Math.max(0, containerH - TRACKS_TOP)
   const maxScrollY = Math.max(0, contentH - viewH)
   const clampScrollY = (y: number) => Math.round(Math.max(0, Math.min(maxScrollY, y)))
@@ -2533,12 +2572,17 @@ export function TimelineCanvas({
   }
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
+    // Zvočna datoteka iz Finderja: sprejme jo cela časovnica (timeline ima en zvok)
+    if (!readOnly && onDropAudio && e.dataTransfer.types.includes('Files')) {
+      if (audioItem(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }
+      return
+    }
     if (readOnly || !e.dataTransfer.types.includes('application/timeline-clip')) return
     const ti = dropTrackAt(e)
     if (ti != null && !canEdit(ti)) { setDropGuide(null); return }  // not preventing default = "no drop" cursor
     e.preventDefault(); e.dataTransfer.dropEffect = 'copy'
     setDropGuide(ti != null ? dropFrameAt(e).guide : null)
-  }, [readOnly, tracks, getLayout, draw, markers, gridSnap?.stepF, gridSnap?.tempo, scrollFrame, pxPerFrame])
+  }, [readOnly, onDropAudio, tracks, getLayout, draw, markers, gridSnap?.stepF, gridSnap?.tempo, scrollFrame, pxPerFrame])
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     // Leaving the canvas (not just crossing onto an overlay inside it)
@@ -2550,6 +2594,11 @@ export function TimelineCanvas({
     e.preventDefault()
     setDropGuide(null)
     if (readOnly) return
+    if (onDropAudio && e.dataTransfer.files.length) {
+      const file = [...e.dataTransfer.files].find(isAudioFile)
+      if (file) onDropAudio(file)
+      return
+    }
     const raw = e.dataTransfer.getData('application/timeline-clip')
     if (!raw) return
     try {
@@ -2558,7 +2607,7 @@ export function TimelineCanvas({
       const ti = dropTrackAt(e)
       if (ti != null && canEdit(ti) && clips.length) onDropClip(ti, dropFrameAt(e).f, clips)
     } catch {}
-  }, [readOnly, tracks, getLayout, onDropClip, draw, markers, gridSnap?.stepF, gridSnap?.tempo, scrollFrame, pxPerFrame])
+  }, [readOnly, onDropAudio, tracks, getLayout, onDropClip, draw, markers, gridSnap?.stepF, gridSnap?.tempo, scrollFrame, pxPerFrame])
 
   // Keep overlays inside the canvas area
   const clampPos = (x: number, y: number, w: number, h: number) => {
@@ -3281,12 +3330,33 @@ function drawBarGrid(
 
 // ── Audio lane ────────────────────────────────────────────────────────────────
 
+// Zvočne datoteke, ki jih sprejme steza zvoka (enako kot AUDIO_EXTENSIONS v main/audio-file.ts)
+const AUDIO_EXT = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus)$/i
+const isAudioFile = (f: File) => f.type.startsWith('audio/') || AUDIO_EXT.test(f.name)
+// Med vlečenjem so vidni samo tipi, ne imena: prazen tip (npr. AIFF) pustimo skozi
+const audioItem = (dt: DataTransfer) =>
+  [...dt.items].some(it => it.kind === 'file' && (it.type.startsWith('audio/') || it.type === ''))
+
+// Trenutna vrednost parametra v Resolume, normalizirana na 0..1 (za črtkano črto steze brez točk)
+function normValue(kind: LaneKind, info: ParamInfo | undefined, range: { min?: number; max?: number; options?: string[] }): number | null {
+  const v = info?.value
+  if (kind === 'boolean') return typeof v === 'boolean' ? (v ? 1 : 0) : typeof v === 'number' ? (v ? 1 : 0) : null
+  if (kind === 'choice') {
+    const n = range.options?.length ?? 0, i = typeof v === 'string' ? range.options?.indexOf(v) ?? -1 : typeof v === 'number' ? v : -1
+    return n > 1 && i >= 0 ? i / (n - 1) : null
+  }
+  if (typeof v !== 'number' || range.min == null || range.max == null || range.max === range.min) return null
+  return Math.max(0, Math.min(1, (v - range.min) / (range.max - range.min)))
+}
+
 function drawAudioLane(
   ctx: CanvasRenderingContext2D, W: number,
   audioTrack: Show['audioTrack'] | undefined,
   fps: number, pxPerFrame: number, scrollFrame: number,
   audioDuration: number,
   waveformInfo: WaveformInfo | null,
+  missing: boolean,
+  canDrop: boolean,
 ) {
   const laneY = RULER_H
   const laneH = AUDIO_LANE_H - 1  // last px is the gutter
@@ -3301,7 +3371,13 @@ function drawAudioLane(
     ctx.font = `11px ${T.fontUi}`
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'left'
-    ctx.fillText('♪  Load audio — click the button in the left panel', 12, laneY + laneH / 2)
+    const hint = audioTrack && missing
+      ? `♪  File not found: ${audioTrack.name}. Drop the audio file here, or Relink in the left panel`
+      : audioTrack ? '♪  Loading audio…'
+      : canDrop ? '♪  Drop an audio file here (WAV, MP3, AIFF…), or Load audio in the left panel'
+      : '♪  No audio'
+    if (audioTrack && missing) ctx.fillStyle = T.loop
+    ctx.fillText(hint, 12, laneY + laneH / 2)
     return
   }
 

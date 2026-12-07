@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Track, LayerTrack, GroupTrack, Show, AutomationSubTrack, Keyframe, LaneKind, ClipCue } from '../../../shared/show'
 import type { ResolumeComposition, ResolumeLayer } from '../../../shared/resolume'
 import { layerTransitionParam } from '../../../shared/resolume'
 import { ConfirmDialog } from './ConfirmDialog'
+import { useDismiss } from './useEscape'
+import { displayOrder } from '../trackOrder'
 import { LONG_PRESS_MS } from '../touch'
 import { formatValue, type ParamInfo } from '../../../shared/paramTree'
 import { frameKeyframes, sampleLane } from '../../../shared/automation'
 import type { LaneStatusMap } from '../laneStatus'
-import { DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_LANE_H, MIN_AUTO_H } from '../layout'
+import { DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_LANE_H, MIN_AUTO_H, FOLDED_LANE_H } from '../layout'
+import { laneShortName } from '../showModel'
+import { cleanClipName } from '../clipName'
 
 const STICKY_H = 24   // the sticky layer band (TimelineCanvas draws the same height)
 import { smpteToFrames } from './timeUtils'
 import { useFrame } from '../frameStore'
-import { ParamPicker, KIND_GLYPH, type PickBinding, type PickerClip } from './ParamPicker'
+import { ParamPicker, type PickBinding, type PickerClip } from './ParamPicker'
 
 // Tablet view: the audio track and files belong to the app on the computer
 const remote: boolean = !!(window as any).timeline?.__remote
@@ -50,6 +54,12 @@ interface Props {
   onScrollY: (delta: number) => void
   onLoadAudio: () => void
   onUpdateAudio: (updates: Partial<NonNullable<Show['audioTrack']>>) => void
+  onDropAudio: (file: File) => void
+  onRemoveAudio: () => void
+  onAudioStartAtPlayhead: () => void
+  audioMissing: boolean       // datoteke zvoka ni mogoče prebrati
+  audioLoaded: boolean
+  audioOff?: boolean          // "No output" v nastavitvah projekta: zvok je naložen, a ne zveni
   rulerMode: 'timecode' | 'bars'          // in effect (always 'timecode' without a tempo)
   hasTempo: boolean
   onSetRulerMode: (mode: 'timecode' | 'bars') => void
@@ -69,7 +79,10 @@ interface ResizeState { id: string; kind: 'layer' | 'auto'; startY: number; star
 interface EditState { ti: number; ai: number }
 interface PickerState { ti: number; ai?: number; mode: 'add' | 'retarget'; anchor: DOMRect; key: string }
 
-const LIVE_STRIP_MIN_H = 48
+const LIVE_STRIP_MIN_H = 76   // stanje v živo (clip v Areni, B, S, V) samo na visoki vrstici
+const AUDIO_FILE_EXT = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus)$/i
+const ONE_LINE_H = 44          // nižja vrstica: samo ena vrstica (ime, ◆n)
+const MAX_CHIPS = 3
 const MISMATCH_GRACE_MS = 3000   // composition poll (2 s) + slack before a clip change counts as a mismatch
 const TRANSITION_PRESETS = [0, 0.25, 0.5, 1, 2, 4]
 
@@ -133,41 +146,6 @@ function expectedCue(clips: ClipCue[], frame: number, fps: number): ClipCue | nu
   return dur === 0 || frame < bestF + dur ? best : null
 }
 
-const api = (window as any).timeline
-
-// Clip thumbnails for clip-scope lane headers, shared across renders. Misses are retried
-// after a while (a clip in a deck Resolume isn't showing has no thumbnail until it is shown).
-// Capped (base64 images, a long session sees many clips): a Map keeps insertion order, so
-// re-inserting on use and dropping the first entry is a simple LRU.
-const THUMB_CACHE_MAX = 200
-const thumbCache = new Map<string, string>()
-const thumbMiss = new Map<string, number>()
-const thumbGet = (key: string) => {
-  const t = thumbCache.get(key)
-  if (t !== undefined) { thumbCache.delete(key); thumbCache.set(key, t) }
-  return t
-}
-const thumbPut = (key: string, t: string) => {
-  thumbCache.delete(key); thumbCache.set(key, t)
-  while (thumbCache.size > THUMB_CACHE_MAX) thumbCache.delete(thumbCache.keys().next().value!)
-}
-function useClipThumb(layerId: number | undefined, clipId: number | undefined): string | null {
-  const key = layerId != null && clipId != null ? `${layerId}-${clipId}` : ''
-  const [thumb, setThumb] = useState<string | null>(() => (key && thumbGet(key)) || null)
-  useEffect(() => {
-    if (!key) { setThumb(null); return }
-    const hit = thumbGet(key)
-    if (hit) { setThumb(hit); return }
-    setThumb(null)
-    if (Date.now() - (thumbMiss.get(key) ?? 0) < 15000 || !api?.getThumbnail) return
-    let alive = true
-    api.getThumbnail(layerId, clipId).then((t: string | null) => {
-      if (t) { thumbPut(key, t); if (alive) setThumb(t) } else thumbMiss.set(key, Date.now())
-    }).catch(() => thumbMiss.set(key, Date.now()))
-    return () => { alive = false }
-  }, [key, layerId, clipId])
-  return thumb
-}
 
 // The cue a clip-scope lane belongs to: its bound cue, else any cue of the same Resolume clip
 export function laneCue(lt: LayerTrack, auto: AutomationSubTrack): ClipCue | null {
@@ -176,18 +154,6 @@ export function laneCue(lt: LayerTrack, auto: AutomationSubTrack): ClipCue | nul
   return lt.clips.find(c => c.id === auto.clipId)
     ?? (auto.ref?.clipId != null ? lt.clips.find(c => c.clipId === auto.ref!.clipId) : undefined)
     ?? null
-}
-
-// Full lane height, so the clip is recognisable (4:3 crop, at most 44 px wide: the header
-// column is 232 px and the value and tools beside it must stay readable)
-function ClipThumb({ layerId, cue, color, height }: { layerId: number; cue: ClipCue; color: string; height: number }) {
-  const thumb = useClipThumb(layerId, cue.clipId)
-  return (
-    <span className="auto-thumb" title={`Clip: ${cue.clipName}`}
-      style={{ ['--clip-color' as any]: color, width: Math.min(44, Math.round(height * 4 / 3)) }}>
-      {thumb ? <img src={thumb} alt="" draggable={false} /> : <span className="auto-thumb-ph">▶</span>}
-    </span>
-  )
 }
 
 const EyeOff = () => (
@@ -216,7 +182,7 @@ export function LaneHeaders({
   onSelect, onToggleExpand, onSetAllExpanded, onToggleMute, onToggleLock, onResizeLayer, onResizeAutoLane,
   onAddParam, onRetarget, onUpdateAutomation, onSnapshot,
   onDeleteAutomation, onToggleLayerBound, onEditAutomationTarget, onScrollY,
-  onLoadAudio, onUpdateAudio, rulerMode, hasTempo, onSetRulerMode,
+  onLoadAudio, onUpdateAudio, onDropAudio, onRemoveAudio, onAudioStartAtPlayhead, audioMissing, audioLoaded, audioOff, rulerMode, hasTempo, onSetRulerMode,
   laneClipboard, onCopyLane, onPasteLane, pasteLaneUnavailable, onPasteCurve, onSetTransition,
 }: Props) {
   const [resizing, setResizing] = useState<ResizeState | null>(null)
@@ -229,23 +195,22 @@ export function LaneHeaders({
   // Layer transition popover, and values just set (shown until a poll reports them)
   const [trPop, setTrPop] = useState<{ x: number; y: number; paramId: number; value: number } | null>(null)
   const [trPending, setTrPending] = useState<Record<number, { value: number; at: number }>>({})
-  useEffect(() => {
-    if (!trPop) return
-    const close = () => setTrPop(null)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    document.addEventListener('mousedown', close)
-    window.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey) }
-  }, [trPop])
+  // Meniji se zaprejo kot vsi drugi (useDismiss): pritisk zunaj jih samo zapre in ne sproži
+  // ničesar pod sabo
+  const trPopRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const closeTrPop = useCallback(() => setTrPop(null), [])
+  const closeMenu = useCallback(() => setMenu(null), [])
+  // Meni zvoka (⋯) in spust datoteke na glavo zvoka
+  const [audioMenu, setAudioMenu] = useState<{ x: number; y: number } | null>(null)
+  const audioMenuRef = useRef<HTMLDivElement>(null)
+  const closeAudioMenu = useCallback(() => setAudioMenu(null), [])
+  useDismiss(!!audioMenu, audioMenuRef, closeAudioMenu)
+  const [audioDropHover, setAudioDropHover] = useState(false)
+  const canDropAudio = !readOnly && !remote
+  useDismiss(!!trPop, trPopRef, closeTrPop)
+  useDismiss(!!menu, menuRef, closeMenu)
   useEffect(() => { setTrPop(null) }, [scrollY])
-  useEffect(() => {
-    if (!menu) return
-    const close = () => setMenu(null)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    document.addEventListener('mousedown', close)
-    window.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey) }
-  }, [menu])
   useEffect(() => { setMenu(null) }, [scrollY])
   const openMenu = (e: React.MouseEvent, ti: number, ai?: number) => {
     e.preventDefault(); e.stopPropagation()
@@ -288,6 +253,8 @@ export function LaneHeaders({
   const viewportRef = useRef<HTMLDivElement>(null)
   // Sticky layer: while a layer's lanes fill the top of the view and its own row has scrolled
   // away, a band names it (TimelineCanvas draws the same band over the lanes)
+  // Vrstni red kot v Areni (najvišji layer zgoraj); enak kot na platnu
+  const order = useMemo(() => displayOrder(tracks), [tracks])
   const innerRef = useRef<HTMLDivElement>(null)
   const [sticky, setSticky] = useState<number | null>(null)
   useLayoutEffect(() => {
@@ -418,7 +385,7 @@ export function LaneHeaders({
                   const sub = refOwner.startsWith('Clip · ') ? refOwner.slice(7) : ''
                   // The same clip more than once on the layer (a split): its start tells the lanes apart
                   const twin = cue && lt.clips.filter(c => c.clipId === cue.clipId).length > 1
-                  const clipLabel = cue ? (twin ? `${cue.time.slice(3)} ${cue.clipName}` : cue.clipName) : ''
+                  const clipLabel = cue ? (twin ? `${cue.time.slice(3)} ${cleanClipName(cue.clipName)}` : cleanClipName(cue.clipName)) : ''
                   const owner = cue ? (sub ? `${sub} · ${clipLabel}` : clipLabel) : refOwner
                   const retargetKey = `rt:${auto.id}`
                   const labelTip = [
@@ -432,10 +399,10 @@ export function LaneHeaders({
                   ].filter(Boolean).join('\n')
                   return (
                     <div key={auto.id}
-                      className={`lane-row auto-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${cue ? 'clip-lane' : ''}`}
+                      className={`lane-row auto-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${cue ? 'clip-lane' : ''} ${autoH < 64 ? 'short' : ''}`}
                       style={{ height: autoH, ...(cue ? { ['--clip-color' as any]: cueColor } : {}) }}
                       onContextMenu={e => openMenu(e, i, ai)}>
-                      {cue && <ClipThumb layerId={lt.resolumeLayerId} cue={cue} color={cueColor} height={autoH - 1} />}
+                      
                       <div className="lane-body">
                         {isEditingThis ? (
                           <input
@@ -453,7 +420,6 @@ export function LaneHeaders({
                           />
                         ) : (
                           <div className="auto-title">
-                            {!cue && <span className="auto-glyph">{KIND_GLYPH[kind]}</span>}
                             <button
                               className={`auto-label ${picker?.key === retargetKey ? 'open' : ''}`}
                               title={labelTip}
@@ -461,12 +427,7 @@ export function LaneHeaders({
                               onClick={e => openPicker(e, { ti: i, ai, mode: 'retarget', key: retargetKey })}
                             >
                               {broken && <span className="auto-broken">✕ </span>}
-                              {cue ? (
-                                // Clip lanes: the parameter first, the (long) clip name after it
-                                <><span className="auto-param">{param}</span><span className="auto-owner"> · {owner}</span></>
-                              ) : (
-                                <>{owner && <span className="auto-owner">{owner} › </span>}<span className="auto-param">{param}</span></>
-                              )}
+                              <span className="auto-param">{param}</span>
                             </button>
                             {legacy && (
                               <span
@@ -483,48 +444,55 @@ export function LaneHeaders({
                             )}
                           </div>
                         )}
+                        {/* Druga vrstica: lastnik in način (sledi clipu / na časovnici) */}
+                        <div className="auto-sub">
+                          {cue && <span className="clip-dot" style={{ background: cueColor }} />}
+                          <span className="auto-owner-line" title={owner}>{cue ? clipLabel : refOwner || (lt as Track).name}</span>
+                          {(lt as Track).type === 'layer' && lt.clips.length > 0 && (
+                            <button className={`bind-mode ${isLayerBound ? '' : 'clip'}`} disabled={readOnly}
+                              title={isLayerBound
+                                ? 'Fixed on the timeline: stays put when clips move. Click: follow the clip.'
+                                : 'Follows the clip: moves when the clip moves. Click: fix it on the timeline.'}
+                              onClick={e => { e.stopPropagation(); onToggleLayerBound(i, ai) }}
+                            >{isLayerBound ? 'on timeline' : '⛓ follows clip'}</button>
+                          )}
+                        </div>
+                        {/* Tretja vrstica: vrednost ob playheadu in razpon (namesto številk na platnu) */}
                         <div className="auto-line">
                           {ovrText == null && <LaneValue {...valueArgs} />}
-                          {/* Fixed on the timeline is the usual case and says nothing; a lane that
-                              moves with its clip says so (⛓ in the lane tools switches it) */}
-                          {ovrText == null && !isLayerBound && <button
-                            className="bind-chip clip"
-                            title="Follows the clip: moves when the clip moves. Click to fix it on the timeline."
-                            disabled={readOnly}
-                            onClick={e => { e.stopPropagation(); onToggleLayerBound(i, ai) }}
-                          >⛓ FOLLOWS CLIP</button>}
+                          {ovrText == null && kind === 'range' && range.min != null && range.max != null && (
+                            <span className="auto-range mono">
+                              {formatValue('range', 0, range, undefined, status?.info?.suffix)} to {formatValue('range', 1, range, undefined, status?.info?.suffix)}
+                            </span>
+                          )}
                           {ovrText != null && (
-                            // Taken over: the operator's value replaces the playhead value and the
-                            // LAYER/CLIP switch until handed back (the header has no room for all three)
                             <OvrChip {...valueArgs} ovrText={ovrText} onClick={() => onReenable([auto.id])} />
                           )}
+                          {!enabled && <span className="auto-off" title="Disabled: this lane sends nothing">OFF</span>}
                           <span className="auto-spacer" />
-                          {!readOnly && isLayerBound && (lt as Track).type === 'layer' && lt.clips.length > 0 && (
-                            <button className="lane-tool" title="Fixed on the timeline. Click: follow the clip (moves when the clip moves)"
-                              onClick={e => { e.stopPropagation(); onToggleLayerBound(i, ai) }}>⛓</button>
-                          )}
-                          <button
-                            className="lane-tool auto-hide"
-                            title="Hide this lane (it keeps playing). Show it again from the hidden-lanes button on the layer."
-                            onClick={e => { e.stopPropagation(); onUpdateAutomation(i, ai, { visible: false }) }}
-                          ><EyeOff /></button>
-                          <input
-                            type="checkbox" className="auto-enable"
-                            checked={enabled} disabled={readOnly}
-                            title={enabled ? 'Enabled: lane is sending (click to disable)' : 'Disabled: lane is not sending (click to enable)'}
-                            onClick={e => e.stopPropagation()}
-                            onChange={e => onUpdateAutomation(i, ai, { enabled: e.target.checked })}
-                          />
-                          <button
-                            className="lane-tool auto-snap"
-                            title="Write the current Resolume value as a keyframe at the playhead"
-                            disabled={readOnly || status?.state !== 'ok'}
-                            onClick={e => { e.stopPropagation(); onSnapshot(i, ai) }}
-                          >◉</button>
-                          {!readOnly && (
-                            <button className="lane-tool danger" title="Remove automation…"
-                              onClick={e => { e.stopPropagation(); setConfirmRemove({ ti: i, ai }) }}>✕</button>
-                          )}
+                          <span className="hover-tools">
+                            <button
+                              className={`lane-tool ${enabled ? '' : 'on-off'}`}
+                              title={enabled ? 'Sending. Click to turn this lane off (keeps its keyframes).' : 'Off: not sending. Click to turn it on.'}
+                              disabled={readOnly}
+                              onClick={e => { e.stopPropagation(); onUpdateAutomation(i, ai, { enabled: !enabled }) }}
+                            >⏻</button>
+                            <button
+                              className="lane-tool auto-snap"
+                              title="Write the current Resolume value as a keyframe at the playhead"
+                              disabled={readOnly || status?.state !== 'ok'}
+                              onClick={e => { e.stopPropagation(); onSnapshot(i, ai) }}
+                            >◉</button>
+                            <button
+                              className="lane-tool auto-hide"
+                              title="Hide this lane (it keeps playing). Its chip on the layer shows it again."
+                              onClick={e => { e.stopPropagation(); onUpdateAutomation(i, ai, { visible: false }) }}
+                            ><EyeOff /></button>
+                            {!readOnly && (
+                              <button className="lane-tool danger" title="Remove automation…"
+                                onClick={e => { e.stopPropagation(); setConfirmRemove({ ti: i, ai }) }}>✕</button>
+                            )}
+                          </span>
                         </div>
                       </div>
                       {!readOnly && <ResizeHandle onStart={y => setResizing({ id: auto.id, kind: 'auto', startY: y, startH: autoH })} />}
@@ -533,6 +501,35 @@ export function LaneHeaders({
                 })}
     </div>
   ))
+
+  // Čipi avtomatizacij layerja ali skupine: kaj je avtomatizirano, brez odpiranja stez. Klik
+  // odpre steze (in pokaže skrito stezo).
+  const autoChips = (lt: LayerTrack, i: number) => {
+    const lanes = lt.automations
+    if (!lanes.length) return null
+    const reveal = (ai: number) => {
+      if (lanes[ai].visible === false) onUpdateAutomation(i, ai, { visible: true })
+      if (!lt.expanded) onToggleExpand(i)
+    }
+    return (
+      <div className="auto-chips">
+        {lanes.slice(0, MAX_CHIPS).map((a, ai) => {
+          const ovr = overrides[a.id] != null
+          return (
+            <button key={a.id}
+              className={`auto-chip${a.visible === false ? ' hidden' : ''}${a.enabled === false ? ' off' : ''}${ovr ? ' ovr' : ''}${laneStatus[a.id]?.state === 'broken' ? ' broken' : ''}`}
+              title={`${a.ref?.label ?? a.name} · ${a.keyframes.length} ${a.keyframes.length === 1 ? 'key' : 'keys'}${a.enabled === false ? ' · off' : ''}${ovr ? ' · taken over in Resolume' : ''}${a.visible === false ? ' · hidden' : ''}. Click: show the lane.`}
+              onClick={e => { e.stopPropagation(); reveal(ai) }}
+            >{laneShortName(a)}</button>
+          )
+        })}
+        {lanes.length > MAX_CHIPS && (
+          <button className="auto-chip more" title={lanes.slice(MAX_CHIPS).map(a => a.ref?.label ?? a.name).join('\n')}
+            onClick={e => { e.stopPropagation(); if (!lt.expanded) onToggleExpand(i) }}>+{lanes.length - MAX_CHIPS}</button>
+        )}
+      </div>
+    )
+  }
 
   // Eye + n: lanes hidden from the view; click shows them all again
   // The layer's transition time in Resolume (clip changes on it blend over it); click to set.
@@ -543,7 +540,7 @@ export function LaneHeaders({
     const pend = trPending[tr.paramId]
     const secs = pend && Date.now() - pend.at < 4000 ? pend.value : tr.seconds
     return (
-      <button className={`transition-chip${secs > 0 ? ' on' : ''}`} disabled={readOnly}
+      <button className={`transition-chip menu-anchor${secs > 0 ? ' on' : ''}`} disabled={readOnly}
         title={`Layer transition in Resolume: ${secs > 0 ? `clip changes on this layer blend over ${secs.toFixed(2)} s` : 'off, clip changes cut'}. The blend runs in Resolume's own time (it doesn't pause or scrub). Click to change.`}
         onClick={e => {
           e.stopPropagation()
@@ -580,12 +577,12 @@ export function LaneHeaders({
         {focusName != null
           ? <button className="focus-crumb" onClick={onExitFocus} title={`Focus: only ${focusName} is open. F or click: all layers`}>
               <span className="focus-name">{focusName}</span> ✕</button>
-          : <span>Layers <span className="ruler-corner-count">{tracks.length}</span></span>}
+          : <span>Layers <span className="ruler-corner-count">{tracks.filter(t => t.type === 'layer').length}</span></span>}
         {focusName == null && <button
           className="corner-expand"
           title={anyExpanded ? 'Hide automation on all layers' : 'Show automation on all layers'}
           onClick={() => onSetAllExpanded(!anyExpanded)}
-        >{anyExpanded ? '▸ all' : '▾ all'}</button>}
+        >{anyExpanded ? '▾ all' : '▸ all'}</button>}
         <div className="ruler-mode" role="group" aria-label="Ruler">
           {([['timecode', 'TC', 'Ruler in timecode'], ['bars', 'BARS', 'Ruler in bars and beats']] as const).map(([m, l, tip]) => (
             <button key={m} className={`ruler-mode-btn ${rulerMode === m ? 'on' : ''}`}
@@ -599,7 +596,19 @@ export function LaneHeaders({
       </div>
 
       {/* Audio lane header — pinned under the ruler like the canvas audio lane */}
-      <div className="audio-head" onClick={e => e.stopPropagation()}>
+      <div className={`audio-head${audioDropHover ? ' drop' : ''}${audioMissing ? ' missing' : ''}`}
+        onClick={e => e.stopPropagation()}
+        onDragOver={e => {
+          if (!canDropAudio || !e.dataTransfer.types.includes('Files')) return
+          e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setAudioDropHover(true)
+        }}
+        onDragLeave={() => setAudioDropHover(false)}
+        onDrop={e => {
+          e.preventDefault(); setAudioDropHover(false)
+          // Samo zvočna datoteka (slika ali video bi sicer ustavila trenutni zvok)
+          const f = [...e.dataTransfer.files].find(f => f.type.startsWith('audio/') || AUDIO_FILE_EXT.test(f.name))
+          if (canDropAudio && f) onDropAudio(f)
+        }}>
         <div className="lane-stripe" style={{ background: audioColor }} />
         {audioTrack ? (
           <div className="audio-head-body">
@@ -607,26 +616,64 @@ export function LaneHeaders({
               <span className="audio-head-icon">♪</span>
               <span className="audio-head-name" title={audioTrack.filePath}>{audioTrack.name}</span>
               {!readOnly && !remote && (
-                <button className="lane-tool" title="Load a different audio file"
-                  onClick={e => { e.stopPropagation(); onLoadAudio() }}>⇄</button>
+                <div className="audio-menu-anchor" ref={audioMenuRef}>
+                  <button className="lane-tool menu-anchor" title="Audio: replace, start, remove"
+                    aria-haspopup="menu" aria-expanded={!!audioMenu}
+                    onClick={e => {
+                      e.stopPropagation()
+                      // Fiksno na zaslonu: stolpec glav bi meni odrezal
+                      const r = e.currentTarget.getBoundingClientRect()
+                      setAudioMenu(m => m ? null : { x: r.left, y: r.bottom + 2 })
+                    }}>⋯</button>
+                  {audioMenu && (
+                    <div className="dropdown header-menu" role="menu" style={{ left: audioMenu.x, top: audioMenu.y }}>
+                      <button className="dropdown-item" onClick={() => { setAudioMenu(null); onLoadAudio() }}>
+                        {audioMissing ? 'Relink audio file…' : 'Replace audio file…'}
+                      </button>
+                      <button className="dropdown-item" onClick={() => { setAudioMenu(null); onAudioStartAtPlayhead() }}>
+                        Start audio at the playhead
+                      </button>
+                      <button className="dropdown-item" disabled={(audioTrack.startOffset ?? '00:00:00:00') === '00:00:00:00'}
+                        onClick={() => { setAudioMenu(null); onUpdateAudio({ startOffset: '00:00:00:00' }) }}>
+                        Start audio at 00:00:00:00
+                        <span className="dropdown-key mono">{audioTrack.startOffset ?? '00:00:00:00'}</span>
+                      </button>
+                      <div className="dropdown-sep" />
+                      <button className="dropdown-item danger" onClick={() => { setAudioMenu(null); onRemoveAudio() }}>
+                        Remove audio
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
-            <div className="audio-head-gain">
-              <span className="lane-meta">Gain</span>
-              <input
-                type="range" min={0} max={1} step={0.01}
-                value={audioTrack.gain} disabled={readOnly}
-                onChange={e => onUpdateAudio({ gain: Number(e.target.value) })}
-                onClick={e => e.stopPropagation()}
-              />
-              <span className="audio-head-val mono">{Math.round(audioTrack.gain * 100)}%</span>
-            </div>
+            {audioMissing ? (
+              <div className="audio-head-missing">
+                <span title={audioTrack.filePath}>File not found</span>
+                {!readOnly && !remote && (
+                  <button className="audio-relink" onClick={e => { e.stopPropagation(); onLoadAudio() }}>Relink…</button>
+                )}
+              </div>
+            ) : (
+              <div className="audio-head-gain">
+                <span className="lane-meta">Gain</span>
+                <input
+                  type="range" min={0} max={1} step={0.01}
+                  value={audioTrack.gain} disabled={readOnly || !audioLoaded}
+                  onChange={e => onUpdateAudio({ gain: Number(e.target.value) })}
+                  onClick={e => e.stopPropagation()}
+                  aria-label="Audio gain"
+                />
+                <span className="audio-head-val mono">{Math.round(audioTrack.gain * 100)}%</span>
+                {audioOff && <span className="auto-off" title="Audio output is set to No output in ⚙ Project settings">NO OUTPUT</span>}
+              </div>
+            )}
           </div>
         ) : (
           <button className="audio-load" disabled={readOnly || remote}
-            title={remote ? 'The audio track is loaded on the computer running the app' : undefined}
+            title={remote ? 'The audio track is loaded on the computer running the app' : 'Choose an audio file, or drop one here or on the timeline'}
             onClick={e => { e.stopPropagation(); onLoadAudio() }}>
-            ♪ Load audio
+            ♪ Load audio <span className="audio-load-hint">or drop a file</span>
           </button>
         )}
       </div>
@@ -634,7 +681,8 @@ export function LaneHeaders({
       <div className="lanes-viewport" ref={viewportRef}
         onPointerDown={onTouchDown} onPointerMove={onTouchMove} onPointerUp={onTouchUp} onPointerCancel={onTouchUp}>
         <div className="lanes-inner" ref={innerRef} style={{ transform: `translateY(-${scrollY}px)` }}>
-          {tracks.map((track, i) => {
+          {order.map((i, p) => {
+            const track = tracks[i]
             const h = layerRowHeights[track.id] ?? DEFAULT_LANE_H
             const isSelected = i === selectedIdx
             if (track.type === 'group') {
@@ -666,36 +714,39 @@ export function LaneHeaders({
                           {hiddenChip(gt as unknown as LayerTrack, i)}
                           {!readOnly && (
                             <button
-                              className={`lane-toggle lane-add ${picker?.key === addKey ? 'open' : ''}`}
+                              className={`lane-toggle lane-add hover-tool ${picker?.key === addKey ? 'open' : ''}`}
                               title="Add automation for a group parameter (master, opacity, group effects …)"
                               onClick={e => openPicker(e, { ti: i, mode: 'add', key: addKey })}
                             >+</button>
                           )}
                           <button
-                            className={`lane-toggle ${gt.muted ? 'on-mute' : ''}`}
+                            className={`lane-toggle ${gt.muted ? 'on-mute' : 'hover-tool'}`}
                             title={gt.muted ? 'Muted: the group and its layers are not sending (click to unmute)' : 'Mute the group and its layers'}
                             disabled={readOnly}
                             onClick={e => { e.stopPropagation(); onToggleMute(i) }}
                           >M</button>
                           <button
-                            className={`lane-toggle ${gt.locked ? 'on-lock' : ''}`}
+                            className={`lane-toggle ${gt.locked ? 'on-lock' : 'hover-tool'}`}
                             title={gt.locked ? 'Locked for editing (click to unlock)' : 'Lock the group for editing'}
                             disabled={readOnly}
                             onClick={e => { e.stopPropagation(); onToggleLock(i) }}
                           >L</button>
                         </div>
                       </div>
-                      <div className="layer-line group-sub">
-                        <button
-                          className={`lane-expand ${nAuto ? '' : 'empty'}`}
-                          title={`${gt.expanded ? 'Hide group automation' : 'Show group automation'} (${nAuto})`}
-                          onClick={e => { e.stopPropagation(); onToggleExpand(i) }}
-                        >{gt.expanded ? '▾' : '▸'}{nAuto > 0 && <span className="lane-auto-count">{nAuto}</span>}</button>
-                        <span className="lane-meta">
-                          Group · {members.length} {members.length === 1 ? 'layer' : 'layers'}
-                          {gt.collapsed ? ' · collapsed' : ''}
-                        </span>
-                      </div>
+                      {/* Ena puščica (layerji skupine); avtomatizacija skupine so čipi kot pri layerju */}
+                      {h >= ONE_LINE_H && (
+                        <div className="layer-line group-sub">
+                          {nAuto > 0 && (
+                            <button className="auto-badge btn-badge"
+                              title={`${gt.expanded ? 'Hide' : 'Show'} group automation lanes (${nAuto})`}
+                              aria-expanded={gt.expanded}
+                              onClick={e => { e.stopPropagation(); onToggleExpand(i) }}>◆{nAuto} {gt.expanded ? '▾' : '▸'}</button>
+                          )}
+                          {autoChips(gt as unknown as LayerTrack, i) ?? (
+                            <span className="lane-meta">{members.length} {members.length === 1 ? 'layer' : 'layers'}{gt.collapsed ? ' · folded' : ''}</span>
+                          )}
+                        </div>
+                      )}
                     </div>
                     {!readOnly && <ResizeHandle onStart={y => setResizing({ id: gt.id, kind: 'layer', startY: y, startH: h })} />}
                   </div>
@@ -705,7 +756,7 @@ export function LaneHeaders({
             }
             if (track.type !== 'layer') {
               return (
-                <div key={track.id} className={`lane-row ${isSelected ? 'selected' : ''} ${i % 2 ? 'alt' : ''}`}
+                <div key={track.id} className={`lane-row ${isSelected ? 'selected' : ''} ${p % 2 ? 'alt' : ''}`}
                   style={{ height: h }} onClick={() => onSelect(i)}>
                   <div className="lane-stripe" style={{ background: track.color ?? 'var(--bg-splitter)' }} />
                   <div className="lane-body">
@@ -730,7 +781,7 @@ export function LaneHeaders({
                 className={`layer-block${group ? ' member-block' : ''}${isSelected ? ' selected' : ''}`}
                 style={{ ['--layer-color' as any]: lt.color ?? 'var(--bg-splitter)', ...(group ? { ['--group-color' as any]: group.color ?? 'var(--group-none)' } : {}) }}>
                 <div
-                  className={`lane-row layer-row ${isSelected ? 'selected' : ''} ${i % 2 ? 'alt' : ''} ${lt.muted || group?.muted ? 'muted' : ''} ${group ? 'in-group' : ''}`}
+                  className={`lane-row layer-row ${isSelected ? 'selected' : ''} ${p % 2 ? 'alt' : ''} ${lt.muted || group?.muted ? 'muted' : ''} ${group ? 'in-group' : ''}`}
                   style={{ height: h }}
                   onClick={() => onSelect(i)}
                   onContextMenu={e => openMenu(e, i)}
@@ -738,41 +789,48 @@ export function LaneHeaders({
                   <div className="lane-stripe" style={{ background: lt.color ?? 'var(--bg-splitter)' }} />
                   <div className="layer-head">
                     <div className="layer-line">
-                      <button
-                        className={`lane-expand ${nAuto ? '' : 'empty'}`}
-                        title={`${lt.expanded ? 'Hide automation' : 'Show automation'} (${nAuto})`}
-                        onClick={e => { e.stopPropagation(); onToggleExpand(i) }}
-                      >{lt.expanded ? '▾' : '▸'}{nAuto > 0 && <span className="lane-auto-count">{nAuto}</span>}</button>
+                      {nAuto > 0 ? (
+                        <button className="lane-expand"
+                          title={`${lt.expanded ? 'Hide' : 'Show'} automation lanes (${nAuto})`}
+                          aria-expanded={lt.expanded}
+                          onClick={e => { e.stopPropagation(); onToggleExpand(i) }}
+                        >{lt.expanded ? '▾' : '▸'}</button>
+                      ) : <span className="lane-expand-gap" />}
                       <span className={`lane-num ${offline ? 'offline' : ''}`}
                         title={offline ? 'Layer no longer exists in Resolume' : `Resolume layer ${lt.resolumeLayerIndex}`}>
                         {offline ? '—' : lt.resolumeLayerIndex}
                       </span>
-                      <span className="lane-name" title={`${lt.name} · ${lt.clips.length} ${lt.clips.length === 1 ? 'clip' : 'clips'}`}>{lt.name}</span>
+                      <span className="lane-name"
+                        title={`${lt.name} · ${lt.clips.length} ${lt.clips.length === 1 ? 'clip' : 'clips'}${readOnly ? '' : '\nDouble-click: fold or unfold the row'}`}
+                        onDoubleClick={e => { e.stopPropagation(); if (!readOnly) onResizeLayer(lt.id, h > ONE_LINE_H ? FOLDED_LANE_H : DEFAULT_LANE_H) }}
+                      >{lt.name}</span>
+                      {h < ONE_LINE_H && nAuto > 0 && <span className="auto-badge" title={`${nAuto} automated ${nAuto === 1 ? 'parameter' : 'parameters'}`}>◆{nAuto}</span>}
                       <div className="lane-toggles">
                         {transitionChip(lt)}
                         {hiddenChip(lt, i)}
                         {!readOnly && (
                           <button
-                            className={`lane-toggle lane-add ${picker?.key === addKey ? 'open' : ''}`}
-                            title="Add parameter automation"
+                            className={`lane-toggle lane-add hover-tool ${picker?.key === addKey ? 'open' : ''}`}
+                            title="Add automation for a parameter of this layer"
                             onClick={e => openPicker(e, { ti: i, mode: 'add', key: addKey })}
                           >+</button>
                         )}
                         <button
-                          className={`lane-toggle ${lt.muted ? 'on-mute' : ''}`}
-                          title={lt.muted ? 'Muted: not sending to Resolume (click to unmute)' : 'Mute layer'}
+                          className={`lane-toggle ${lt.muted ? 'on-mute' : 'hover-tool'}`}
+                          title={lt.muted ? 'Muted: this layer sends nothing to Resolume (click to unmute)' : 'Mute: this layer sends nothing'}
                           disabled={readOnly}
                           onClick={e => { e.stopPropagation(); onToggleMute(i) }}
                         >M</button>
                         <button
-                          className={`lane-toggle ${lt.locked ? 'on-lock' : ''}`}
-                          title={lt.locked ? 'Locked for editing (click to unlock)' : 'Lock for editing'}
+                          className={`lane-toggle ${lt.locked ? 'on-lock' : 'hover-tool'}`}
+                          title={lt.locked ? 'Locked: clips and keys can\'t be edited (click to unlock)' : 'Lock against editing'}
                           disabled={readOnly}
                           onClick={e => { e.stopPropagation(); onToggleLock(i) }}
                         >L</button>
                       </div>
                     </div>
-                    {h >= LIVE_STRIP_MIN_H && (
+                    {h >= ONE_LINE_H && autoChips(lt, i)}
+                    {h >= LIVE_STRIP_MIN_H && !!composition && (
                       <LiveStrip layer={layerOf(lt)} clips={lt.clips} fps={fps}
                         offline={offline} connected={!!composition} />
                     )}
@@ -816,7 +874,7 @@ export function LaneHeaders({
         )
       })()}
       {trPop && (
-        <div className="dropdown header-menu transition-pop" style={{ left: trPop.x, top: trPop.y }} onMouseDown={e => e.stopPropagation()}>
+        <div ref={trPopRef} className="dropdown header-menu transition-pop" style={{ left: trPop.x, top: trPop.y }}>
           <div className="transition-pop-title">Layer transition (Resolume)</div>
           {TRANSITION_PRESETS.map(v => (
             <button key={v} className="dropdown-item" onClick={() => setTransition(trPop.paramId, v)}>
@@ -843,7 +901,7 @@ export function LaneHeaders({
         const label = lane ? (lane.ref?.label ?? lane.name) : ''
         const run = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); setMenu(null) }
         return (
-          <div className="dropdown header-menu" style={{ left: menu.x, top: menu.y }} onMouseDown={e => e.stopPropagation()}>
+          <div ref={menuRef} className="dropdown header-menu" style={{ left: menu.x, top: menu.y }}>
             {lane ? (
               <>
                 <button className="dropdown-item" onClick={run(() => onCopyLane(menu.ti, menu.ai!))}

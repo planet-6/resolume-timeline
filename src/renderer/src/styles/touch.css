@@ -41,8 +41,6 @@ html.touch-large .lane-expand { width: 28px; }
 html.touch-large .transition-chip { height: 28px; padding: 0 6px; }
 html.touch-large .auto-title, html.touch-large .auto-line { height: 28px; }
 html.touch-large .auto-label { height: 28px; }
-html.touch-large .bind-chip { height: 22px; }
-html.touch-large .auto-enable { width: 22px; height: 22px; }
 html.touch-large .lane-resize-handle { height: 14px; }
 html.touch-large .bp-resize-handle { height: 14px; }
 

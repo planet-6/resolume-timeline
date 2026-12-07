@@ -11,6 +11,8 @@ import { convertItems, crossfadeFade } from './material'
 import { OverviewBar } from './components/OverviewBar'
 import { BottomPanel } from './components/BottomPanel'
 import { ClipBrowser } from './components/ClipBrowser'
+import { AutomationPanel } from './components/AutomationPanel'
+import { displayOrder } from './trackOrder'
 import { RundownStrip } from './components/RundownStrip'
 import { RundownEditModal } from './components/RundownEditModal'
 import { ClockSettingsModal } from './components/ClockSettingsModal'
@@ -33,6 +35,7 @@ import { ShowMain } from './components/show/ShowMain'
 import { useShowViewActive, clearForcedView } from './components/show/view'
 import { useKeepAwake } from './wakeLock'
 import { frameStore, ltcTcStore } from './frameStore'
+import { remoteTick } from './remoteClock'
 import { PanelBoundary } from './ErrorBoundary'
 import { frameKeyframes } from '../../shared/automation'
 import { PPF_MIN, PPF_MAX, DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_LANE_H, MIN_AUTO_H } from './layout'
@@ -338,6 +341,8 @@ export default function App() {
   audioEngineRef.current.silent = REMOTE
   const [audioLoaded, setAudioLoaded] = useState(false)
   const [audioDuration, setAudioDuration] = useState(0)
+  // Pot do zvoka, ki ga ni bilo mogoče prebrati (premaknjena ali izbrisana datoteka)
+  const [audioMissing, setAudioMissing] = useState<string | null>(null)
   const [waveformInfo, setWaveformInfo] = useState<WaveformInfo | null>(null)
   const audioLoadedRef = useRef(false)
   useEffect(() => { audioLoadedRef.current = audioLoaded }, [audioLoaded])
@@ -553,6 +558,10 @@ export default function App() {
   const [pxPerFrame, setPxPerFrame] = useState(3)
   const [scrollFrame, setScrollFrame] = useState(0)
   const [showBrowser, setShowBrowser] = useState(true)
+  // Desni panel s pregledom avtomatizacij (izmenično s CLIPS)
+  const [showAutoPanel, setShowAutoPanel] = useState(false)
+  // Način A: v vrstici layerja je čez clipe narisana njegova krivulja (kot v Abletonu)
+  const [automationMode, setAutomationMode] = useState(false)
   const showBrowserRef = useRef(showBrowser)
   showBrowserRef.current = showBrowser
   // Selection is stored by id: clips get re-sorted when moved and tracks can be
@@ -621,7 +630,16 @@ export default function App() {
     // View and edit settings stay as they are now (they are not undo steps), and so does
     // what Resolume says now (layer names, colours)
     const cur = showRef.current
-    const restored = { ...target.show, snap: cur.snap, rulerMode: cur.rulerMode, lockEnvelopes: cur.lockEnvelopes }
+    // Odprte steze in zložene skupine so pogled (syncShow): undo jih pusti, kot so
+    type ViewFlags = { expanded?: boolean; collapsed?: boolean }
+    const view = new Map(cur.tracks.map(t => [t.id, t as Track & ViewFlags]))
+    const tracks = target.show.tracks.map(t => {
+      const v = view.get(t.id)
+      if (!v || (t.type !== 'layer' && t.type !== 'group')) return t
+      const lt = t as Track & ViewFlags
+      return lt.expanded === v.expanded && lt.collapsed === v.collapsed ? t : { ...lt, expanded: v.expanded, collapsed: v.collapsed } as Track
+    })
+    const restored = { ...target.show, tracks, snap: cur.snap, rulerMode: cur.rulerMode, lockEnvelopes: cur.lockEnvelopes }
     const comp = compositionRef.current
     syncShow(comp ? syncLayers(restored, comp) : restored)
   }, [syncShow])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -656,6 +674,8 @@ export default function App() {
   // flags, and the folded layers keep playing their automation.
   const [focusId, setFocusId] = useState<string | null>(null)
   const focusOn = !!focusId && show.tracks.some(t => t.id === focusId && t.type === 'layer')
+  const focusOnRef = useRef(focusOn); focusOnRef.current = focusOn
+  const focusIdRef = useRef(focusId); focusIdRef.current = focusId
   const viewTracks = useMemo(() => !focusOn ? show.tracks : show.tracks.map(t => t.type !== 'layer' ? t
     : t.id === focusId ? (t as LayerTrack).expanded ? t : { ...t, expanded: true }
     : (t as LayerTrack).expanded ? { ...t, expanded: false } : t), [show.tracks, focusId, focusOn])
@@ -663,6 +683,13 @@ export default function App() {
     ...layerRowHeights,
     ...Object.fromEntries(show.tracks.filter(t => t.type === 'layer' && t.id !== focusId).map(t => [t.id, MIN_LANE_H])),
   }, [layerRowHeights, show.tracks, focusId, focusOn])
+  // Za tipke (U, A) in pomik do steze s panela: zadnje vrednosti brez novega poslušalca
+  const viewRowHeightsRef = useRef(viewRowHeights); viewRowHeightsRef.current = viewRowHeights
+  const autoLaneHeightsRef = useRef(autoLaneHeights); autoLaneHeightsRef.current = autoLaneHeights
+  const automationModeRef = useRef(automationMode); automationModeRef.current = automationMode
+  const aKeyRef = useRef<{ at: number; was: boolean } | null>(null)
+  const setAllExpandedRef = useRef<(on: boolean) => void>(() => {})
+  const showAnimatedRef = useRef<() => void>(() => {})
   const toggleFocusRef = useRef(() => {})
   // Each switch starts at the top: the scroll of the other view means nothing here
   useEffect(() => { setScrollY(0) }, [focusId])
@@ -697,8 +724,15 @@ export default function App() {
     const unsub = api.onTick((state: EngineState) => {
       // The frame goes to the frame store (only what shows it re-renders); the app
       // re-renders when the rest changes (play / stop, connection)
-      frameStore.set(state.frame)
+      // Tablica: lokalna ura zgladi ticke, ki prek Wi-Fi pridejo v sunkih
+      if (REMOTE) remoteTick(state); else frameStore.set(state.frame)
       setEngineState(prev => sameEngineState(prev, state) ? prev : state)
+      // Zvočna steza sledi playheadu (tudi LTC, ki skače): ustavljen transport ustavi zvok
+      if (!REMOTE) {
+        const audio = audioEngineRef.current
+        if (state.playing && audioLoadedRef.current) audio.follow(state.frame)
+        else if (audio.isPlaying) audio.stop()
+      }
       if (state.playing && autoScrollRef.current) {
         setScrollFrame(prev => {
           const cw = window.innerWidth - 200 - (showBrowserRef.current ? 260 : 0)
@@ -725,7 +759,7 @@ export default function App() {
   // A tablet back from a dropped link asks again: a Stop during the gap sent no tick (a stale
   // "playing" would also skip the second tap STOP asks for in SHOW mode)
   useEffect(() => {
-    const read = () => api.getState().then((s: EngineState | null) => { if (s) { frameStore.set(s.frame); setEngineState(s) } }, () => {})
+    const read = () => api.getState().then((s: EngineState | null) => { if (s) { if (REMOTE) remoteTick(s); else frameStore.set(s.frame); setEngineState(s) } }, () => {})
     read()
     const unsubRe = api.onReconnect(read)
     const unsub = api.onResolumeStatus(({ connected }: { connected: boolean }) =>
@@ -1218,6 +1252,21 @@ export default function App() {
       if (e.code === 'KeyF' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.repeat && !showModeRef.current) {
         e.preventDefault(); toggleFocusRef.current(); return
       }
+      // U: samo animirane steze odprte; ⇧U: vse zaprte (pogled urejevalnika)
+      if (e.code === 'KeyU' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !showModeRef.current) {
+        e.preventDefault()
+        if (e.shiftKey) setAllExpandedRef.current(false); else showAnimatedRef.current()
+        return
+      }
+      // A: način avtomatizacije. Kratek pritisk preklopi, držanje samo pokuka (kot v Abletonu)
+      if (e.code === 'KeyA' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !showModeRef.current) {
+        e.preventDefault()
+        if (!e.repeat) {
+          aKeyRef.current = { at: performance.now(), was: automationModeRef.current }
+          setAutomationMode(true)
+        }
+        return
+      }
       // ?: the keyboard shortcuts
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setShowKeys(o => !o); return }
       // N: snap to grid on / off (as in DaVinci Resolve); an edit setting, so not in SHOW mode
@@ -1228,7 +1277,17 @@ export default function App() {
       // Delete / Backspace on clips: the timeline canvas deletes its clip selection
     }
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
+    const up = (e: KeyboardEvent) => {
+      const k = aKeyRef.current
+      if (e.code !== 'KeyA' || !k) return
+      aKeyRef.current = null
+      setAutomationMode(performance.now() - k.at > 350 ? k.was : !k.was)
+    }
+    window.addEventListener('keyup', up)
+    // Okno izgubi fokus z držanim A (⌘Tab): keyup ne pride, pokukanje se konča tu
+    const blur = () => { const k = aKeyRef.current; if (k) { aKeyRef.current = null; setAutomationMode(k.was) } }
+    window.addEventListener('blur', blur)
+    return () => { window.removeEventListener('keydown', handler); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur) }
   }, [])
 
   // ── Transport ──────────────────────────────────────────────────────────────
@@ -1605,12 +1664,14 @@ export default function App() {
     try {
       ok = await engine.load(buf, s.frameRate, smpteToFrames(s.audioTrack?.startOffset ?? '00:00:00:00', s.frameRate))
     } catch {}
-    if (!ok || gen !== audioLoadGenRef.current) return false
+    // null = med tem se je začelo drugo nalaganje (ni napaka datoteke)
+    if (gen !== audioLoadGenRef.current) return null
+    if (!ok) return false
     engine.setGain(s.audioTrack?.gain ?? 0.8)
     const out = settingsRef.current.audioOut
     if (out.device) await engine.setOutputDevice(out.device)
     engine.setOutputChannels(out.left, out.right)
-    if (gen !== audioLoadGenRef.current) return false
+    if (gen !== audioLoadGenRef.current) return null
     loadedAudioPathRef.current = filePath
     setAudioLoaded(true)
     setAudioDuration(engine.duration)
@@ -1625,11 +1686,23 @@ export default function App() {
       syncShow(prev => prev.audioTrack ? { ...prev, audioTrack: { ...prev.audioTrack, duration: d } } : prev)
   }, [audioLoaded, audioDuration, show.audioTrack, syncShow])
 
-  const handleLoadAudioTrack = useCallback(async () => {
-    if (REMOTE) return   // files live on the computer running the app
-    const result = await api.openAudioFile()
-    if (!result) return
-    if (!await loadAudioIntoEngine(result.filePath, result.data, showRef.current)) return
+  // Prebran zvok postane zvok timelinea (zamenja prejšnjega, gain in začetek ostaneta)
+  const applyAudioFile = useCallback(async (result: { filePath: string; data: Uint8Array } | null) => {
+    if (!result) return false
+    // Varnost showa: med predvajanjem se zvok ne menja (zamenjava ga najprej ustavi)
+    if (engineRef.current.playing) { console.warn('[audio] not replaced while playing'); return false }
+    const prevPath = loadedAudioPathRef.current
+    const ok = await loadAudioIntoEngine(result.filePath, result.data, showRef.current)
+    if (ok !== true) {
+      // null: novejše nalaganje (drug timeline) je prevzelo, prejšnji zvok se NE vrača (bi ga preklical)
+      if (ok !== false) return false
+      // Nova datoteka se ni dekodirala: prejšnji zvok nazaj (sicer bi timeline ostal tiho)
+      if (prevPath) api.readAudioFile(prevPath).then((res: { data: Uint8Array } | null) => {
+        if (res && !loadedAudioPathRef.current) loadAudioIntoEngine(prevPath, res.data, showRef.current)
+      })
+      return false
+    }
+    setAudioMissing(null)
     const name = result.filePath.split('/').pop() ?? 'audio'
     setShow(prev => ({
       ...prev, audioTrack: {
@@ -1638,20 +1711,47 @@ export default function App() {
         color: prev.audioTrack?.color ?? '#1ABC9C', startOffset: prev.audioTrack?.startOffset ?? '00:00:00:00',
       },
     }))
+    return true
   }, [loadAudioIntoEngine, setShow])
+
+  const handleLoadAudioTrack = useCallback(async () => {
+    if (REMOTE) return   // files live on the computer running the app
+    await applyAudioFile(await api.openAudioFile())
+  }, [applyAudioFile])
+
+  // Zvok, spuščen iz Finderja. Electron pozna pravo pot (File.path), zato se datoteka bere
+  // kot ob izbiri (tudi pretvorba MP3 ipd.); brskalnik pozna samo ime in vsebino.
+  const handleDropAudioFile = useCallback(async (file: File) => {
+    if (REMOTE) return
+    const path = (file as File & { path?: string }).path
+    const result = path
+      ? await api.readAudioFile(path)
+      : { filePath: file.name, data: new Uint8Array(await file.arrayBuffer()) }
+    await applyAudioFile(result)
+  }, [applyAudioFile])
+
+  const handleRemoveAudioTrack = useCallback(() => {
+    // Kot zamenjava: med predvajanjem se zvok ne odstrani
+    if (engineRef.current.playing) { console.warn('[audio] not removed while playing'); return }
+    unloadAudio()
+    setAudioMissing(null)
+    setShow(prev => prev.audioTrack ? { ...prev, audioTrack: undefined } : prev)
+  }, [unloadAudio, setShow])
 
   // Each show has its own audio track: load it when switching shows or after a restore
   const wantedAudioPath = show.audioTrack?.filePath ?? null
   useEffect(() => {
     if (wantedAudioPath === loadedAudioPathRef.current) return
     unloadAudio()
+    setAudioMissing(null)
     // A tablet doesn't play the audio track: no need to pull the whole file over Wi-Fi
     if (!wantedAudioPath || REMOTE) return
     const gen = audioLoadGenRef.current
     api.readAudioFile(wantedAudioPath).then((res: { data: Uint8Array } | null) => {
       if (gen !== audioLoadGenRef.current) return
-      if (!res) { console.warn('[audio] cannot read', wantedAudioPath); return }
+      if (!res) { console.warn('[audio] cannot read', wantedAudioPath); setAudioMissing(wantedAudioPath); return }
       loadAudioIntoEngine(wantedAudioPath, res.data, showRef.current)
+        .then(ok => { if (ok === false) setAudioMissing(wantedAudioPath); else if (ok) setAudioMissing(null) })
     })
   }, [activeId, wantedAudioPath, unloadAudio, loadAudioIntoEngine])
 
@@ -1679,6 +1779,16 @@ export default function App() {
     if (audioLoaded && engineRef.current.playing)
       audioEngineRef.current.play(frameStore.get())
   }, [audioLoaded])
+
+  // Utišan zvok: "No output" v nastavitvah projekta, ali SHOW način (razen s "Play in SHOW mode").
+  // Ob preklopu nazaj v SETUP med predvajanjem se zvok pridruži na playheadu.
+  const audioMuted = !!settings.audioOut.off || (showMode && !settings.audioOut.playInShow)
+  useEffect(() => {
+    const audio = audioEngineRef.current
+    audio.muted = audioMuted
+    if (audioMuted) audio.stop()
+    else if (engineRef.current.playing && audioLoadedRef.current) audio.play(frameStore.get())
+  }, [audioMuted])
 
   useEffect(() => {
     if (!audioLoaded) return
@@ -1713,6 +1823,9 @@ export default function App() {
           id: newId(), time: framesToSmpte(at, prev.frameRate),
           duration: framesToSmpte(durF, prev.frameRate), clipIndex: data.clipIndex, clipId: data.clipId,
           clipName: data.clipName, release: true,
+          // Nov clip se obnaša kot v montaži (Edit): rez začetka premakne medij, desni rob se
+          // ustavi na koncu medija. Stari clipi brez polja ostanejo Loop.
+          trim: 'edit', ...(durations[i] > 0 ? { mediaLength: durations[i] } : {}),
           ...(data.deckId !== undefined ? { deckId: data.deckId, deckIndex: data.deckIndex, deckName: data.deckName } : {}),
         })
         at += durF
@@ -2181,32 +2294,82 @@ export default function App() {
     handleAddKeyframe(trackIdx, autoIdx, frameStore.get(), v, info.kind === 'choice' ? String(p.value) : undefined)
   }, [])
 
+  // Odpiranje in zapiranje stez je pogled, ne urejanje: ni undo korak (syncShow)
   const handleSetAllExpanded = useCallback((expanded: boolean) => {
-    setShow(prev => ({
+    syncShow(prev => ({
       ...prev,
       tracks: prev.tracks.map(t => (t.type === 'layer' || t.type === 'group') && (t as LayerTrack).automations.length
         ? { ...t, expanded } : t),
     }))
-  }, [setShow])
+  }, [syncShow])
 
   const handleToggleGroupCollapsed = useCallback((trackIdx: number) => {
-    setShow(prev => {
+    syncShow(prev => {
       const tracks = [...prev.tracks]
       const gt = tracks[trackIdx] as GroupTrack
       if (gt?.type !== 'group') return prev
       tracks[trackIdx] = { ...gt, collapsed: !gt.collapsed }
       return { ...prev, tracks }
     })
-  }, [setShow])
+  }, [syncShow])
 
   const handleToggleExpand = useCallback((trackIdx: number) => {
-    setShow(prev => {
+    syncShow(prev => {
       const tracks = [...prev.tracks]
       const lt = tracks[trackIdx] as LayerTrack
       tracks[trackIdx] = { ...lt, expanded: !lt.expanded }
       return { ...prev, tracks }
     })
-  }, [setShow])
+  }, [syncShow])
+
+  // U: odpri steze layerjev, ki imajo točke, zapri ostale; ⇧U: zapri vse (pogled, ne undo)
+  const handleShowAnimated = useCallback(() => {
+    syncShow(prev => ({
+      ...prev,
+      tracks: prev.tracks.map(t => {
+        if (t.type !== 'layer' && t.type !== 'group') return t
+        const lt = t as LayerTrack
+        const want = lt.automations.some(a => a.keyframes.length > 0 && a.visible !== false)
+        return lt.expanded === want ? t : { ...lt, expanded: want }
+      }),
+    }))
+  }, [syncShow])
+
+  setAllExpandedRef.current = handleSetAllExpanded
+  showAnimatedRef.current = handleShowAnimated
+
+  // Pokaži stezo s panela: odpre layer, pokaže skrito stezo in se pomakne do nje
+  const handleRevealLane = useCallback((ti: number, ai: number) => {
+    syncShow(prev => {
+      const tracks = [...prev.tracks]
+      const lt = tracks[ti] as LayerTrack
+      if (!lt?.automations?.[ai]) return prev
+      const automations = lt.automations[ai].visible === false
+        ? lt.automations.map((a, k) => k === ai ? { ...a, visible: true } : a) : lt.automations
+      tracks[ti] = { ...lt, expanded: true, automations }
+      // Član zložene skupine: skupino odpri, sicer steze ni videti
+      const gi = lt.groupId !== undefined ? tracks.findIndex(t => t.type === 'group' && (t as GroupTrack).resolumeGroupId === lt.groupId) : -1
+      if (gi >= 0 && (tracks[gi] as GroupTrack).collapsed) tracks[gi] = { ...(tracks[gi] as GroupTrack), collapsed: false }
+      return { ...prev, tracks }
+    })
+    // Focus kaže samo en layer: za stezo drugega layerja nazaj na vse
+    if (focusOnRef.current && focusIdRef.current !== showRef.current.tracks[ti]?.id) setFocusId(null)
+    selectTrack(ti)
+    const targetGroup = (showRef.current.tracks[ti] as LayerTrack)?.groupId
+    // Višina vsebine nad stezo, v vrstnem redu prikaza
+    const tracks = showRef.current.tracks
+    const collapsedGroups = new Set(tracks.filter(t => t.type === 'group' && (t as GroupTrack).collapsed).map(t => (t as GroupTrack).resolumeGroupId))
+    let y = 0
+    for (const i of displayOrder(tracks)) {
+      const t = tracks[i] as LayerTrack
+      if (t.type === 'layer' && t.groupId !== undefined && t.groupId !== targetGroup && collapsedGroups.has(t.groupId)) continue
+      y += viewRowHeightsRef.current[t.id] ?? DEFAULT_LANE_H
+      const lanes = (t.type === 'layer' || t.type === 'group') ? t.automations : []
+      if (i === ti) { for (let k = 0; k < ai; k++) if (lanes[k].visible !== false) y += autoLaneHeightsRef.current[lanes[k].id] ?? DEFAULT_AUTO_H; break }
+      if (t.expanded) for (const a of lanes) if (a.visible !== false) y += autoLaneHeightsRef.current[a.id] ?? DEFAULT_AUTO_H
+    }
+    setScrollY(Math.max(0, y - 80))
+  }, [syncShow, selectTrack])
 
   const toggleTrackFlag = useCallback((trackIdx: number, flag: 'muted' | 'locked') => {
     setShow(prev => {
@@ -2542,15 +2705,16 @@ export default function App() {
         onToggleRecord={() => setRecordArmed(r => !r)}
         arenaRec={arenaRec}
         onToggleArenaRec={toggleArenaRec}
-        overrideCount={Object.keys(overrides).length}
-        onReenable={() => handleReenable()}
         readOnly={showMode}
         onPlay={handlePlay}
         onStop={requestStop}
         stopArmed={stopArmed === 'stop'}
         onLocate={handleLocate}
-        onToggleBrowser={() => setShowBrowser(b => !b)}
+        onToggleBrowser={() => { setShowBrowser(b => !b); setShowAutoPanel(false) }}
         browserOpen={showBrowser}
+        onToggleAutoPanel={() => { setShowAutoPanel(o => !o); setShowBrowser(false) }}
+        autoPanelOpen={showAutoPanel && !showBrowser}
+        automationMode={automationMode} onToggleAutomationMode={() => setAutomationMode(m => !m)}
         onSetBpm={bpm => setShow(prev => ({ ...prev, bpm }))}
         arenaBpm={arenaTempo ? arenaTempo.value : null}
         onToggleLinkTempo={() => setShow(prev => ({ ...prev, linkTempo: prev.linkTempo === false ? undefined : false }))}
@@ -2636,6 +2800,9 @@ export default function App() {
               onScrollY={handleScrollY}
               onLoadAudio={handleLoadAudioTrack}
               onUpdateAudio={handleUpdateAudioTrack}
+              onDropAudio={handleDropAudioFile} onRemoveAudio={handleRemoveAudioTrack}
+              audioMissing={!!audioMissing} audioLoaded={audioLoaded} audioOff={!!settings.audioOut.off}
+              onAudioStartAtPlayhead={() => handleUpdateAudioTrack({ startOffset: framesToSmpte(frameStore.get(), show.frameRate) })}
               rulerMode={rulerMode} hasTempo={!!tempo}
               onSetRulerMode={m => syncShow(prev => ({ ...prev, rulerMode: m }))}
               onSetTransition={(paramId, seconds) => { api.setParamById(paramId, seconds) }}
@@ -2653,6 +2820,8 @@ export default function App() {
               audioTrack={show.audioTrack}
               audioDuration={audioLoaded ? audioEngineRef.current.duration : 0}
               waveformInfo={waveformInfo}
+              audioMissing={!!audioMissing} onDropAudio={showMode || REMOTE ? undefined : handleDropAudioFile}
+              automationMode={automationMode && !showMode}
               scrollY={scrollY} onScrollY={handleScrollY} onScrollYTo={handleScrollYTo}
               onScrollFrame={setScrollFrame} onSeek={handleSeek}
               onZoom={f => setPxPerFrame(p => Math.max(PPF_MIN, Math.min(PPF_MAX, p * f)))}
@@ -2677,6 +2846,19 @@ export default function App() {
             />
           </div>
           </div>
+          </PanelBoundary>
+        )}
+
+        {showAutoPanel && !showBrowser && !activeIsBreak && !showMode && (
+          <PanelBoundary name="Automation" resetKey={activeId}>
+          <AutomationPanel
+            tracks={show.tracks} fps={fps} endFrame={endFrame}
+            laneStatus={laneStatus} overrides={overrides} readOnly={showMode}
+            onReveal={handleRevealLane}
+            onReenable={ids => { if (!needsConfirm('manual')) handleReenable(ids) }}
+            onShowAnimated={handleShowAnimated} onCollapseAll={() => handleSetAllExpanded(false)}
+            onClose={() => setShowAutoPanel(false)}
+          />
           </PanelBoundary>
         )}
 

@@ -23,7 +23,9 @@ export interface ProjectSettings {
   resolume: { host: string; oscPort: number; restPort: number }
   ltcA: { device?: string; channel: number }    // SMPTE A input (audio device, 0-based channel)
   ltcB: { device?: string; channel: number }    // SMPTE B input
-  audioOut: { device?: string; left: number; right: number }   // the audio track's output
+  // Izhod zvočne steze. off = "No output" (zvok naložen, valovna oblika vidna, nič ne zveni).
+  // playInShow: v SHOW načinu zvok igra samo, če je to vklopljeno (privzeto utišan)
+  audioOut: { device?: string; left: number; right: number; off?: boolean; playInShow?: boolean }
   deckReturn: boolean   // after a cue from another deck, Resolume shows the previous deck again
   followTc: boolean     // incoming LTC selects the timeline whose start TC it belongs to
 }

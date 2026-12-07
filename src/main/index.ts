@@ -9,6 +9,7 @@ import { WebServer, lanAddresses } from './web-server'
 import { openMini, closeMini, setMiniLayout, miniState, onMiniChange, miniWindow, miniWasOpen, miniAppQuitting, type MiniOrientation, type MiniSize, type MiniEdge } from './mini-window'
 import type { Show } from '../shared/show'
 import { isValidShow } from '../shared/concert'
+import { guardNavigation } from './navigation-guard'
 
 // Nothing may stop the engine during a show: an error is logged, never a modal box (Electron's
 // default for an uncaught error) that would also block the main process
@@ -252,6 +253,8 @@ function createWindow() {
     win.loadFile(join(__dirname, '../renderer/index.html'))
   }
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
+  // Spuščena datoteka ali povezava ne sme zamenjati strani appa
+  guardNavigation(win.webContents)
   // The mini window lives with the main one (closing the main window quits the app)
   win.on('closed', () => { miniAppQuitting(); closeMini() })
   // The window runs the LTC decoder, the audio track and GO: a crashed one comes back at once

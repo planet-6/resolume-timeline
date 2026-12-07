@@ -21,6 +21,7 @@ const MAX_ROW_H = 8
 const EDGE_HIT = TOUCH ? 14 : 5        // px around a lens edge that grab the edge (zoom)
 const MIN_LENS_W = 8      // the lens never draws thinner than this, so it stays grabbable
 import { PPF_MIN, PPF_MAX } from '../layout'   // same clamp as the main view's Cmd+wheel zoom
+import { displayOrder } from '../trackOrder'
 // Grid step candidates in seconds; the first one at least GRID_MIN_PX apart is used
 const GRID_STEPS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600]
 const GRID_MIN_PX = 40
@@ -39,7 +40,8 @@ function buildModel(tracks: Track[], markers: Marker[], fps: number, decks: Deck
     for (const a of autos) for (const k of a.keyframes) contentEnd = Math.max(contentEnd, smpteToFrames(k.time, fps))
   }
 
-  for (const t of tracks) {
+  // Vrstice v vrstnem redu kot na časovnici (kot v Areni: najvišji layer zgoraj)
+  for (const t of displayOrder(tracks).map(i => tracks[i])) {
     if (t.type === 'group') {
       const g = t as GroupTrack
       kfEnd(g.automations)
