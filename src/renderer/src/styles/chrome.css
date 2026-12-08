@@ -855,6 +855,13 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .tablet-others:hover { color: var(--text-hi); }
 .tablet-url.other { color: var(--text-dim); }
 .tablet-if { display: block; margin-top: 2px; font-family: var(--font-ui); color: var(--text-faint); }
+/* USB tablica in stikalo za omrežje (usb-tablet.ts) */
+.tablet-sect { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--bg-gutter); }
+.tablet-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-meta); color: var(--text-hi); }
+.tablet-hint { color: var(--text-dim); font-weight: 400; }
+.tablet-usb { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text); }
+.tablet-usb-name { color: var(--text-hi); font-weight: 600; }
+.tablet-usb-state { flex: 1; color: var(--text-dim); }
 
 /* Right-click menu of a layer / group / lane header */
 .dropdown.header-menu { position: fixed; min-width: 240px; max-width: 360px; max-height: calc(100vh - 16px); overflow-y: auto; }

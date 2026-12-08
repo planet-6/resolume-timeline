@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDismiss } from './useEscape'
-import { useTabletAccess, TabletPanel } from './TabletAccess'
+import { useTabletAccess, TabletPanel, usbLinked } from './TabletAccess'
 
 // Pilula Rig v zgornji vrstici (F2a): ● Arena · Deck 1 · Tablet on. Klik odpre okno s stanjem
 // opreme: Arena (naslov, vrata, povezava, Reconnect), deck, dostop s tablice, vhoda LTC A / B
@@ -45,7 +45,13 @@ export function RigStatus({ connected, host, oscPort, restPort, deck, ltc, playi
   }, [open])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const info = tablet.info
-  const tabletWord = tablet.remote ? 'Tablet view' : info ? (info.running ? 'Tablet on' : 'Tablet off') : null
+  const usbTabs = usbLinked(info)
+  const tabletWord = tablet.remote ? 'Tablet view' : info ? (usbTabs.length ? 'Tablet USB' : info.running ? 'Tablet on' : 'Tablet off') : null
+  // Vrstica pod "Access on": USB tablica in / ali naslov v omrežju
+  const tabletWhere = info?.running
+    ? [usbTabs.length ? `USB · ${usbTabs.map(d => d.model).join(', ')}` : '',
+       info.network === false ? 'USB only' : info.urls[0] ? info.urls[0].replace(/^https?:\/\//, '').replace(/[/?].*$/, '') : ''].filter(Boolean).join(' · ')
+    : ''
 
   const ltcRow = (k: 'a' | 'b') => {
     const cfg = ltc[k]
@@ -115,7 +121,7 @@ export function RigStatus({ connected, host, oscPort, restPort, deck, ltc, playi
                   <div className="rig-sub mono">LTC, audio and recording run on the computer</div>
                 </> : <>
                   <div className="rig-main"><span className={`rig-dot ${info!.running ? 'ok' : 'off'}`} />Access {info!.running ? 'on' : 'off'}</div>
-                  <div className="rig-sub mono">{info!.running && info!.urls[0] ? info!.urls[0].replace(/^https?:\/\//, '').replace(/[/?].*$/, '') : info!.error ? 'could not start' : 'a browser on the same network'}</div>
+                  <div className="rig-sub mono">{info!.running ? tabletWhere || 'no network: connect a tablet on USB' : info!.error ? 'could not start' : 'a browser on the same network or a USB cable'}</div>
                 </>}
               </div>
               {!tablet.remote && (

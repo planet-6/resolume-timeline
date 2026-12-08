@@ -6,6 +6,7 @@ import { loadAudioFile, AUDIO_EXTENSIONS } from './audio-file'
 import { EngineHost, appDataDir, showfilesDir, readShowfile } from './engine-host'
 import { SHOWFILE_EXT, showfileFileName } from '../shared/showfile'
 import { WebServer, lanAddresses } from './web-server'
+import { UsbTablets } from './usb-tablet'
 import { openMini, closeMini, setMiniLayout, miniState, onMiniChange, miniWindow, miniWasOpen, miniAppQuitting, type MiniOrientation, type MiniSize, type MiniEdge } from './mini-window'
 import type { Show } from '../shared/show'
 import { isValidShow } from '../shared/concert'
@@ -123,15 +124,17 @@ ipcMain.handle('audio:openFile', async () => {
 // Reload a show's audio track by its saved path (switching shows, restoring autosave)
 ipcMain.handle('audio:readFile', (_e, filePath: string) => loadAudioFile(filePath))
 
-// ── Tablet access: the UI in a browser on the LAN ─────────────────────────────
+// ── Tablet access: the UI in a browser on the LAN or on a USB cable ───────────
 // Off by default (a show network is not always a trusted one); the setting and the access
 // key are kept in remote.json next to the session.
+// USB: a tablet with USB debugging gets `adb reverse` (usb-tablet.ts) and opens
+// http://localhost:<port>. network = false listens on 127.0.0.1 only: USB only, nothing on the LAN.
 
-interface RemoteSettings { enabled: boolean; port: number; key: string }
+interface RemoteSettings { enabled: boolean; port: number; key: string; network: boolean }
 const REMOTE_FILE = join(appDataDir(), 'remote.json')
 const newKey = () => crypto.randomBytes(16).toString('hex')
 const remote: RemoteSettings = (() => {
-  const defaults = { enabled: false, port: 5180, key: newKey() }
+  const defaults = { enabled: false, port: 5180, key: newKey(), network: true }
   let r = defaults
   try { r = { ...defaults, ...JSON.parse(readFileSync(REMOTE_FILE, 'utf8')) } } catch { /* first start */ }
   // A short or missing key (older settings, edited file) is replaced
@@ -142,20 +145,31 @@ const remote: RemoteSettings = (() => {
   return r
 })()
 const webServer = new WebServer(host, join(__dirname, '../renderer'))
+const usb = new UsbTablets()
 let remoteError: string | null = null
 
 function remoteInfo() {
-  const lan = webServer.running ? lanAddresses() : []
+  const lan = webServer.running && remote.network ? lanAddresses() : []
   const urls = lan.map(a => `http://${a.address}:${remote.port}/?k=${remote.key}`)
   // urls[0] is the one to use (the QR code); the rest are other networks (virtual ones flagged)
   return { enabled: remote.enabled, running: webServer.running, port: remote.port, urls,
-    networks: lan.map(a => ({ name: a.name, virtual: a.virtual })), error: remoteError }
+    networks: lan.map(a => ({ name: a.name, virtual: a.virtual })), error: remoteError,
+    network: remote.network, usbUrl: `http://localhost:${remote.port}/?k=${remote.key}`, usb: usb.status() }
 }
 
+const sendRemoteInfo = () => { if (win && !win.isDestroyed()) win.webContents.send('remote:changed', remoteInfo()) }
+usb.onChange(sendRemoteInfo)
+
 async function applyRemote() {
-  if (remote.enabled && !webServer.running) remoteError = await webServer.start(remote.port, remote.key)
-  if (!remote.enabled) { webServer.stop(); remoteError = null }
+  const bind = remote.network ? '0.0.0.0' : '127.0.0.1'
+  // Omrežje vklopljeno / izklopljeno: strežnik znova na drugem naslovu (tablica se sama poveže nazaj)
+  if (webServer.running && (!remote.enabled || webServer.address !== bind)) webServer.stop()
+  if (remote.enabled && !webServer.running) remoteError = await webServer.start(remote.port, remote.key, bind)
+  if (!remote.enabled) remoteError = null
+  usb.setPorts(remote.enabled && webServer.running ? [remote.port] : [])
 }
+
+const saveRemote = () => { try { writeFileSync(REMOTE_FILE, JSON.stringify(remote, null, 2)) } catch {} }
 
 // ── Mini show window (one laptop, no tablet: floats over Resolume) ──────────────
 
@@ -232,9 +246,20 @@ function buildMenu() {
 ipcMain.handle('remote:get', () => remoteInfo())
 ipcMain.handle('remote:set', async (_e, enabled: boolean) => {
   remote.enabled = enabled
-  try { writeFileSync(REMOTE_FILE, JSON.stringify(remote, null, 2)) } catch {}
+  saveRemote()
   await applyRemote()
   return remoteInfo()
+})
+ipcMain.handle('remote:network', async (_e, on: boolean) => {
+  remote.network = !!on
+  saveRemote()
+  await applyRemote()
+  return remoteInfo()
+})
+// Odpre povezavo v Chromu na USB tablici (samo naprava s seznama, samo povezava te aplikacije)
+ipcMain.handle('remote:openUsb', async (_e, serial: string) => {
+  if (!usb.status().devices.some(d => d.serial === serial && d.state === 'ready')) return 'tablet not linked'
+  return usb.openOnDevice(serial, remoteInfo().usbUrl)
 })
 
 // ── Window ────────────────────────────────────────────────────────────────────
@@ -309,7 +334,7 @@ app.whenReady().then(() => {
 
 // One window: closing it quits (the engine has no UI left to show its state)
 app.on('window-all-closed', () => app.quit())
-app.on('will-quit', () => { webServer.stop(); host.dispose() })
+app.on('will-quit', () => { usb.stop(); webServer.stop(); host.dispose() })
 // A paused clip (transport stopped) would stay paused in Resolume: give it its play direction
 // back before the process exits
 let clipsReleased = false

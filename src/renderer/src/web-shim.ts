@@ -176,6 +176,9 @@ if (!w.timeline) {
     onTransportCmd: on('transport:cmd'),
     getRemoteServer: async () => null,
     setRemoteServer: async () => null,
+    setRemoteNetwork: async () => null,
+    openOnUsbTablet: async () => 'not available in the browser',
+    onRemoteChanged: () => () => {},
 
     // Showfiles: written by the engine into its folder; opened from a picked file (a
     // browser has no file paths, so an opened showfile is saved as a new one)

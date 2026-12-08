@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { Show, CueEvent, ClipCue, EngineState } from '../shared/show'
 import type { ResolumeComposition } from '../shared/resolume'
 
-interface RemoteInfo { enabled: boolean; running: boolean; port: number; urls: string[]; error: string | null }
+interface RemoteInfo { enabled: boolean; running: boolean; port: number; urls: string[]; error: string | null; network: boolean; usbUrl: string; usb: unknown }
 
 // Identifies this UI in session / transport broadcasts (its own changes come back too)
 const clientId = `app-${Math.random().toString(36).slice(2, 10)}`
@@ -60,6 +60,9 @@ const api = {
   onTransportCmd: on<{ cmd: 'play' | 'stop' | 'locate'; frame: number; playing: boolean; from: string | null }>('transport:cmd'),
   getRemoteServer: (): Promise<RemoteInfo> => ipcRenderer.invoke('remote:get'),
   setRemoteServer: (enabled: boolean): Promise<RemoteInfo> => ipcRenderer.invoke('remote:set', enabled),
+  setRemoteNetwork: (on: boolean): Promise<RemoteInfo> => ipcRenderer.invoke('remote:network', on),
+  openOnUsbTablet: (serial: string): Promise<string | null> => ipcRenderer.invoke('remote:openUsb', serial),
+  onRemoteChanged: on<RemoteInfo>('remote:changed'),
 
   showfileOpen: (): Promise<{ data: any; path: string | null } | null> => ipcRenderer.invoke('showfile:open'),
   showfileSaveAs: (name: string): Promise<string | null> => ipcRenderer.invoke('showfile:saveAs', name),

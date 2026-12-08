@@ -177,9 +177,13 @@ export class WebServer {
   private server: http.Server | null = null
   constructor(private host: EngineHost, private staticDir: string) {}
 
-  get running() { return !!this.server?.listening }
+  // Naslov, na katerem posluša: '0.0.0.0' = omrežje (Wi-Fi, Ethernet) in USB, '127.0.0.1' = samo USB (adb reverse)
+  private boundTo: string | null = null
 
-  start(port: number, key: string): Promise<string | null> {
+  get running() { return !!this.server?.listening }
+  get address() { return this.running ? this.boundTo : null }
+
+  start(port: number, key: string, bind = '0.0.0.0'): Promise<string | null> {
     if (this.server) return Promise.resolve(null)
     const server = http.createServer(async (req, res) => {
       try {
@@ -194,7 +198,7 @@ export class WebServer {
         this.server = null
         resolve(e.code === 'EADDRINUSE' ? `port ${port} is in use` : String(e.message))
       })
-      server.listen(port, '0.0.0.0', () => { this.server = server; resolve(null) })
+      server.listen(port, bind, () => { this.server = server; this.boundTo = bind; resolve(null) })
     })
   }
 
@@ -202,6 +206,7 @@ export class WebServer {
     this.server?.closeAllConnections?.()
     this.server?.close()
     this.server = null
+    this.boundTo = null
   }
 
   private serveStatic(req: IncomingMessage, res: ServerResponse) {
