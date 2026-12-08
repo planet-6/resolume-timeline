@@ -18,7 +18,6 @@ const LAYOUTS: [string, string, string][] = [
 const ZOOMS: [string, string, string][] = [
   ['zoom-fit', 'Whole song', 'Zoom to the whole song (Z; with a selection: the selection)'],
   ['zoom-back', 'Back', 'Back to the previous zoom (X)'],
-  ['maximize', 'Maximize', 'Lanes over the whole window (`), again: full view'],
 ]
 
 // Ali ima ta naprava zaslon na dotik. Mac (app ali Chrome) ga nima: nastavitve za tablice
@@ -109,7 +108,7 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
             Keyboard shortcuts<span className="dropdown-key">?</span></button>}
           {/* Postavitve urejevalnika (F7): samo SETUP na računalniku */}
           {!SHOW_ONLY && !showMode && !TOUCH && (
-            <div className="view-menu-row layouts" title="Layouts: a ready arrangement of panels for a kind of work. ` maximizes the lanes.">
+            <div className="view-menu-row layouts" title="Layouts: a ready arrangement of panels for a kind of work.">
               <span>Layout</span>
               {LAYOUTS.map(([id, label, tip]) => (
                 <button key={id} className="seg-btn" title={tip} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent(LAYOUT_EVENT, { detail: id })) }}>{label}</button>
@@ -117,7 +116,7 @@ export function ViewMenu({ showMode, playing = false, className = 'btn ghost', l
             </div>
           )}
           {!SHOW_ONLY && !showMode && !TOUCH && (
-            <div className="view-menu-row layouts" title="Zoom and room: Z whole song, X back, ` maximize">
+            <div className="view-menu-row layouts" title="Zoom: Z whole song, X back">
               <span>Zoom</span>
               {ZOOMS.map(([id, label, tip]) => (
                 <button key={id} className="seg-btn" title={tip} onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent(LAYOUT_EVENT, { detail: id })) }}>{label}</button>

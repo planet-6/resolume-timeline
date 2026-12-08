@@ -30,7 +30,6 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['+  ·  -', 'Zoom in · out around the playhead'],
     ['⌥1  ⌥2  ⌥3  ·  ⌥0', 'Clips · Automation · Inspector panel · close the panel'],
     ['H  ·  ⌥H', 'Row height Auto / Fixed (toolbar) · Compact / Normal density'],
-    ['`', 'Maximize the lanes (SETUP) · again: full view'],
     ['⌘+  ·  ⌘-  ·  ⌘0', 'UI size bigger · smaller · Auto (the app window; a browser uses its own zoom)'],
     ['A  ·  hold A', 'Automation mode (toolbar): the layer\'s automation curve over its clips · peek while held'],
     ['U  ·  ⇧U', 'Open the lanes that have keyframes · close all lanes'],

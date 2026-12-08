@@ -400,7 +400,6 @@ export default function App() {
   const [setlistOpen, setSetlistOpen] = useState(false)   // Setlist (⌘L, F4)
   const closeSetlist = useCallback(() => setSetlistOpen(false), [])
   // Povečaj (F7, tipka `): v SETUP ostanejo samo glave, ravnilo, steze in tanek transport
-  const [maximized, setMaximized] = useState(false)
   useEffect(() => {
     const open = () => setShowKeys(true)
     window.addEventListener(SHORTCUTS_EVENT, open)
@@ -1677,10 +1676,6 @@ export default function App() {
         else rowKeysRef.current.setRowsAuto(!rowsAutoRef.current)   // H: Rows Auto / Fixed
         return
       }
-      // `: povečaj steze (samo SETUP; v SHOW mora biti vse vidno)
-      if ((e.code === 'Backquote' || e.key === '`') && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
-        e.preventDefault(); if (!showModeRef.current) setMaximized(m => !m); return
-      }
       // ⌥1 / ⌥2: zavihka desnega doka (CLIPS, AUTOMATION)
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.repeat && ['Digit0', 'Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
         e.preventDefault()
@@ -2016,10 +2011,8 @@ export default function App() {
   useEffect(() => {
     const onLayout = (e: Event) => {
       const name = (e as CustomEvent<string>).detail
-      setMaximized(false)
       if (name === 'zoom-fit') { zoomTo(null); return }
       if (name === 'zoom-back') { zoomKeysRef.current.zoomBack(); return }
-      if (name === 'maximize') { setMaximized(true); return }
       if (name === 'density-normal') { rowKeysRef.current.setRowsAuto(false); return }
       if (name === 'density-compact') { rowsAutoStore.set(false); rowKeysRef.current.setDensity('compact'); return }
       if (name === 'rows-auto' || name === 'rows-fixed') { rowsAutoStore.set(name === 'rows-auto'); return }
@@ -3358,7 +3351,7 @@ export default function App() {
   }), [settings.ltcA, settings.ltcB, ltcInput, clock.ltcActive, ltcUsedA, ltcUsedB])
   // Stolpec doka (F2c): vrstica zavihkov + panel, širok widths.dock, od desnega roba okna; zaprt dok
   // (samo trak 28 px) = 0, takrat je Health 360 in gumbi vrstice kartic 16 px od roba
-  const dockColumnW = rightPanel && !activeIsBreak && !maximized ? widths.dock : 0
+  const dockColumnW = rightPanel && !activeIsBreak ? widths.dock : 0
   // Odprt dok: zavihek, ki ga ta način pozna (SHOW ima samo Clips), in ne med odmorom
   const dockOpen = !!rightPanel && !activeIsBreak && (rightPanel === 'clips' || !showMode)
 
@@ -3453,7 +3446,7 @@ export default function App() {
 
   return (
     <MissingCues.Provider value={missing.cues}>
-    <div className={`app${showMode ? ' show-mode' : ''}${showMode && detached ? ' unlinked' : ''}${recordArmed && !showMode ? ' rec-armed' : ''}${maximized && !showMode ? ' maximized' : ''}`}
+    <div className={`app${showMode ? ' show-mode' : ''}${showMode && detached ? ' unlinked' : ''}${recordArmed && !showMode ? ' rec-armed' : ''}`}
       style={TOUCH ? undefined : { ['--headers-w' as any]: `${widths.headers}px` }}>
       {/* A panel that fails must not take App with it (App runs LTC, GO, STOP): each in its own boundary */}
       <PanelBoundary name="Rundown" resetKey={activeId}>
@@ -3508,10 +3501,6 @@ export default function App() {
         onReconnect={handleReconnect}
       />
       </PanelBoundary>
-      {maximized && !showMode && (
-        <button className="max-exit" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => setMaximized(false)}
-          title="Back to the full editor (`)">⤡ Full view <kbd>`</kbd></button>
-      )}
 
       {/* SETUP: napaka vhoda LTC in obnovljena seja sta v celici Health, SHOW: v vrstici zdravja (noben pas ne potisne slike) */}
 

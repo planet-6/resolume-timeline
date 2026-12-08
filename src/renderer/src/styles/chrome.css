@@ -1019,28 +1019,6 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .bottom-panel.docked .bp-row-action { height: auto; padding: 4px 8px 4px 100px; }
 .bottom-panel.docked .bp-clip { max-width: 160px; }
 
-/* ── Povečaj (F7, tipka `): steze skoraj čez cel zaslon, samo v SETUP ───── */
-.app.maximized .rundown, .app.maximized .overview-bar,
-.app.maximized .dock-rail, .app.maximized .dock-col, .app.maximized .main-area > .splitter { display: none; }
-/* Povečano: transport 30 px, samo ura, tipke, LTC in Health v eni vrstici */
-html:not(.touch) .app.maximized .transport-bar.tr-setup { height: 30px; }
-.app.maximized .tr-setup .tr-sub, .app.maximized .tr-setup .tr-ltc-row, .app.maximized .tr-setup .tr-remain,
-.app.maximized .tr-setup .tr-bpm, .app.maximized .tr-setup .tr-rec > * { display: none; }
-.app.maximized .tr-setup .tr-clock { padding-top: 0; justify-content: center; }
-.app.maximized .tr-setup .tr-tc { font-size: 18px; line-height: 22px; }
-.app.maximized .tr-setup .tr-ltc, .app.maximized .tr-setup .hc-main { padding-top: 0; justify-content: center; }
-.app.maximized .tr-setup .tr-keys { padding: 2px 16px; }
-.app.maximized .tr-setup .tr-keyblock, .app.maximized .tr-setup .tr-key { height: 26px; }
-.app.maximized .tr-setup .hc-main { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
-.app.maximized .tr-setup .hc-status { height: auto; margin-top: 0; }
-.app.maximized .tr-setup .tr-unlink { height: 26px; margin: 2px 16px 2px 24px; }
-/* Spodaj desno, v vrstici Info View: zgoraj desno je bil na mestu čipa Arena (klik bi ponovno povezal) */
-.max-exit {
-  position: fixed; bottom: 2px; right: 8px; z-index: 60; height: 22px; padding: 0 10px; border: none; cursor: pointer;
-  background: var(--bg-control); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.04em;
-}
-.max-exit:hover { background: var(--bg-hover); color: var(--text-hi); }
-.max-exit kbd { margin-left: 6px; color: var(--text-faint); font-family: var(--font-tc); }
 .view-menu-row.layouts { flex-wrap: wrap; }
 /* M in L vedno vidna (F8, kot v Live in Areni), izklopljena zatemnjena; + ostane na hoverju */
 .lane-toggle.dim { opacity: 0.5; }
