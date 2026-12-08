@@ -42,7 +42,7 @@ interface Props {
 
 // Alarmi, ki ustavijo show (rdeča celica); UNLINKED je stanje, ki ga je izbral operater (jantarno)
 const DANGER = new Set(['rec-error', 'offline', 'no-ltc'])
-const WARN = new Set(['ltc-not-here', 'missing-tracks', 'missing-clips', 'changed-clips', 'broken'])
+const WARN = new Set(['ltc-not-here', 'other-composition', 'missing-tracks', 'missing-clips', 'changed-clips', 'broken'])
 
 /** "3 LAYERS NOT IN ARENA" -> "3 layers not in Arena" (seznam v oknu je v stavčni obliki). */
 const sentence = (t: string) => (t.charAt(0) + t.slice(1).toLowerCase())

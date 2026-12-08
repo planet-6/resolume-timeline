@@ -32,7 +32,7 @@ import type { LaneStatusMap } from './laneStatus'
 import { decksOf, deckOfCue } from './decks'
 import { HealthCell, type HealthExtra, type HealthNote } from './components/HealthCell'
 import { alarmsOf, type ClockStatus } from './alarms'
-import { MissingCues, missingKey, missingOf } from './missing'
+import { MissingCues, foreignComposition, missingKey, missingOf, trackHasContent } from './missing'
 import { SHORTCUTS_EVENT, ShortcutSheet } from './components/ShortcutSheet'
 import { MidiSheet } from './components/MidiSheet'
 import { DockRail, DockTabBar } from './components/DockRail'
@@ -159,8 +159,10 @@ const shallowSame = (a: object, b: object) =>
 
 // Mirrors the Resolume layer list (and Arena layer groups) into the show, in Resolume's
 // order with each group track placed directly before its member layers. Tracks whose layer is
-// gone are kept (they hold cues/automation). Returns `show` unchanged when nothing differs, so
-// the periodic sync does not mark the show dirty.
+// gone are kept when they hold cues / automation, empty ones are dropped. Another composition
+// in Arena (none of the timeline's layers, missing.ts) adds nothing: its layers would land on
+// the timeline. Returns `show` unchanged when nothing differs, so the periodic sync does not
+// mark the show dirty.
 const FOLLOW_TC_KEY = 'resolume-timeline:followTc'
 // Follow TC was a per-machine setting before it was per showfile: it seeds the first one
 const LEGACY_FOLLOW_TC = (() => { try { return localStorage.getItem(FOLLOW_TC_KEY) === '1' } catch { return false } })()
@@ -173,7 +175,11 @@ const CONFIRM_MIN_MS = 400
 // shared/ltcFollow.ts, skupaj z enginom (vhod kartice), da se vhoda okna in kartice ne razideta
 
 function syncLayers(show: Show, comp: ResolumeComposition): Show {
-  const layers = (comp.layers ?? []).filter(Boolean)
+  // Druga kompozicija: nič se ne doda, steze ostanejo (offline, da scheduler ne pošilja)
+  const foreign = !!foreignComposition(show, comp)
+  const layers = foreign ? [] : (comp.layers ?? []).filter(Boolean)
+  // Kompozicija brez layerjev (Arena jo ravno nalaga): nobena steza ne odpade
+  const keepEmpty = foreign || !layers.length
   const shownDecks = decksOf(comp)
   const groups = (comp.layergroups ?? []).filter(Boolean)
   const groupOf = new Map<number, number>()   // layer id → group index in comp.layergroups
@@ -234,9 +240,11 @@ function syncLayers(show: Show, comp: ResolumeComposition): Show {
     const next = withTagColor({ ...existing, name, resolumeLayerIndex: li + 1, groupId, clips: clipsChanged ? clips : existing.clips }, tag)
     out.push(shallowSame(existing, next) ? existing : next)
   })
-  // Gone from Resolume: index 0 = offline, so the scheduler stops firing into a wrong layer/group
+  // Gone from Resolume: index 0 = offline, so the scheduler stops firing into a wrong layer/group.
+  // Prazna steza brez layerja v Areni odpade (npr. layer kompozicije, ki je bila odprta le za hip)
   const unmatched = show.tracks
     .filter(t => !matched.has(t.id) && !out.some(s => s.id === t.id))
+    .filter(t => keepEmpty || !(t.type === 'layer' || t.type === 'group') || trackHasContent(t))
     .map(t => t.type === 'layer' && (t as LayerTrack).resolumeLayerIndex !== 0
       ? { ...(t as LayerTrack), resolumeLayerIndex: 0, groupId: undefined }
       : t.type === 'group' && (t as GroupTrack).resolumeGroupIndex !== 0
@@ -3318,7 +3326,7 @@ export default function App() {
   const detached = !!engineState.detached
   const health = {
     ...clock, detached, active: showMode || engineState.playing || detached, resolumeConnected: engineState.resolumeConnected,
-    brokenLanes, missingClips: missing.clips, changedClips: missing.changed, missingTracks: missing.tracks, manual: manualLanes, arenaRec,
+    brokenLanes, missingClips: missing.clips, changedClips: missing.changed, missingTracks: missing.tracks, foreignComposition: missing.foreign, manual: manualLanes, arenaRec,
   }
   const alarms = alarmsOf(health)
 

@@ -21,12 +21,13 @@ export interface HealthInput extends ClockStatus {
   missingClips: string[]       // cues on an empty slot: "L1 Intro loop"
   changedClips: string[]       // cues whose slot holds another clip: "L1 Intro → Logo"
   missingTracks: string[]      // timeline layers / groups Arena doesn't have
+  foreignComposition: string | null   // Arena has another composition open (its name)
   manual: { id: string; name: string }[]   // automated parameters the operator took over in Resolume
   arenaRec: ArenaRecState
 }
 
 export type AlarmId = 'unlinked' | 'recording' | 'rec-armed' | 'rec-error' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
-  | 'missing-clips' | 'missing-tracks' | 'changed-clips'
+  | 'missing-clips' | 'missing-tracks' | 'changed-clips' | 'other-composition'
 
 export interface Alarm {
   id: AlarmId
@@ -49,6 +50,10 @@ export function alarmsOf(h: HealthInput): Alarm[] {
   if (h.active && h.ltcNotHere && !noLtc && !h.detached) out.push({ id: 'ltc-not-here', level: 'warn', title: 'TIMELINE NOT RUNNING', detail: h.ltcNotHere })
   if (h.manual.length) out.push({ id: 'manual', level: 'warn', title: `MANUAL · ${h.manual.length}`, detail: h.manual.map(m => m.name).join(', ') })
   const n = h.missingTracks.length, c = h.missingClips.length, b = h.brokenLanes.length
+  if (h.foreignComposition) out.push({
+    id: 'other-composition', level: 'warn', title: 'OTHER COMPOSITION IN ARENA',
+    detail: `Arena has "${h.foreignComposition}" open and none of this timeline's layers are in it: nothing is sent, no layers are added`,
+  })
   if (n) out.push({
     id: 'missing-tracks', level: 'warn', title: `${n} ${n === 1 ? 'LAYER' : 'LAYERS'} NOT IN ARENA`,
     detail: `${names(h.missingTracks)}: their clips and lanes send nothing`,
