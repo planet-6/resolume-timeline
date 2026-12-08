@@ -177,6 +177,7 @@ if (!w.timeline) {
     getRemoteServer: async () => null,
     setRemoteServer: async () => null,
     setRemoteNetwork: async () => null,
+    setUsbAutoOpen: async () => null,
     openOnUsbTablet: async () => 'not available in the browser',
     onRemoteChanged: () => () => {},
 

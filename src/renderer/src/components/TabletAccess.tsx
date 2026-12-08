@@ -11,6 +11,7 @@ export interface RemoteInfo {
   urls: string[]                                    // the first is the one to use (real network first)
   networks?: { name: string; virtual: boolean }[]   // per url: interface name, virtual (VM, Docker, VPN…)
   network?: boolean                                 // also on Wi-Fi / Ethernet (false: USB only)
+  usbAutoOpen?: boolean                             // a tablet plugged in opens the show view by itself
   usbUrl?: string                                   // http://localhost:<port>/?k=… (the tablet on a USB cable)
   usb?: { adb: boolean; devices: UsbDevice[] }      // tablets on USB (usb-tablet.ts)
 }
@@ -54,6 +55,10 @@ export function TabletPanel({ info, setInfo }: { info: RemoteInfo; setInfo: (i: 
     setBusy(true)
     try { setInfo(await api.setRemoteNetwork(!network)) } finally { setBusy(false) }
   }
+  const toggleAutoOpen = async () => {
+    setBusy(true)
+    try { setInfo(await api.setUsbAutoOpen(!autoOpen)) } finally { setBusy(false) }
+  }
   const [openErr, setOpenErr] = useState<string | null>(null)
   const openOn = async (serial: string) => {
     setOpenErr(null)
@@ -61,6 +66,7 @@ export function TabletPanel({ info, setInfo }: { info: RemoteInfo; setInfo: (i: 
     if (err) setOpenErr(err)
   }
   const network = info.network !== false
+  const autoOpen = info.usbAutoOpen !== false
   const usbDevices = info.usb?.devices ?? []
   const copy = (u: string) => {
     navigator.clipboard?.writeText(u).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) }, () => {})
@@ -83,7 +89,7 @@ export function TabletPanel({ info, setInfo }: { info: RemoteInfo; setInfo: (i: 
           {!info.usb?.adb ? (
             <p className="tablet-note">adb not found. Install Android platform tools (<span className="mono">brew install android-platform-tools</span>) to link a tablet on a USB cable.</p>
           ) : !usbDevices.length ? (
-            <p className="tablet-note dim">Connect an Android tablet with USB debugging on: it links by itself. Then open on the tablet:</p>
+            <p className="tablet-note dim">Connect an Android tablet with USB debugging on: it links by itself{autoOpen ? ' and opens the show view in Chrome' : ''}. The link on the tablet:</p>
           ) : usbDevices.map(d => (
             <div key={d.serial} className="tablet-usb">
               <span className={`rig-dot ${d.state === 'ready' ? 'ok' : d.state === 'linking' ? 'off' : 'bad'}`} />
@@ -95,6 +101,12 @@ export function TabletPanel({ info, setInfo }: { info: RemoteInfo; setInfo: (i: 
             </div>
           ))}
           {openErr && <p className="tablet-note danger">Could not open: {openErr}</p>}
+          {info.usb?.adb && <div className="tablet-sub">
+            <span>Open when plugged in</span>
+            <button className={`tablet-switch ${autoOpen ? 'on' : ''}`} onClick={toggleAutoOpen} disabled={busy} aria-pressed={autoOpen}
+              title={autoOpen ? 'Turn off: the tablet only links, Open on tablet opens the show view' : 'Turn on: a tablet plugged in opens the show view in Chrome by itself'}>
+              {autoOpen ? 'ON' : 'OFF'}</button>
+          </div>}
           {info.usb?.adb && info.usbUrl && (
             <button className="tablet-url mono" onClick={() => copy(info.usbUrl!)} title="Copy the link (it works only on a tablet on the USB cable)">{info.usbUrl}</button>
           )}

@@ -129,12 +129,13 @@ ipcMain.handle('audio:readFile', (_e, filePath: string) => loadAudioFile(filePat
 // key are kept in remote.json next to the session.
 // USB: a tablet with USB debugging gets `adb reverse` (usb-tablet.ts) and opens
 // http://localhost:<port>. network = false listens on 127.0.0.1 only: USB only, nothing on the LAN.
+// usbAutoOpen: a tablet plugged in opens the show view in Chrome by itself.
 
-interface RemoteSettings { enabled: boolean; port: number; key: string; network: boolean }
+interface RemoteSettings { enabled: boolean; port: number; key: string; network: boolean; usbAutoOpen: boolean }
 const REMOTE_FILE = join(appDataDir(), 'remote.json')
 const newKey = () => crypto.randomBytes(16).toString('hex')
 const remote: RemoteSettings = (() => {
-  const defaults = { enabled: false, port: 5180, key: newKey(), network: true }
+  const defaults = { enabled: false, port: 5180, key: newKey(), network: true, usbAutoOpen: true }
   let r = defaults
   try { r = { ...defaults, ...JSON.parse(readFileSync(REMOTE_FILE, 'utf8')) } } catch { /* first start */ }
   // A short or missing key (older settings, edited file) is replaced
@@ -154,7 +155,7 @@ function remoteInfo() {
   // urls[0] is the one to use (the QR code); the rest are other networks (virtual ones flagged)
   return { enabled: remote.enabled, running: webServer.running, port: remote.port, urls,
     networks: lan.map(a => ({ name: a.name, virtual: a.virtual })), error: remoteError,
-    network: remote.network, usbUrl: `http://localhost:${remote.port}/?k=${remote.key}`, usb: usb.status() }
+    network: remote.network, usbAutoOpen: remote.usbAutoOpen, usbUrl: `http://localhost:${remote.port}/?k=${remote.key}`, usb: usb.status() }
 }
 
 const sendRemoteInfo = () => { if (win && !win.isDestroyed()) win.webContents.send('remote:changed', remoteInfo()) }
@@ -166,6 +167,7 @@ async function applyRemote() {
   if (webServer.running && (!remote.enabled || webServer.address !== bind)) webServer.stop()
   if (remote.enabled && !webServer.running) remoteError = await webServer.start(remote.port, remote.key, bind)
   if (!remote.enabled) remoteError = null
+  usb.setAutoOpen(remote.usbAutoOpen ? `http://localhost:${remote.port}/?k=${remote.key}` : null)
   usb.setPorts(remote.enabled && webServer.running ? [remote.port] : [])
 }
 
@@ -252,6 +254,12 @@ ipcMain.handle('remote:set', async (_e, enabled: boolean) => {
 })
 ipcMain.handle('remote:network', async (_e, on: boolean) => {
   remote.network = !!on
+  saveRemote()
+  await applyRemote()
+  return remoteInfo()
+})
+ipcMain.handle('remote:usbAutoOpen', async (_e, on: boolean) => {
+  remote.usbAutoOpen = !!on
   saveRemote()
   await applyRemote()
   return remoteInfo()

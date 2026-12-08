@@ -23,6 +23,7 @@ export function timelineBridge(): Plugin {
     if (usb) {
       const port = server.config?.server?.port ?? 5174
       usb.onChange(s => console.log('[usb]', s.adb ? s.devices.map(d => `${d.model}: ${d.state}${d.error ? ` (${d.error})` : ''}`).join(', ') || 'no device' : 'adb not found'))
+      usb.setAutoOpen(`http://localhost:${port}/`)
       usb.setPorts([port])
     }
     server.httpServer?.on('close', () => { usb?.stop(); host.dispose() })

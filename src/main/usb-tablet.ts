@@ -20,6 +20,11 @@ export interface UsbStatus {
   devices: UsbDevice[]
 }
 
+// Chrome odpre povezavo z istim application_id v zavihku, ki ga je že odprl: ob vsakem priklopu
+// se stran osveži v istem zavihku, novi zavihki se ne kopičijo
+const CHROME_APP_ID = 'resolume-timeline'
+const KEYCODE_WAKEUP = '224'
+
 const CHECK_MS = 5000          // reverse --list per device: the link can vanish without a device event
 const RESTART_MS = 3000        // track-devices ended (adb server restarted / killed): start again
 
@@ -52,6 +57,9 @@ export class UsbTablets {
   private ports: number[] = []
   private running = false
   private listeners = new Set<(s: UsbStatus) => void>()
+  private autoOpenUrl: string | null = null
+  // Naprave, ki jim je stran že odprta: znova šele po izklopu kabla (ne ob ponovnem zagonu adb)
+  private opened = new Set<string>()
 
   status(): UsbStatus {
     return { adb: !!this.adb, devices: [...this.devices.values()].map(d => ({ ...d })) }
@@ -91,11 +99,19 @@ export class UsbTablets {
     if (this.devices.size) { this.devices.clear(); this.emit() }
   }
 
-  /** Odpre povezavo v Chromu na tablici (gumb v plošči Tablet). */
+  /** Ob priklopu (prva povezava naprave) samodejno odpri to stran na tablici; null = ne. */
+  setAutoOpen(url: string | null) {
+    this.autoOpenUrl = url
+  }
+
+  /** Odpre povezavo v Chromu na tablici (gumb v plošči Tablet in samodejno ob priklopu).
+   *  Zbudi zaslon (ne odklene), stran pride v isti zavihek kot prejšnjič. */
   async openOnDevice(serial: string, url: string): Promise<string | null> {
     if (!this.adb) return 'adb not found'
     try {
-      await run(this.adb, ['-s', serial, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url, 'com.android.chrome'])
+      await run(this.adb, ['-s', serial, 'shell', 'input', 'keyevent', KEYCODE_WAKEUP]).catch(() => {})
+      await run(this.adb, ['-s', serial, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url,
+        '--es', 'com.android.browser.application_id', CHROME_APP_ID, 'com.android.chrome'])
       return null
     } catch (e) { return (e as Error).message }
   }
@@ -144,6 +160,8 @@ export class UsbTablets {
       const parts = line.trim().split(/\s+/)
       if (parts.length < 2 || !parts[0]) continue
       const [serial, adbState] = parts
+      // Samo naprave na kablu (usb:…): brezžični adb (ip:port) in emulator ne dobita povezave s ključem
+      if (!parts.some(p => p.startsWith('usb:'))) continue
       seen.add(serial)
       const model = (parts.find(p => p.startsWith('model:'))?.slice(6) ?? serial).replace(/_/g, ' ')
       const prev = this.devices.get(serial)
@@ -157,6 +175,7 @@ export class UsbTablets {
       }
     }
     for (const s of [...this.devices.keys()]) if (!seen.has(s)) this.devices.delete(s)
+    for (const s of [...this.opened]) if (!seen.has(s)) this.opened.delete(s)   // izklopljena: ob priklopu znova
     this.emit()
   }
 
@@ -167,6 +186,10 @@ export class UsbTablets {
       try { await run(this.adb, ['-s', serial, 'reverse', `tcp:${p}`, `tcp:${p}`]) } catch (e) { error = (e as Error).message }
     }
     this.set(serial, error ? { state: 'error', error } : { state: 'ready', error: undefined })
+    if (!error && this.autoOpenUrl && !this.opened.has(serial) && this.devices.has(serial)) {
+      this.opened.add(serial)
+      this.openOnDevice(serial, this.autoOpenUrl)
+    }
   }
 
   // Preslikava lahko izgine brez dogodka (npr. `adb reverse --remove-all` od drugje)
