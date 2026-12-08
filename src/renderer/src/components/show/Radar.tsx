@@ -37,8 +37,8 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
     return { label, pct: (BEHIND + (k / steps) * (1 - BEHIND)) * 100 }
   })
   const gone = useContext(MissingCues)
-  const view = useRef({ model, tempo, fps, span, labels, fixedFrame, title, gone, weights, dirty: true })
-  view.current = { model, tempo, fps, span: span / (1 - BEHIND), labels, fixedFrame, title, gone, weights, dirty: true }
+  const view = useRef({ model, tempo, fps, span, labels, fixedFrame, title, gone, weights, rowMin: 0, dirty: true })
+  view.current = { model, tempo, fps, span: span / (1 - BEHIND), labels, fixedFrame, title, gone, weights, rowMin: view.current.rowMin, dirty: true }
 
   useEffect(() => {
     const canvas = canvasRef.current!
@@ -56,6 +56,8 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
       // Between engine frames the radar glides (smooth): it moves at the display's rate
       const f = v.fixedFrame ?? frameStore.smooth()
       if (!v.dirty && f === lastF) return
+      // Najmanjša višina vrstice iz CSS (@property: izračunani px), ob vsaki spremembi pogleda
+      if (v.dirty) v.rowMin = parseFloat(getComputedStyle(canvas).getPropertyValue('--sv-row-min')) || 0
       v.dirty = false; lastF = f
       const ctx = canvas.getContext('2d')
       if (!ctx || !w || !h) return
@@ -78,7 +80,26 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
   )
 }
 
-type View = { model: ShowModel; tempo: Tempo | null; fps: number; span: number; labels: boolean; title?: string; gone: ReadonlySet<string>; weights?: number[] }
+type View = { model: ShowModel; tempo: Tempo | null; fps: number; span: number; labels: boolean; title?: string; gone: ReadonlySet<string>; weights?: number[]; rowMin: number }
+
+/** Višine vrstic kot flexbox (flex-basis 0, flex-grow = teža, min-height = min): vrstica, ki bi bila
+ *  nižja od min, dobi min, ostanek se razdeli po teži med druge. Ko min ne gre vse, vrstice
+ *  segajo čez dno (kot celice LAYER · NOW, ki jih stolpec odreže). */
+export function rowHeights(total: number, weights: number[], min: number): number[] {
+  const hs = weights.map(() => 0)
+  const frozen = weights.map(() => false)
+  for (;;) {
+    let free = total, wSum = 0
+    weights.forEach((w, i) => { if (frozen[i]) free -= min; else wSum += w })
+    let again = false
+    weights.forEach((w, i) => {
+      if (frozen[i]) { hs[i] = min; return }
+      hs[i] = wSum > 0 ? Math.max(0, free) * w / wSum : 0
+      if (hs[i] < min) { frozen[i] = true; again = true }
+    })
+    if (!again) return hs
+  }
+}
 
 function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number, v: View) {
   const { model, tempo, fps, span } = v
@@ -95,11 +116,11 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
     ctx.textAlign = 'left'
     return
   }
-  // Vrstice po teži (kot flex-grow celic LAYER · NOW: prostor brez rež 1 px razdeljen po teži)
+  // Vrstice po teži, kot celice LAYER · NOW (flex-grow in min-height --sv-row-min)
   const ws = v.weights && v.weights.length === n ? v.weights : model.layers.map(() => 1)
-  const wSum = ws.reduce((a, b) => a + b, 0)
-  const ys: number[] = [], hs: number[] = []
-  for (let i = 0, y = 0; i < n; i++) { const hh = (H - (n - 1)) * ws[i] / wSum; ys.push(y); hs.push(hh); y += hh + 1 }
+  const hs = rowHeights(H - (n - 1), ws, v.rowMin)
+  const ys: number[] = []
+  for (let i = 0, y = 0; i < n; i++) { ys.push(y); y += hs[i] + 1 }
   const rowY = (i: number) => ys[i]
 
   for (let i = 0; i < n; i++) { ctx.fillStyle = T.lane; ctx.fillRect(0, rowY(i), W, hs[i]) }
