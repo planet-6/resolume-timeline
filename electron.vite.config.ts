@@ -9,6 +9,8 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()]
   },
   renderer: {
-    plugins: [react()]
+    plugins: [react()],
+    // Tablica prenese okno prek Wi-Fi: minificirano 546 KB namesto 970 KB (gzip 181 KB, web-server)
+    build: { minify: 'esbuild' }
   }
 })
