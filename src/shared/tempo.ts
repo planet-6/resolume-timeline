@@ -152,3 +152,38 @@ export function normalizeTempoMap(points: TempoPoint[], toFrames: (smpte: string
   if (last.ramp) sorted[sorted.length - 1] = { time: last.time, bpm: last.bpm }
   return { bpm: sorted[0].bpm, tempoMap: sorted.length > 1 ? sorted : undefined }
 }
+
+// ── Kopiranje sprememb tempa s časovno izbiro (⌘C / ⌘D / ⌘V, ko je steza tempa odprta) ───────
+
+/** Spremembe tempa v izbiri [a, b): tempo na začetku (df 0) in točke znotraj. null = v izbiri ni
+ *  nobene spremembe (konstanten tempo se ne kopira, prilepljen bi samo dodal točke). */
+export interface TempoClip { len: number; pts: { df: number; bpm: number; ramp?: true }[] }
+
+export function copyTempo(m: TempoMap, a: number, b: number): TempoClip | null {
+  if (!(b > a)) return null
+  const inside = m.segs.filter(s => s.f0 > a && s.f0 < b)
+  if (!inside.length) return null
+  const s0 = m.segs[segAtFrame(m, a)]
+  const round = (v: number) => Math.round(v * 100) / 100
+  return {
+    len: b - a,
+    pts: [{ df: 0, bpm: round(tempoAt(m, a)), ...(s0.k !== 0 ? { ramp: true as const } : {}) },
+      ...inside.map(s => ({ df: s.f0 - a, bpm: round(s.bpm0), ...(s.k !== 0 ? { ramp: true as const } : {}) }))],
+  }
+}
+
+/** Točke mape po lepljenju na `at`: obstoječe v [at, at + len] gredo ven, vstavijo se kopirane, na
+ *  koncu pa točka s tempom, ki je bil tam prej (tempo za prilepljenim ostane, kot je bil). Vrne
+ *  točke v sličicah; klicatelj jih pretvori v čas in normalizira (normalizeTempoMap). */
+export function pasteTempo(points: { frame: number; bpm: number; ramp?: boolean }[], m: TempoMap, clip: TempoClip, at: number):
+  { frame: number; bpm: number; ramp?: true }[] {
+  const end = at + clip.len
+  const sEnd = m.segs[segAtFrame(m, end)]
+  const endPt = { frame: end, bpm: Math.round(tempoAt(m, end) * 100) / 100, ...(sEnd.k !== 0 ? { ramp: true as const } : {}) }
+  const keep = points.filter(p => p.frame < at || p.frame > end)
+    .map(p => ({ frame: p.frame, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) }))
+  const pasted = clip.pts.map(p => ({ frame: at + p.df, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) }))
+  const hasEnd = points.some(p => p.frame === end) ? [points.find(p => p.frame === end)!] : []
+  return [...keep, ...pasted, ...(hasEnd.length ? hasEnd.map(p => ({ frame: p.frame, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) })) : [endPt])]
+    .sort((x, y) => x.frame - y.frame)
+}

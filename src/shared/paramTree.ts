@@ -24,6 +24,25 @@ export interface ParamInfo {
   value: unknown       // current real value
   suffix?: string      // display unit from Resolume's view, e.g. " %", " °"
   multiplier?: number  // display = real × multiplier (opacity 0..1 shown as 0..100 %)
+  step?: number        // Arenin korak v prikazanih enotah (view.step: 1 = cela števila)
+}
+
+/** Barvni parameter (ParamColor): samo za prikaz v panelu parametrov, ni avtomatizacije. */
+export interface ColorParam {
+  color: true
+  ref: ParamRef
+  group: string
+  name: string
+  id: number
+  value: string        // "#rrggbbaa"
+}
+
+// Enote, ki jih Arena pokaže, JSON pa jih nima v "view" (glasnost v dB, čas prehoda v sekundah)
+function unitFallback(path: RefSegment[]): string | undefined {
+  const last = path[path.length - 1], prev = path[path.length - 2]
+  if (last === 'volume' && path[0] === 'audio' && path.length === 2) return ' dB'
+  if (last === 'duration' && prev === 'transition') return ' s'
+  return undefined
 }
 
 /** A clip's own video opacity (clip fades, opacity templates). */
@@ -55,13 +74,28 @@ function effectLabel(name: string, instance: number, displayName?: string) {
 
 /** Every automatable parameter under a layer or clip JSON, in Resolume's order. */
 export function listParams(root: any, scope: ParamRef['scope'], clipId?: number): ParamInfo[] {
-  const out: ParamInfo[] = []
+  return walkParams(root, scope, clipId, false) as ParamInfo[]
+}
+
+/** Kot listParams, z barvnimi parametri (ParamColor) na njihovem mestu: panel parametrov jih
+ *  pokaže kot barvno ploščico. */
+export function listPanelParams(root: any, scope: ParamRef['scope'], clipId?: number): (ParamInfo | ColorParam)[] {
+  return walkParams(root, scope, clipId, true)
+}
+
+function walkParams(root: any, scope: ParamRef['scope'], clipId: number | undefined, colors: boolean): (ParamInfo | ColorParam)[] {
+  const out: (ParamInfo | ColorParam)[] = []
   const prefix = scope === 'clip' ? 'Clip · ' : scope === 'group' ? 'Group · ' : ''
   const top = scope === 'clip' ? 'Clip' : scope === 'group' ? 'Group' : 'Layer'
 
   const visit = (node: any, path: RefSegment[], group: string, key: string) => {
     if (!node || typeof node !== 'object') return
     if (typeof node.valuetype === 'string') {
+      if (colors && node.valuetype === 'ParamColor' && typeof node.id === 'number' && typeof node.value === 'string') {
+        const name = title(key)
+        out.push({ color: true, ref: { scope, clipId, path, label: group === top ? name : `${group.replace(prefix, '')} › ${name}` }, group, name, id: node.id, value: node.value })
+        return
+      }
       if (!AUTOMATABLE.has(node.valuetype) || typeof node.id !== 'number') return
       if (node.valuetype === 'ParamRange' && (typeof node.min !== 'number' || typeof node.max !== 'number')) return
       const name = title(key)
@@ -69,8 +103,9 @@ export function listParams(root: any, scope: ParamRef['scope'], clipId?: number)
         ref: { scope, clipId, path, label: group === top ? name : `${group.replace(prefix, '')} › ${name}` },
         group, name, kind: kindOf(node.valuetype), id: node.id, valuetype: node.valuetype,
         min: node.min, max: node.max, options: Array.isArray(node.options) ? node.options.map(String) : undefined,
-        value: node.value, suffix: node.view?.suffix || undefined,
+        value: node.value, suffix: node.view?.suffix || unitFallback(path),
         multiplier: typeof node.view?.multiplier === 'number' && node.view.multiplier !== 1 ? node.view.multiplier : undefined,
+        step: typeof node.view?.step === 'number' && node.view.step > 0 ? node.view.step : undefined,
       })
       return
     }
@@ -151,18 +186,25 @@ export function normalize(info: Pick<ParamInfo, 'kind' | 'min' | 'max' | 'option
 /** Human-readable real value for a normalized lane value. */
 export function formatValue(
   kind: LaneKind, v: number,
-  range: { min?: number; max?: number; options?: string[]; suffix?: string; multiplier?: number },
+  range: { min?: number; max?: number; options?: string[]; suffix?: string; multiplier?: number; step?: number },
   option?: string, suffix?: string,
 ): string {
   const real = toRestValue(kind, v, range, option)
   if (typeof real === 'boolean') return real ? 'On' : 'Off'
-  if (typeof real === 'string') return real || '—'
+  if (typeof real === 'string') return real || '\u2014'
   // Resolume's own display rule: value × multiplier with its suffix (" %", " °")
   const m = range.multiplier ?? 1
   const shown = real * m
-  const span = Math.abs((range.max ?? 1) - (range.min ?? 0)) * m
   const unit = (suffix ?? range.suffix ?? '').trim()
-  return `${shown.toFixed(span > 10 ? 0 : span > 1 ? 2 : 3)}${unit ? ` ${unit}` : ''}`
+  return `${shown.toFixed(displayDecimals(range, unit))}${unit ? ` ${unit}` : ''}`
+}
+
+/** Decimalna mesta prikaza: Arenin korak (1 = cela števila), dB na desetinko, sicer po razponu. */
+export function displayDecimals(range: { min?: number; max?: number; multiplier?: number; step?: number }, unit = ''): number {
+  if (range.step !== undefined && range.step >= 1) return 0
+  if (unit === 'dB') return 1
+  const span = Math.abs((range.max ?? 1) - (range.min ?? 0)) * (range.multiplier ?? 1)
+  return span > 10 ? 0 : span > 1 ? 2 : 3
 }
 
 /** OSC address hint for display / copy (not used for sending). See module comment. */

@@ -27,7 +27,8 @@ let win: BrowserWindow | null = null
 
 host.addSink((channel, payload) => {
   // The main window and the mini show window both show the engine
-  for (const w of [win, miniWindow()]) {
+  // Mini okno kompozicije ne uporablja (F2: 1 MB kopija vsaki 2 s manj)
+  for (const w of channel === 'resolume:compositionUpdate' || channel === 'ltc:native' ? [win] : [win, miniWindow()]) {
     if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) {
       try { w.webContents.send(channel, payload) } catch {}
     }
@@ -42,7 +43,7 @@ const ENGINE_CHANNELS: Record<string, string> = {
   'remote:command': 'remoteCommand',
   'show:loadDirect': 'loadShowDirect', 'show:select': 'selectShow', 'show:getCurrent': 'getCurrentShow',
   'session:get': 'sessionGet', 'session:set': 'sessionSet',
-  'showfile:write': 'showfileWrite', 'showfile:defaultPath': 'showfileDefaultPath', 'showfile:rename': 'showfileRename',
+  'engine:loadShowDelta': 'loadShowDelta', 'ltc:nativeInputs': 'ltcNativeInputs', 'audio:stat': 'audioFileStat', 'ltc:nativeStart': 'ltcNativeStart', 'ltc:nativeSet': 'ltcNativeSet', 'ltc:nativeStop': 'ltcNativeStop', 'showfile:write': 'showfileWrite', 'showfile:writeSession': 'showfileWriteSession', 'showfile:defaultPath': 'showfileDefaultPath', 'showfile:rename': 'showfileRename',
   'resolume:getComposition': 'getComposition', 'resolume:getThumbnail': 'getThumbnail',
   'resolume:getLayerRaw': 'getLayerRaw', 'resolume:getGroupRaw': 'getGroupRaw',
   'resolume:getClipById': 'getClipById', 'resolume:getClipRaw': 'getClipRaw',
@@ -178,7 +179,8 @@ ipcMain.on('menu:native', (e, action: string) => {
 })
 
 // The app menu: the standard ones, and View › Mini Window (an option beside the main window,
-// which always stays open). No zoom items: VIEW › Scale is the page zoom. Reload and DevTools only
+// which always stays open). UI size (F2d): Bigger / Smaller / Auto send menu:cmd, the window
+// sets its own zoom (VIEW › UI size; the page handles the keys first). Reload and DevTools only
 // in development: a reload mid-show drops the LTC decoder and the audio track.
 function buildMenu() {
   const mac = process.platform === 'darwin'
@@ -214,6 +216,10 @@ function buildMenu() {
       label: 'View',
       submenu: [
         { label: 'Mini Window', type: 'checkbox' as const, checked: miniState().open, accelerator: 'Shift+CmdOrCtrl+M', click: () => toggleMini() },
+        { type: 'separator' as const },
+        { label: 'Bigger UI', accelerator: 'CmdOrCtrl+Plus', click: menuCmd('ui-bigger') },
+        { label: 'Smaller UI', accelerator: 'CmdOrCtrl+-', click: menuCmd('ui-smaller') },
+        { label: 'UI Size Auto', accelerator: 'CmdOrCtrl+0', click: menuCmd('ui-auto') },
         { type: 'separator' as const },
         ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }, { type: 'separator' as const }]),
         { role: 'togglefullscreen' as const },

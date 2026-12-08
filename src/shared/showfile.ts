@@ -36,6 +36,22 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   deckReturn: true, followTc: false,
 }
 
+/** Nastavitve iz datoteke ali seje, dopolnjene s privzetimi (F5: manjkajoč ltcA / ltcB je sesul
+ *  celo okno). Isti objekt, ko nič ne manjka, da se memo ne podre. */
+export function completeSettings(s: Partial<ProjectSettings> | null | undefined): ProjectSettings | null {
+  if (!s) return null
+  const d = DEFAULT_SETTINGS
+  const ok = s.resolume && s.ltcA && s.ltcB && s.audioOut && typeof s.deckReturn === 'boolean' && typeof s.followTc === 'boolean'
+  if (ok) return s as ProjectSettings
+  return {
+    ...d, ...s,
+    resolume: { ...d.resolume, ...(s.resolume ?? {}) },
+    ltcA: { ...d.ltcA, ...(s.ltcA ?? {}) }, ltcB: { ...d.ltcB, ...(s.ltcB ?? {}) },
+    audioOut: { ...d.audioOut, ...(s.audioOut ?? {}) },
+    deckReturn: s.deckReturn ?? d.deckReturn, followTc: s.followTc ?? d.followTc,
+  }
+}
+
 /** Settings of an older showfile: what its timeline had (they were stored per timeline). */
 export function settingsFromShow(show: Show | null | undefined, followTc = false): ProjectSettings {
   if (!show) return { ...DEFAULT_SETTINGS, followTc }
@@ -90,9 +106,105 @@ export function showfileData(meta: ShowfileMeta, name: string, rundown: RundownE
   }
 }
 
-/** What counts as a change to the showfile (the active timeline and save time don't). */
+/** What counts as a change to the showfile (the active timeline and save time don't).
+ *  Zgoščena vrednost vsebine (F2, 7. 12. 2026): prej JSON celotnega rundowna ob vsakem urejanju
+ *  (gost show 4,9 MB, 6-14 ms). Zdaj ima vsak objekt svojo vrednost, predpomnjeno po identiteti
+ *  (urejanje naredi nove objekte samo za spremenjene dele), zato se izračuna samo spremenjeno. */
 export function showfileKey(name: string, rundown: RundownEntry[], settings?: ProjectSettings): string {
-  return JSON.stringify([name, rundown.map(clean), settings ?? null])
+  let h = mix(hashStr(name), rundown.length)
+  for (const e of rundown) h = mix(h, e.type === 'show' ? hashShowEntry(e as unknown as Record<string, unknown>) : hashOf(e))
+  h = mix(h, settings ? hashOf(settings) : 0)
+  return `${rundown.length}:${(h >>> 0).toString(36)}:${(hashOf(rundown.map(e => e.id)) >>> 0).toString(36)}`
+}
+
+/** Zgoščena vrednost vsega (tudi pogleda: odprte steze), za kopijo za obnovitev. */
+export const rundownViewKey = (rundown: RundownEntry[]): string => (hashOf(rundown) >>> 0).toString(36)
+
+// ── Zgoščena vrednost vsebine (kot JSON.stringify: ključi z undefined ne štejejo) ─────────────
+
+const SHOW_ENTRY_SKIP = new Set(['filePath', 'dirty', 'show'])   // kot clean(): stanje datoteke ni vsebina
+// Pogled, ne vsebina (F2d): odprte / zaprte steze layerja, zložena skupina in vidnost stez se
+// shranijo s showfileom, a sami ne pomenijo neshranjenih sprememb (Unsaved). Format je isti.
+// F3b: aLane = krivulja, ki jo način A riše čez vrstico (izbira v glavi layerja).
+const TRACK_VIEW_SKIP = new Set(['expanded', 'collapsed', 'aLane', 'automations'])
+const LANE_VIEW_SKIP = new Set(['visible'])
+const contentCache = new WeakMap<object, number>()
+const SHOW_SKIP = new Set(['tracks'])
+function hashShowEntry(e: Record<string, unknown>): number {
+  let h = hashObj(e, SHOW_ENTRY_SKIP)
+  const sh = e.show as Record<string, unknown> | undefined
+  if (sh && typeof sh === 'object') {
+    h = mix(mix(h, hashStr('show')), cachedContent(sh, () => {
+      let sx = hashObj(sh, SHOW_SKIP)
+      if (Array.isArray(sh.tracks)) sx = mix(mix(sx, hashStr('tracks')), hashTracksContent(sh.tracks))
+      return sx
+    }))
+  }
+  return h
+}
+function hashTracksContent(tracks: unknown[]): number {
+  let h = mix(0x3d4d51cb, tracks.length)
+  for (const t of tracks) h = mix(h, cachedContent(t, () => {
+    const o = t as Record<string, unknown>
+    let th = hashObj(o, TRACK_VIEW_SKIP)
+    const autos = o.automations
+    if (Array.isArray(autos)) {
+      let ah = mix(0x3d4d51cb, autos.length)
+      for (const a of autos) ah = mix(ah, cachedContent(a, () => hashObj(a as Record<string, unknown>, LANE_VIEW_SKIP)))
+      th = mix(mix(th, hashStr('automations')), ah)
+    }
+    return th
+  }))
+  return h
+}
+function cachedContent(v: unknown, fn: () => number): number {
+  if (!v || typeof v !== 'object') return hashOf(v)
+  const hit = contentCache.get(v)
+  if (hit !== undefined) return hit
+  const h = fn()
+  contentCache.set(v, h)
+  return h
+}
+const hashCache = new WeakMap<object, number>()
+
+const mix = (h: number, v: number) => {
+  h = Math.imul(h ^ v, 0x5bd1e995)
+  return (h ^ (h >>> 15)) | 0
+}
+function hashStr(s: string): number {
+  let h = 0x811c9dc5 ^ s.length
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193)
+  return h | 0
+}
+function hashOf(v: unknown): number {
+  if (v === null) return 0x1234567
+  switch (typeof v) {
+    case 'string': return hashStr(v)
+    case 'number': return hashStr(String(v)) ^ 0x2a
+    case 'boolean': return v ? 0x7f1 : 0x7f0
+    case 'object': {
+      const hit = hashCache.get(v as object)
+      if (hit !== undefined) return hit
+      const h = Array.isArray(v) ? hashArr(v) : hashObj(v as Record<string, unknown>)
+      hashCache.set(v as object, h)
+      return h
+    }
+    default: return 0x55   // undefined, funkcije (JSON jih izpusti)
+  }
+}
+function hashArr(a: unknown[]): number {
+  let h = mix(0x3d4d51cb, a.length)
+  for (const x of a) h = mix(h, hashOf(x))
+  return h
+}
+function hashObj(o: Record<string, unknown>, skip?: Set<string>): number {
+  let h = 0x6c8e9cf5
+  for (const k of Object.keys(o)) {
+    const v = o[k]
+    if (v === undefined || typeof v === 'function' || skip?.has(k)) continue
+    h = mix(mix(h, hashStr(k)), hashOf(v))
+  }
+  return h
 }
 
 export function isShowfile(d: any): d is ShowfileData {

@@ -7,10 +7,10 @@ export class Transport {
   private startFrame = 0
   frame = 0
   private ltcFrame: number | null = null
-  private ltcAt = 0          // performance.now() when ltcFrame arrived
+  private ltcAt = 0          // performance.now() when ltcFrame arrived (or was captured, native input)
   freewheelFrames = 5        // keep running this many frames past the last LTC frame
-  // LTC time never runs back a frame or two: an LTC frame that arrives late (the decoder runs on
-  // the renderer's main thread) would else read as a jump back and recall everything mid-show
+  // LTC time never runs back a frame or two: an LTC frame that arrives late (the window's decoder
+  // posts to the renderer's main thread) would else read as a jump back and recall everything mid-show
   private ltcShown = -Infinity
   private ltcShownExact = -Infinity
 
@@ -36,12 +36,15 @@ export class Transport {
     if (this.playing) this.play(frame)
   }
 
-  // Called by LTC decoder every incoming frame
-  setLtcFrame(frame: number) {
+  // Called by LTC decoder every incoming frame. `at` = kdaj je bila sličica zajeta (performance.now()
+  // tega procesa; vhod kartice, F5c): sličica, ki pride pozno (zanka zasedena), se tako ne zamakne.
+  // Brez njega (vhod okna) velja čas prihoda.
+  setLtcFrame(frame: number, at?: number) {
     if (!Number.isFinite(frame)) return
     if (this.ltcFrame === null) { this.ltcShown = -Infinity; this.ltcShownExact = -Infinity }
+    const now = performance.now()
     this.ltcFrame = frame
-    this.ltcAt = performance.now()
+    this.ltcAt = at !== undefined && Number.isFinite(at) && at <= now ? at : now
     this.playing = true
   }
 

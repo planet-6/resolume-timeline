@@ -15,10 +15,10 @@ import { dirname, join } from 'node:path'
 // ── Load the worklet source ──────────────────────────────────────────────────
 
 const here = dirname(fileURLToPath(import.meta.url))
-const DECODER_TS = join(here, '..', 'src', 'renderer', 'src', 'ltc-decoder.ts')
+const DECODER_TS = join(here, '..', 'src', 'shared', 'ltcWorklet.ts')
 const tsSrc = readFileSync(DECODER_TS, 'utf8')
-const match = tsSrc.match(/const WORKLET_CODE = `([\s\S]*?)`\s*\n/)
-if (!match) throw new Error('WORKLET_CODE template literal not found in ltc-decoder.ts')
+const match = tsSrc.match(/export const LTC_WORKLET_CODE = `([\s\S]*?)`\s*\n/)
+if (!match) throw new Error('LTC_WORKLET_CODE template literal not found in shared/ltcWorklet.ts')
 // Evaluate as a template literal so escapes resolve exactly as in the real bundle
 const WORKLET_CODE = new Function('return `' + match[1] + '`')()
 
@@ -208,9 +208,21 @@ const LOCK_FRAMES = 2
 
 function evaluate(c) {
   const { x, segs, fmt } = buildSignal(c)
-  const msgs = runDecoder(x, c.sr, c.cfgFps ?? fmt.nom)
+  const all = runDecoder(x, c.sr, c.cfgFps ?? fmt.nom)
+  const msgs = all.filter(m => !m.lost)
   const frameSamples = c.sr / fmt.rate
   const errors = []
+  // Izguba signala (worklet, 400 ms): nikoli med signalom, enkrat v vsaki daljši vrzeli
+  const lost = all.filter(m => m.lost), LOST = 0.4 * c.sr
+  segs.forEach((s, si) => {
+    const inSeg = lost.filter(m => m.at > s.start + frameSamples * 3 && m.at <= s.end)
+    if (inSeg.length) errors.push(`seg${si + 1}: false signal loss during the signal`)
+    const gapEnd = segs[si + 1]?.start ?? x.length
+    if (c.expectNone || !s.frames.length || gapEnd - s.end < LOST + frameSamples * 2 + 256) return
+    const inGap = lost.filter(m => m.at > s.end && m.at <= gapEnd)
+    if (inGap.length !== 1) errors.push(`seg${si + 1}: ${inGap.length} loss message(s) in the gap after it, expected 1`)
+    else if (inGap[0].at - s.end > LOST + frameSamples * 2 + 256) errors.push(`seg${si + 1}: loss reported ${((inGap[0].at - s.end) / c.sr * 1000).toFixed(0)} ms after the signal ended`)
+  })
   let expected = 0, decoded = 0, maxLock = 0, maxLatency = 0
   const detFps = new Set()
 

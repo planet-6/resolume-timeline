@@ -6,18 +6,20 @@ import { EngineHost } from '../main/engine-host'
 import { handleTl } from '../main/web-server'
 
 export function timelineBridge(): Plugin {
+  // Isti engine tudi za `vite preview` (produkcijska gradnja okna: meritve brez razvojnega Reacta)
+  const attach = (server: { middlewares: { use: (fn: (req: any, res: any, next: () => void) => void) => void }; httpServer?: { on: (ev: string, fn: () => void) => void } | null }) => {
+    // As in the app (main/index.ts): an error is logged, the engine (and the dev server) stay
+    process.on('unhandledRejection', e => console.error('[unhandledRejection]', e))
+    process.on('uncaughtException', e => console.error('[uncaughtException]', e))
+    const host = new EngineHost()
+    server.middlewares.use((req, res, next) => {
+      handleTl(host, req, res).then(handled => { if (!handled) next() }, next)
+    })
+    server.httpServer?.on('close', () => host.dispose())
+  }
   return {
     name: 'timeline-bridge',
-    apply: 'serve',
-    configureServer(server) {
-      // As in the app (main/index.ts): an error is logged, the engine (and the dev server) stay
-      process.on('unhandledRejection', e => console.error('[unhandledRejection]', e))
-      process.on('uncaughtException', e => console.error('[uncaughtException]', e))
-      const host = new EngineHost()
-      server.middlewares.use((req, res, next) => {
-        handleTl(host, req, res).then(handled => { if (!handled) next() }, next)
-      })
-      server.httpServer?.on('close', () => host.dispose())
-    },
+    configureServer: attach,
+    configurePreviewServer: attach,
   }
 }

@@ -111,6 +111,18 @@ export function openMini(rendererUrl: string | undefined, rendererFile: string) 
   mini.once('ready-to-show', () => mini?.showInactive())
   // Tudi mini okno: spuščena datoteka ne sme zamenjati strani
   guardNavigation(mini.webContents)
+  // Sesuto mini okno bi ostalo prazno, z njim pa GO in UNLINK: takoj nazaj (stanje dobi od enginea)
+  // Največ 5 ponovnih nalaganj v minuti: stran, ki se sesuje že ob nalaganju, ne sme v zanko
+  const crashes: number[] = []
+  mini.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[MINI CRASH] reason:', details.reason, 'exitCode:', details.exitCode)
+    if (details.reason === 'clean-exit') return
+    const now = Date.now()
+    while (crashes.length && now - crashes[0] > 60000) crashes.shift()
+    crashes.push(now)
+    if (crashes.length > 5) { console.error('[MINI CRASH] crashing on every load: given up (reopen it from VIEW)'); return }
+    setTimeout(() => { if (mini && !mini.isDestroyed()) mini.webContents.reload() }, 500 * crashes.length)
+  })
   // Let go after a drag: docks to the nearest edge of the screen it is on
   mini.on('moved', () => {
     if (!mini || placing) return

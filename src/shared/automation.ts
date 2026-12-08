@@ -58,15 +58,88 @@ export function curveLabel(c: CurveName): string {
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2] === 'InOut' ? 'In-Out' : m[2]}` : c
 }
 
-export interface FrameKeyframe { frame: number; value: number; curve: CurveName; option?: string; bend?: number }
+export interface FrameKeyframe { frame: number; value: number; curve: CurveName; option?: string; bend?: number; seg?: KeySeg }
 
 /** Shape of a bent segment (Keyframe.bend): t^p, p from 1/8 to 8. Positive bends start slow. */
 export const bendShape = (bend: number) => (t: number) => Math.pow(t, Math.pow(2, bend * 3))
 
+/** Okno odseka (F3a, Keyframe.seg): odsek od te točke do naslednje je del prvotnega odseka,
+ *  od normaliziranega časa s0 do s1, z amplitudo a (vrednost konca minus začetka prvotnega). */
+export interface KeySeg { s0: number; s1: number; a: number }
+const okSeg = (s: unknown): s is KeySeg => !!s && typeof s === 'object' &&
+  Number.isFinite((s as KeySeg).s0) && Number.isFinite((s as KeySeg).s1) && Number.isFinite((s as KeySeg).a)
+
 export function toFrameKeyframes(kfs: Keyframe[], toFrames: (smpte: string) => number): FrameKeyframe[] {
   return kfs
-    .map(k => ({ frame: toFrames(k.time), value: k.value, curve: curveOf(k.ease), option: k.option, ...(k.bend ? { bend: k.bend } : {}) }))
+    .map(k => ({ frame: toFrames(k.time), value: k.value, curve: curveOf(k.ease), option: k.option,
+      ...(k.bend ? { bend: k.bend } : {}), ...(okSeg(k.seg) ? { seg: k.seg } : {}) }))
     .sort((a, b) => a.frame - b.frame)
+}
+
+/** Oblika odseka: upogib (bend) ali imenovana krivulja. */
+const shapeOf = (k: { curve: CurveName; bend?: number }) => k.bend ? bendShape(k.bend) : SHAPE[k.curve]
+
+/** Vrednost odseka k0 -> k1 pri normaliziranem času t (0..1). Z oknom seg je odsek del
+ *  prvotnega odseka, zato rez ohrani obliko (sine, ease, bend, tudi preskok). Linearni
+ *  popravek poskrbi, da odsek vedno konča na vrednosti k1, tudi ko je bila ta pozneje
+ *  spremenjena (brez skoka). */
+export function segmentValue(k0: Pick<FrameKeyframe, 'value' | 'curve' | 'bend' | 'seg'>, v1: number, t: number): number {
+  const S = shapeOf(k0)
+  if (!k0.seg) return k0.value + (v1 - k0.value) * S(t)
+  const { s0, s1, a } = k0.seg
+  const base = S(s0)
+  return k0.value + a * (S(s0 + (s1 - s0) * t) - base) + (v1 - k0.value - a * (S(s1) - base)) * t
+}
+
+/** Točka s sličico (material.ts, clipLanes.ts). */
+export interface FKey { f: number; kf: Keyframe }
+
+/** Točka na sličici f, vstavljena brez spremembe krivulje (F3a): prejšnja točka dobi okno do f,
+ *  nova nadaljuje isti odsek (isti ease, bend in preostanek okna). keys: urejene po f. Vrne isti
+ *  seznam, ko je na f že točka ali je f zunaj točk (tam ni odseka, ki bi ga prerezali). */
+export function cutSegmentAt(keys: FKey[], f: number, kind: LaneKind = 'range', mark?: (kf: Keyframe) => Keyframe): FKey[] {
+  let j = keys.findIndex(k => k.f >= f)
+  if (j < 0) j = keys.length
+  if (j === 0 || j >= keys.length || keys[j].f === f) return keys
+  const k0 = keys[j - 1], k1 = keys[j]
+  const c0 = curveOf(k0.kf.ease)
+  const t = (f - k0.f) / (k1.f - k0.f)
+  let left = k0.kf, kf: Keyframe
+  if (kind !== 'range' || c0 === 'hold') {
+    // Stopnica: nova točka ima isto vrednost (in možnost) kot prejšnja
+    kf = { time: '', value: k0.kf.value, ease: k0.kf.ease, ...(k0.kf.option !== undefined ? { option: k0.kf.option } : {}) }
+  } else {
+    const fk0 = { value: k0.kf.value, curve: c0, ...(k0.kf.bend ? { bend: k0.kf.bend } : {}), ...(okSeg(k0.kf.seg) ? { seg: k0.kf.seg } : {}) }
+    const value = parseFloat(segmentValue(fk0, k1.kf.value, t).toFixed(6))
+    kf = { time: '', value, ease: k0.kf.ease, ...(k0.kf.bend ? { bend: k0.kf.bend } : {}) }
+    if (c0 !== 'linear' || k0.kf.bend || fk0.seg) {
+      const w = fk0.seg ?? { s0: 0, s1: 1, a: k1.kf.value - k0.kf.value }
+      const sm = w.s0 + (w.s1 - w.s0) * t
+      left = { ...k0.kf, seg: { s0: w.s0, s1: sm, a: w.a } }
+      kf.seg = { s0: sm, s1: w.s1, a: w.a }
+    }
+  }
+  const out = keys.slice()
+  out.splice(j - 1, 1, { f: k0.f, kf: left }, { f, kf: mark ? mark(kf) : kf })
+  return out
+}
+
+/** Dve sosednji okni istega prvotnega odseka, ki ju je razdelila točka k (rez, ki ga je premik
+ *  nazaj razveljavil): okno p razširjeno čez k, ali null, ko k ni samo rez (vrednost, krivulja
+ *  ali čas se ne ujemajo). Brez okna, ko je spet cel odsek. */
+export function joinedSeg(p: FKey, k: FKey, n: FKey): Keyframe | null {
+  const ps = p.kf.seg, ks = k.kf.seg
+  if (!okSeg(ps) || !okSeg(ks) || p.kf.ease !== k.kf.ease || (p.kf.bend ?? 0) !== (k.kf.bend ?? 0)) return null
+  if (Math.abs(ps.s1 - ks.s0) > 1e-9 || Math.abs(ps.a - ks.a) > 1e-9 || n.f <= p.f) return null
+  // Čas točke k mora ustrezati njenemu mestu v oknu, vrednost pa krivulji združenega odseka
+  const t = (k.f - p.f) / (n.f - p.f)
+  if (Math.abs(ps.s0 + (ks.s1 - ps.s0) * t - ks.s0) > 1e-6) return null
+  const seg = { s0: ps.s0, s1: ks.s1, a: ps.a }
+  const fk = { value: p.kf.value, curve: curveOf(p.kf.ease), ...(p.kf.bend ? { bend: p.kf.bend } : {}), seg }
+  if (Math.abs(segmentValue(fk, n.kf.value, t) - k.kf.value) > 1e-5) return null
+  const whole = Math.abs(seg.s0) < 1e-9 && Math.abs(seg.s1 - 1) < 1e-9 && Math.abs(seg.a - (n.kf.value - p.kf.value)) < 1e-6
+  if (whole) { const { seg: _s, ...rest } = p.kf; return rest }
+  return { ...p.kf, seg }
 }
 
 // Parsed keyframes per lane: the engine and the UI sample every lane at frame rate, and parsing
@@ -109,5 +182,5 @@ export function sampleLane(
   if (kind !== 'range' || k0.curve === 'hold' || k1.frame === k0.frame)
     return frame >= k1.frame ? { value: k1.value, option: k1.option } : { value: k0.value, option: k0.option }
   const t = (frame - k0.frame) / (k1.frame - k0.frame)
-  return { value: k0.value + (k1.value - k0.value) * (k0.bend ? bendShape(k0.bend)(t) : SHAPE[k0.curve](t)) }
+  return { value: segmentValue(k0, k1.value, t) }
 }

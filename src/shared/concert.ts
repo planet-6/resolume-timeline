@@ -54,13 +54,21 @@ const isKeys = (k: unknown) => Array.isArray(k) && k.every((kf: any) => kf && is
 const isLanes = (a: unknown) => Array.isArray(a) && a.every((l: any) => l && typeof l.id === 'string' && isKeys(l.keyframes))
 const isClips = (c: unknown) => Array.isArray(c) && c.every((x: any) => x && isTime(x.time) && isTime(x.duration))
 const isCues = (c: unknown) => Array.isArray(c) && c.every((x: any) => x && isTime(x.time))
-// Each kind of track with the arrays the engine walks without checks
-const isTrack = (t: any) => !!t && typeof t.id === 'string' && (
-  t.type === 'layer' ? isClips(t.clips) && isLanes(t.automations)
-  : t.type === 'group' ? isLanes(t.automations)
-  : t.type === 'trigger' ? isCues(t.events)
-  : t.type === 'automation' ? isKeys(t.keyframes)
-  : false)
+// Each kind of track with the arrays the engine walks without checks. Steza, ki je že prestala,
+// se ne preverja znova (F2: objekti se ne spreminjajo na mestu, delte ohranijo nespremenjene;
+// gost show je bil ob vsaki spremembi seje celoten pregled)
+const validTracks = new WeakSet<object>()
+const isTrack = (t: any) => {
+  if (t && typeof t === 'object' && validTracks.has(t)) return true
+  const ok = !!t && typeof t.id === 'string' && (
+    t.type === 'layer' ? isClips(t.clips) && isLanes(t.automations)
+    : t.type === 'group' ? isLanes(t.automations)
+    : t.type === 'trigger' ? isCues(t.events)
+    : t.type === 'automation' ? isKeys(t.keyframes)
+    : false)
+  if (ok) validTracks.add(t)
+  return ok
+}
 
 /** A timeline the engine and the UI can run: tracks, clips, cues, lanes and keys with valid times. */
 export function isValidShow(s: any): s is Show {

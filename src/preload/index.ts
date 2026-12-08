@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webFrame } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { Show, CueEvent, ClipCue, EngineState } from '../shared/show'
 import type { ResolumeComposition } from '../shared/resolume'
 
@@ -38,8 +38,19 @@ const api = {
   loadShow: (): Promise<Show | null> => ipcRenderer.invoke('show:load'),
   saveShow: (show: Show): Promise<string | null> => ipcRenderer.invoke('show:save', show),
   openShowFile: (): Promise<{ show: Show; filePath: string } | null> => ipcRenderer.invoke('show:open'),
-  loadShowDirect: (show: Show): Promise<Show> => ipcRenderer.invoke('show:loadDirect', show),
-  selectShow: (show: Show): Promise<null> => ipcRenderer.invoke('show:select', show),
+  loadShowDirect: (show: Show, seq?: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('show:loadDirect', show, seq),
+  loadShowDelta: (sent: unknown, baseSeq: number, seq: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('engine:loadShowDelta', sent, baseSeq, seq),
+  // LTC z vhoda kartice prek CoreAudio pomočnika (vsak kanal)
+  ltcNativeInputs: (): Promise<{ uid: string; name: string; channels: number }[]> => ipcRenderer.invoke('ltc:nativeInputs'),
+  ltcNativeStart: (uid: string, channel: number, fps: number, lostMs: number) => ipcRenderer.invoke('ltc:nativeStart', uid, channel, fps, lostMs),
+  ltcNativeSet: (opts: { fps?: number; lostMs?: number }) => ipcRenderer.invoke('ltc:nativeSet', opts),
+  ltcNativeStop: () => ipcRenderer.invoke('ltc:nativeStop'),
+  onLtcNative: on<Record<string, unknown>>('ltc:native'),
+  // entryId: vnos rundowna (engine po njem ve, kateremu timelineu pripada LTC z vhoda kartice)
+  selectShow: (show: Show, entryId?: string): Promise<null> => ipcRenderer.invoke('show:select', show, undefined, entryId),
+  // Engine je z LTC z vhoda kartice sam izbral timeline (Follow TC) ali začel REC ARENA (F5c)
+  onLtcFollow: on<{ id: string }>('ltc:follow'),
+  onLtcRec: on<{ phase: 'starting' | 'started'; ok?: boolean; file?: string | null; dir?: string }>('ltc:rec'),
   getCurrentShow: (): Promise<Show | null> => ipcRenderer.invoke('show:getCurrent'),
   sessionGet: (): Promise<any> => ipcRenderer.invoke('session:get'),
   sessionSet: (data: unknown, baseRev: number | null): Promise<{ ok: boolean; rev: number; data?: any }> =>
@@ -54,6 +65,8 @@ const api = {
   showfileSaveAs: (name: string): Promise<string | null> => ipcRenderer.invoke('showfile:saveAs', name),
   showfileWrite: (path: string, data: unknown): Promise<{ ok: boolean; savedAt?: number; error?: string }> =>
     ipcRenderer.invoke('showfile:write', path, data),
+  showfileWriteSession: (path: string, name: string, activeId: string, composition: string | undefined, rev: number): Promise<{ ok: boolean; stale?: boolean; savedAt?: number; error?: string }> =>
+    ipcRenderer.invoke('showfile:writeSession', path, name, activeId, composition, rev),
   showfileDefaultPath: (name: string): Promise<string> => ipcRenderer.invoke('showfile:defaultPath', name),
   showfileRename: (path: string, name: string): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke('showfile:rename', path, name),
 
@@ -61,6 +74,9 @@ const api = {
     ipcRenderer.invoke('audio:openFile'),
   readAudioFile: (filePath: string): Promise<{ filePath: string; data: Uint8Array } | null> =>
     ipcRenderer.invoke('audio:readFile', filePath),
+  // Pot spuščene datoteke na disku (od Electrona 32 File.path ne obstaja več); prazno, ko je ni
+  filePathOf: (file: File): string => { try { return webUtils.getPathForFile(file) } catch { return '' } },
+  audioFileStat: (filePath: string): Promise<{ size: number; mtimeMs: number } | null> => ipcRenderer.invoke('audio:stat', filePath),
 
   getComposition: (): Promise<ResolumeComposition | null> => ipcRenderer.invoke('resolume:getComposition'),
   getThumbnail: (layerId: number, clipId: number): Promise<string | null> =>

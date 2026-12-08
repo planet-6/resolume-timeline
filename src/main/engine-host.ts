@@ -13,8 +13,11 @@ import { ResolumeRest } from './resolume-rest'
 import { Scheduler, type LaneTarget } from './scheduler'
 import { rv } from '../shared/resolume'
 import { isValidRundown, isValidShow, type RundownEntry } from '../shared/concert'
-import { applyDelta } from '../shared/sessionDelta'
-import { SHOWFILE_EXT, SHOWFILE_FORMAT, isShowfile, showfileFileName } from '../shared/showfile'
+import { applyDelta, applyShowDelta } from '../shared/sessionDelta'
+import { cachedStringify } from '../shared/cachedJson'
+import { NativeLtc, listInputs, type NativeLtcMsg } from './ltc-native'
+import { LtcFollower, decodedLtcInput, isLtcSource, LTC_LOST_FALLBACK_MS } from '../shared/ltcFollow'
+import { SHOWFILE_EXT, SHOWFILE_FORMAT, isShowfile, showfileData, showfileFileName, completeSettings, withProject, type ShowfileMeta, type ProjectSettings } from '../shared/showfile'
 import type { Show, CueEvent, ClipCue } from '../shared/show'
 
 /** Per-user data folder, the same for the packaged app and the dev bridge. */
@@ -96,20 +99,46 @@ export class EngineHost {
   // The clock (LTC) as the app window last reported it: it decodes LTC, tablets show its alarms
   private clockStatus: unknown = null
   private detachedAt = 0
+  private showSeq: number | null = null   // zadnji show, ki ga je okno poslalo (loadShowDelta)
+  // LTC z vhoda kartice prek CoreAudio pomočnika (vsak kanal; okno odpre največ 2). Engine sličice
+  // uporabi sam (F5c, onNativeLtc): okno jih dobi samo za prikaz, transport od okna ni odvisen
+  private nativeLtc = new NativeLtc(m => { try { this.onNativeLtc(m) } catch (e) { console.warn('[engine] native LTC', e) } })
+  private ltcFollower = new LtcFollower()
+  // Izbrani timeline (id vnosa v rundownu): selectShow ga pove takoj, seja (activeId) ob spremembi
+  private activeEntryId: string | null = null
+  private sessionActiveId: string | null = null
+  private nativeFrameAt = 0          // zadnja sličica z vhoda kartice (performance.now())
+  private nativeLostSent = true      // izguba že javljena (ali še ni bilo sličice)
+  private nativeLostMs = 400
+  private recTimer: NodeJS.Timeout | null = null
+  private recFiredAt = -Infinity
 
   constructor() {
     try {
       const s = JSON.parse(fs.readFileSync(this.sessionFile, 'utf8'))
       if (isValidRundown(s?.rundown)) this.session = s
     } catch { /* first start */ }
+    this.noteSessionActive(this.session?.activeId)
+    // Arena z naslova iz nastavitev projekta v seji, še preden se okno oglasi (sicer bi engine prve
+    // sekunde spraševal privzeti 127.0.0.1:8080, ki je lahko druga Arena)
+    const r = (this.session as { showfile?: { settings?: { resolume?: { host?: unknown; oscPort?: unknown; restPort?: unknown } } } } | null)?.showfile?.settings?.resolume
+    if (r && typeof r.host === 'string' && r.host && Number.isInteger(r.oscPort) && Number.isInteger(r.restPort)) {
+      this.osc.host = r.host; this.osc.port = r.oscPort as number   // osc.connect() spodaj ju uporabi
+      this.rest.setBase(r.host, r.restPort as number)
+    }
     this.scheduler.onEvent((channel, payload) => this.emit(channel, payload))
     this.scheduler.onTick(() => this.emit('engine:tick', this.state()))
     this.scheduler.start()
     this.osc.connect()
     this.pingTimer = setInterval(() => this.checkResolume(), 2000)  // also feeds the live state strip
-    // LTC comes from the app window's decoder. A window that hung or crashed sends no more frames
-    // and no stop: the transport would hold "playing" on the last frame for ever
+    // Besedilo seje pripravljeno vnaprej (cachedJson): prvi zapis po zagonu sicer pretvori vse (65 ms
+    // pri gostem showu), ravno ob prvem urejanju; ne med predvajanjem
+    setTimeout(() => { if (this.session && !this.transport.playing) { try { cachedStringify(this.session) } catch { /* zapis bo poskusil sam */ } } }, 3000)
+    // LTC from the app window's decoder: a window that hung or crashed sends no more frames and no
+    // stop, the transport would hold "playing" on the last frame for ever. Vhod kartice: pomočnik, ki
+    // ne pošilja več (naprava izklopljena), ne da sporočila "lost" (dekoder ne dobi zvoka)
     this.ltcWatch = setInterval(() => {
+      if (this.nativeLtc.running && !this.nativeLostSent && performance.now() - this.nativeFrameAt > this.nativeLostMs + LTC_LOST_FALLBACK_MS) this.nativeLost()
       const at = this.transport.ltcArrivedAt
       if (at === null || performance.now() - at < ((this.transport.freewheelFrames + 25) / this.transport.fps) * 1000) return
       console.warn('[engine] LTC frames stopped arriving: transport stopped')
@@ -168,7 +197,10 @@ export class EngineHost {
     this.currentShow = show
     // Every edit loads the show again: the OSC socket is only renewed when the address changes
     if (show.resolume.host !== this.osc.host || show.resolume.oscPort !== this.osc.port) this.osc.connect(show.resolume.host, show.resolume.oscPort)
+    // Arena na drugem naslovu: tudi WebSocket (sicer je ostal na starem, dokler se steze niso spremenile)
+    const moved = show.resolume.host !== this.rest.host || show.resolume.restPort !== this.rest.port
     this.rest.setBase(show.resolume.host, show.resolume.restPort)
+    if (moved) this.scheduler.reconnectWs()
     this.scheduler.loadShow(show)
     return show
   }
@@ -188,24 +220,75 @@ export class EngineHost {
     const rundown = applyDelta(data?.rundown, baseRev === this.rev ? this.session?.rundown as RundownEntry[] : null)
     if (!rundown || !isValidRundown(rundown)) return { ok: false, rev: this.rev, data: this.session }
     this.session = { ...data, rundown }
+    this.noteSessionActive(data?.activeId)
     const prevRev = this.rev
     this.rev++
     // Passed on as it came: the other UIs hold prevRev, or read the whole session
-    this.emit('session:changed', { data, from: from ?? null, rev: this.rev, prevRev })
+    // `from` first: a page recognizes its own echo from the start of the text without parsing it
+    this.emit('session:changed', { from: from ?? null, rev: this.rev, prevRev, data })
     const result = { ok: true, rev: this.rev }
     if (this.sessionTimer) return result
     this.sessionTimer = setTimeout(() => this.flushSession(), SESSION_WRITE_MS)
     return result
   }
 
-  flushSession() {
+  // Pisanje seje je asinhrono (F2): sinhroni zapis je ustavil tick enginea. Hkrati teče največ
+  // eno pisanje; sprememba med njim se zapiše takoj za njim. Ob izhodu (sync) se zapiše takoj, in
+  // pisanje, ki je bilo še na poti, potem ne preimenuje svoje starejše vsebine čez novejšo.
+  private sessionWriting = false
+  private sessionWriteAgain = false
+  private sessionSyncWritten = false
+  flushSession(sync = false) {
     if (this.sessionTimer) { clearTimeout(this.sessionTimer); this.sessionTimer = null }
     if (!this.session) return
-    try {
-      const tmp = `${this.sessionFile}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(this.session))
-      fs.renameSync(tmp, this.sessionFile)
-    } catch (e) { console.warn('[session] write failed', e) }
+    if (sync) {
+      try {
+        const tmp = `${this.sessionFile}.tmp`
+        fs.writeFileSync(tmp, cachedStringify(this.session))
+        fs.renameSync(tmp, this.sessionFile)
+        this.sessionSyncWritten = true
+      } catch (e) { console.warn('[session] write failed', e) }
+      return
+    }
+    if (this.sessionWriting) { this.sessionWriteAgain = true; return }
+    this.sessionWriting = true
+    const tmp = `${this.sessionFile}.async.tmp`
+    let text: string
+    try { text = cachedStringify(this.session) } catch (e) { this.sessionWriting = false; console.warn('[session] write failed', e); return }
+    fs.promises.writeFile(tmp, text)
+      // Preimenovanje sinhrono takoj po preverjanju: zapis ob izhodu ne more priti vmes
+      .then(() => { if (this.sessionSyncWritten) fs.unlinkSync(tmp); else fs.renameSync(tmp, this.sessionFile) })
+      .catch(e => console.warn('[session] write failed', e))
+      .finally(() => {
+        this.sessionWriting = false
+        if (this.sessionWriteAgain && !this.sessionSyncWritten) { this.sessionWriteAgain = false; this.flushSession() }
+      })
+  }
+
+  // Zapisi iste datoteke gredo eden za drugim (⌘S hkrati z autosave: dva asinhrona zapisa v isti
+  // .tmp sta datoteko pokvarila), vsak v svojo začasno datoteko
+  private showfileQueue = new Map<string, Promise<unknown>>()
+  private showfileTmpSeq = 0
+  private writeShowfile(file: string, data: unknown): Promise<{ ok: boolean; savedAt?: number; error?: string }> {
+    if (!isShowfilePath(file) || !isShowfile(data)) return Promise.resolve({ ok: false, error: 'not a showfile' })
+    // Besedilo zdaj (vsebina tega klica), pisanje v vrsti
+    let text: string
+    try { text = cachedStringify(data) } catch (e) { return Promise.resolve({ ok: false, error: String((e as Error).message ?? e) }) }
+    const run = async () => {
+      try {
+        await fs.promises.mkdir(path.dirname(file), { recursive: true })
+        const tmp = `${file}.${process.pid}.${++this.showfileTmpSeq}.tmp`
+        // Brez zamikov in s predpomnilnikom (F2): nespremenjeni timelinei so že besedilo seje
+        await fs.promises.writeFile(tmp, text)
+        await fs.promises.rename(tmp, file)
+        return { ok: true, savedAt: Date.now() }
+      } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
+    }
+    const prev = this.showfileQueue.get(file) ?? Promise.resolve()
+    const p = prev.then(run, run)
+    this.showfileQueue.set(file, p)
+    p.finally(() => { if (this.showfileQueue.get(file) === p) this.showfileQueue.delete(file) })
+    return p
   }
 
   /** Calls the UI makes, by name (Electron IPC and the web RPC use the same names). */
@@ -232,6 +315,32 @@ export class EngineHost {
       return this.transportCmd('stop', from)
     },
     getState: () => this.state(),
+    ltcNativeInputs: () => listInputs(),
+    // Velikost in čas spremembe zvočne datoteke: ključ predpomnilnika dekodiranega zvoka v oknu
+    // (datoteka, zamenjana na disku, se naloži znova)
+    audioFileStat: async (file: string) => {
+      if (typeof file !== 'string' || !/\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus)$/i.test(file)) return null
+      try { const st = await fs.promises.stat(file); return { size: st.size, mtimeMs: Math.round(st.mtimeMs) } } catch { return null }
+    },
+    ltcNativeStart: (uid: string, channel: number, fps: number, lostMs: number) => {
+      if (typeof uid !== 'string' || !Number.isInteger(channel) || channel < 0) return null
+      // Nov zagon (ne isti vhod znova): Follow TC in "outside" začneta znova, kot v oknu
+      if (!this.nativeLtc.isInput(uid, channel)) { this.ltcFollower.reset(); this.nativeLostSent = true; this.nativeLostMs = Number(lostMs) || 400 }
+      this.nativeLtc.start(uid, channel, Number(fps) || 25, this.nativeLostMs)
+      return null
+    },
+    // lostMs določa engine sam (freewheel izbranega timelinea); okno ga ne more prepisati
+    ltcNativeSet: (opts: { fps?: number; lostMs?: number }) => { if (opts?.fps) this.nativeLtc.set({ fps: opts.fps }); return null },
+    ltcNativeStop: () => {
+      this.nativeLtc.stop()
+      if (this.recTimer) {
+        // Čakajoč začetek snemanja je preklican: okno ne sme ostati v "starting"
+        clearTimeout(this.recTimer); this.recTimer = null
+        this.arenaRec = { ...(this.arenaRec as object), state: 'idle' }
+        this.emit('ltc:rec', { phase: 'cancelled' })
+      }
+      return null
+    },
     recordStart: () => this.recorder.start(),
     recordStop: () => { this.recorder.stop(); return null },
     arenaRecPublish: (state: unknown) => { this.arenaRec = state; this.emit('arena:rec', state); return null },
@@ -247,11 +356,29 @@ export class EngineHost {
     // A tablet / phone asks the app window to do what only it can ('arenaRec', 'play' armed)
     remoteCommand: (cmd: string, from?: string) => { this.emit('remote:cmd', { cmd, from: from ?? null }); return null },
 
-    loadShowDirect: (show: Show) => this.loadShow(show),
+    loadShowDirect: (show: Show, seq?: number) => {
+      const r = this.loadShow(show)
+      this.showSeq = r === show && typeof seq === 'number' ? seq : null
+      // Ne cel show nazaj: pri gostem showu je bilo to 5 MB kopije za odgovor, ki ga nihče ne bere
+      return { ok: r === show }
+    },
+    // Samo spremembe od zadnjega, kar je to okno poslalo (seq): nespremenjene steze in lane ostanejo
+    // enginovi objekti, zato se njihove točke ne razčlenijo znova (F2: gost show 55-60 ms na urejanje)
+    loadShowDelta: (sent: unknown, baseSeq: number, seq: number) => {
+      if (this.showSeq === null || baseSeq !== this.showSeq || !this.currentShow) return { ok: false }
+      const show = applyShowDelta(sent, this.currentShow) as Show | null
+      if (!show || this.loadShow(show) !== show) { this.showSeq = null; return { ok: false } }
+      this.showSeq = seq
+      return { ok: true }
+    },
     // Another timeline selected: loaded, stopped and at its start in one step, so the locate
     // recalls the new timeline's state (not the old one's), also when the playhead was at 0
-    selectShow: (show: Show, from?: string) => {
+    // entryId (F5c): kateri vnos rundowna je to; engine po njem ve, kateremu timelineu pripada LTC
+    // z vhoda kartice (tablica brez njega: velja activeId seje, ko pride)
+    selectShow: (show: Show, from?: string, entryId?: string) => {
       if (!isValidShow(show)) return null   // refused: the running timeline goes on as it was
+      this.activeEntryId = typeof entryId === 'string' ? entryId : null
+      this.showSeq = null
       this.transport.stop()
       this.scheduler.attach()   // after the emergency switch: the next timeline runs as usual
       this.loadShow(show)
@@ -264,25 +391,36 @@ export class EngineHost {
 
     // Showfile on disk (only .rtshow files; not reachable from the tablet server)
     showfileDefaultPath: (name: string) => freeShowfilePath(showfilesDir(), name),
-    showfileWrite: (file: string, data: unknown) => {
-      if (!isShowfilePath(file) || !isShowfile(data)) return { ok: false, error: 'not a showfile' }
-      try {
-        fs.mkdirSync(path.dirname(file), { recursive: true })
-        const tmp = `${file}.tmp`
-        fs.writeFileSync(tmp, JSON.stringify(data, null, 1))
-        fs.renameSync(tmp, file)
-        return { ok: true, savedAt: Date.now() }
-      } catch (e) { return { ok: false, error: String((e as Error).message ?? e) } }
+    showfileWrite: (file: string, data: unknown) => this.writeShowfile(file, data),
+    // Showfile iz enginove kopije seje (F2): okno ne pošlje 5 MB prek IPC. Samo če ima engine
+    // revizijo, ki jo okno pozna kot svojo zadnjo; sicer { stale: true } in okno pošlje podatke samo
+    showfileWriteSession: (file: string, name: string, activeId: string, composition: string | undefined, rev: number) => {
+      if (rev !== this.rev || !this.session) return { ok: false, stale: true }
+      const s = this.session as Session & { showfile?: ShowfileMeta }
+      const meta: ShowfileMeta = s.showfile ?? { name, path: file, autosave: false }
+      return this.writeShowfile(file, showfileData(meta, name, s.rundown as RundownEntry[], activeId, composition))
     },
     // Renaming the showfile in the app renames its file (same folder, never over another file)
     showfileRename: (file: string, name: string) => {
       if (!isShowfilePath(file)) return { ok: false, path: file }
       const next = freeShowfilePath(path.dirname(file), name, file)
       if (next === file) return { ok: true, path: file }
-      try {
-        if (fs.existsSync(file)) fs.renameSync(file, next)
-        return { ok: true, path: next }
-      } catch { return { ok: false, path: file } }
+      // V vrsti pisanja te poti: shranjevanje, ki še teče, bi sicer po preimenovanju znova ustvarilo
+      // staro datoteko (ali pa preimenovanja ne bi bilo, ker prva datoteka še ni zapisana)
+      const run = async () => {
+        try {
+          await fs.promises.rename(file, next)
+          return { ok: true, path: next }
+        } catch (e) {
+          // Datoteke še ni (nikoli shranjena): nova pot velja, prvo shranjevanje gre tja
+          return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { ok: true, path: next } : { ok: false, path: file }
+        }
+      }
+      const prev = this.showfileQueue.get(file) ?? Promise.resolve()
+      const p = prev.then(run, run)
+      this.showfileQueue.set(file, p)
+      p.finally(() => { if (this.showfileQueue.get(file) === p) this.showfileQueue.delete(file) })
+      return p
     },
     showfileRead: (file: string) => readShowfile(file),
     sessionSet: (data: Session, from?: string, baseRev?: number) => this.setSession(data, from, baseRev),
@@ -338,15 +476,10 @@ export class EngineHost {
     fireCue: (cue: CueEvent, layer: number) => { this.scheduler.manualTriggerCue(cue, layer); return null },
     fireClip: (cue: ClipCue, layer: number) => { this.scheduler.fireClip(cue, layer); return null },
 
-    // LTC timecode from the renderer's audio decoder
+    // LTC timecode from the window's audio decoder (vhod okna). Med LTC z vhoda kartice teče samo ta:
+    // dva vira bi se prepirala za transport
     sendLtcFrame: (ltcAbsFrame: number) => {
-      const show = this.currentShow
-      if (!show || typeof ltcAbsFrame !== 'number' || this.scheduler.isDetached) return null   // NaN arrives as null over JSON
-      const src = show.clock.source
-      if (src !== 'ltc' && src !== 'ltc-a' && src !== 'ltc-b') return null
-      const offsetFrame = smpteToFrames(show.clock.offset || '00:00:00:00', this.transport.fps)
-      // A malformed offset gives NaN: the transport ignores it (it would break the tick)
-      this.transport.setLtcFrame(Math.max(0, ltcAbsFrame - (Number.isFinite(offsetFrame) ? offsetFrame : 0)))
+      if (!this.nativeLtc.running) this.applyLtcFrame(ltcAbsFrame)
       return null
     },
     sendLtcStop: () => {
@@ -356,15 +489,105 @@ export class EngineHost {
     },
   }
 
+  private applyLtcFrame(ltcAbsFrame: number, at?: number) {
+    const show = this.currentShow
+    if (!show || typeof ltcAbsFrame !== 'number' || this.scheduler.isDetached) return   // NaN arrives as null over JSON
+    if (!isLtcSource(show.clock.source)) return
+    const offsetFrame = smpteToFrames(show.clock.offset || '00:00:00:00', this.transport.fps)
+    // A malformed offset gives NaN: the transport ignores it (it would break the tick)
+    this.transport.setLtcFrame(Math.max(0, ltcAbsFrame - (Number.isFinite(offsetFrame) ? offsetFrame : 0)), at)
+  }
+
+  /** activeId iz seje: šteje samo sprememba (starejša seja na poti ne povozi izbire, ki je že tu). */
+  private noteSessionActive(id: unknown) {
+    if (typeof id !== 'string' || id === this.sessionActiveId) return
+    this.sessionActiveId = id
+    this.activeEntryId = id
+  }
+
+  private projectSettings(): ProjectSettings | null {
+    return completeSettings((this.session as { showfile?: { settings?: Partial<ProjectSettings> } } | null)?.showfile?.settings)
+  }
+
+  // ── LTC z vhoda kartice (F5c) ──────────────────────────────────────────────
+  // Isto pravilo kot okno za vhod okna (shared/ltcFollow.ts): Follow TC, "outside", REC ARENA, izguba.
+  // Sličica nosi čas zajema (ltc-native.ts), zato zasedena zanka ali okno ne premakneta časa.
+  private onNativeLtc(m: NativeLtcMsg) {
+    if ('error' in m) { this.emit('ltc:native', m); return }
+    if ('lost' in m) { this.nativeLost(); return }
+    // Brez seje (okno se še ni oglasilo) samo naloženi timeline
+    const show = this.currentShow
+    const activeId = () => this.activeEntryId ?? this.sessionActiveId ?? ''
+    const rundown = (this.session?.rundown as RundownEntry[] | undefined)
+      ?? (show ? [{ id: activeId(), type: 'show', show, filePath: null, dirty: false, color: '', notes: '' } as RundownEntry] : [])
+    this.nativeFrameAt = performance.now()
+    this.nativeLostSent = false
+    const settings = this.projectSettings()
+    const decide = () => {
+      const sh = this.currentShow
+      const fps = sh?.frameRate ?? this.transport.fps
+      const rec = this.arenaRec as { armed?: unknown; state?: unknown } | null
+      return this.ltcFollower.frame(m.hh, m.mm, m.ss, m.ff, {
+        rundown, activeId: activeId(), activeShow: sh,
+        input: decodedLtcInput(rundown, sh?.clock.source), fps, freewheelFrames: sh?.clock.freewheelFrames ?? 5,
+        followTc: !!settings?.followTc, detached: this.scheduler.isDetached,
+        recArmedIdle: rec?.armed === true && rec.state === 'idle' && !this.recTimer, now: performance.now(),
+      })
+    }
+    let d = decide()
+    // Follow TC: engine izbere timeline sam (naloži, ustavi, na 0) in to pove oknom; ista sličica ga
+    // potem že poganja (brez čakanja na naslednjo)
+    if (d.follow && settings) {
+      const entry = rundown.find(e => e.id === d.follow && e.type === 'show')
+      if (entry && entry.type === 'show') {
+        this.methods.selectShow(withProject(entry.show, settings), 'ltc', entry.id)
+        this.emit('ltc:follow', { id: entry.id })
+        d = decide()
+      }
+    }
+    // Od zajema sličice je že minilo nekaj časa (cev, zasedena zanka): toliko prej
+    if (d.recInMs !== null) this.startRecOnLtc(Math.max(0, d.recInMs - (m.at !== undefined ? performance.now() - m.at : 0)))
+    if (d.frame !== null) this.applyLtcFrame(d.frame, m.at)
+    else if (d.stop) this.methods.sendLtcStop()
+    if (d.lostAfterMs !== this.nativeLostMs) { this.nativeLostMs = d.lostAfterMs; this.nativeLtc.set({ lostMs: d.lostAfterMs }) }
+    const input = decodedLtcInput(rundown, this.currentShow?.clock.source)
+    this.emit('ltc:tc', { tc: d.tc, input })
+    this.emit('ltc:native', { hh: m.hh, mm: m.mm, ss: m.ss, ff: m.ff, df: m.df, fps: m.fps, outside: d.outside, lostAfterMs: d.lostAfterMs })
+  }
+
+  // Signal izgubljen (dekoder po zvočni uri ali rezerva v ltcWatch): transport se ustavi na zadnji sličici
+  private nativeLost() {
+    if (this.nativeLostSent) return
+    this.nativeLostSent = true
+    this.methods.sendLtcStop()
+    this.emit('ltc:native', { lost: true })
+  }
+
+  // REC ARENA na timelineu z LTC: ukaz za snemanje pošlje engine ob pravem času (ne okno, ki je lahko
+  // zasedeno); okno dobi stanje ('starting', potem izid) in ga objavi kot doslej
+  private startRecOnLtc(inMs: number) {
+    if (this.recTimer || performance.now() - this.recFiredAt < 3000) return
+    this.arenaRec = { ...(this.arenaRec as object), state: 'starting' }
+    this.emit('ltc:rec', { phase: 'starting' })
+    this.recTimer = setTimeout(() => {
+      this.recTimer = null
+      this.recFiredAt = performance.now()
+      this.recorder.start().then(r => this.emit('ltc:rec', { phase: 'started', ...r }),
+        e => this.emit('ltc:rec', { phase: 'started', ok: false, file: null, error: String(e) }))
+    }, inMs)
+  }
+
   /** Before quitting: clips the engine paused play on again (at most `ms` waiting for Resolume). */
   releaseClips(ms = 500): Promise<unknown> {
     return Promise.race([this.scheduler.restoreAllClips(), new Promise(r => setTimeout(r, ms))])
   }
 
   dispose() {
+    this.nativeLtc.stop()
+    if (this.recTimer) clearTimeout(this.recTimer)
     clearInterval(this.pingTimer)
     clearInterval(this.ltcWatch)
-    this.flushSession()
+    this.flushSession(true)
     void this.scheduler.restoreAllClips()   // usually done by releaseClips() already
     this.scheduler.stop()
     this.osc.close()

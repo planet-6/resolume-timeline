@@ -1,4 +1,4 @@
-import { readFileSync, unlinkSync, existsSync } from 'fs'
+import fs, { readFileSync, unlinkSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { execFile } from 'child_process'
@@ -36,7 +36,8 @@ export async function loadAudioFile(filePath: string): Promise<{ filePath: strin
   }
 
   try {
-    const buf = readFileSync(filePath)
+    // Asinhrono (F2): 50-90 MB WAV sinhrono bi ustavil tick enginea na glavnem procesu
+    const buf = await fs.promises.readFile(filePath)
     return { filePath, data: new Uint8Array(buf) }
   } catch (e) {
     console.error('[main] audio read error:', e)

@@ -6,7 +6,7 @@ export interface Show {
   name: string
   frameRate: number
   duration: string
-  bpm?: number              // tempo (20–300); none = no musical grid. Z tempoMap: BPM njene prve točke
+  bpm?: number              // tempo (20-300); none = no musical grid. Z tempoMap: BPM njene prve točke
   // Spremembe tempa (avtomatizacija tempa, shared/tempo.ts): urejene, prva na 00:00:00:00; brez = en tempo
   tempoMap?: TempoPoint[]
   beatsPerBar?: number      // time signature numerator (default 4)
@@ -29,7 +29,7 @@ export interface Show {
     source: 'ltc-a' | 'ltc-b' | 'internal' | 'ltc' | 'mtc'  // 'ltc'/'mtc' kept for backward compat
     offset: string
     freewheelFrames: number
-    ltcDevice?: string    // legacy — maps to ltcDeviceA
+    ltcDevice?: string    // legacy: maps to ltcDeviceA
     ltcDeviceA?: string   // SMPTE A audio input device ID
     ltcDeviceB?: string   // SMPTE B audio input device ID
     ltcChannelA?: number  // 0-based channel index within ltcDeviceA (default 0)
@@ -84,6 +84,9 @@ export interface GroupTrack {
   locked?: boolean
   collapsed?: boolean          // member layers hidden; the group row shows their clips in summary
   expanded: boolean            // show the group's own automation lanes
+  // F3b: id steze, ki jo način A (Automation) riše čez vrstico skupine (pogled, ne vsebina:
+  // showfileKey jo preskoči). Brez nje prva steza s točkami.
+  aLane?: string
   automations: AutomationSubTrack[]
 }
 
@@ -100,6 +103,8 @@ export interface LayerTrack {
   muted?: boolean              // scheduler sends nothing for this track
   locked?: boolean             // timeline edits disabled for this track
   expanded: boolean            // show automation sub-lanes below
+  // F3b: id steze, ki jo način A riše čez clipe layerja (izbira v glavi; pogled, ne vsebina)
+  aLane?: string
   clips: ClipCue[]
   automations: AutomationSubTrack[]
 }
@@ -147,8 +152,18 @@ export interface AutomationSubTrack {
   visible?: boolean   // false = lane hidden in the view (still plays)
   outside?: 'release' | 'hold'  // outside the first..last keyframe span: leave the param alone (default) or hold
   paramId?: number   // legacy: id stored by older shows; used only to migrate them to `ref`
-  clipId?: string    // if set, automation moves only with this specific clip (else moves with any clip on track)
-  layerBound?: boolean  // if true, automation never moves — it is fixed at absolute timeline positions
+  // Zastarelo (F3a): id cuea, ki mu je steza pripadala (ena steza na kos clipa). Selitev ob
+  // nalaganju (shared/clipLanes.ts mergeClipLanes) kose združi v eno stezo brez clipId; nova
+  // koda ga ne piše več.
+  clipId?: string
+  // Steza je fiksna na časovnici (FIX): s clipi se premakne samo, ko je LOCK izklopljen (kot
+  // druge steze layerja, Live-ov Lock Envelopes).
+  layerBound?: boolean
+  // F3a: parameter layerja, ki sledi clipom: ena steza na layer + parameter, njene točke pod
+  // clipom gredo s clipom (premik, kopija, brisanje) ne glede na LOCK. Parameter clipa
+  // (ref.scope 'clip') sledi kosom svojega clipa v Areni vedno (razen layerBound) in te
+  // zastavice ne potrebuje. Starejše verzije jo prezrejo: stezo igrajo kot stezo layerja.
+  followsClips?: true
   // Resolume parameter range. Keyframe values are normalized 0..1 (what Resolume's OSC
   // input expects); REST by-id needs the real value min + v * (max - min).
   min?: number
@@ -196,6 +211,10 @@ export interface Keyframe {
   // Curvature of the segment to the next keyframe, -1..1 (Option-drag on the segment, as in
   // Ableton Live): replaces the named curve with a power curve. 0 / absent = the named curve.
   bend?: number
+  // F3a: odsek do naslednje točke je del prvotnega (rezanega) odseka, normaliziran čas s0..s1,
+  // amplituda a. Rez ukrivljenega odseka (premik, kopija, brisanje časa) tako ohrani obliko.
+  // Sprememba krivulje ali upogiba ga zbriše; starejše verzije ga prezrejo (cela krivulja).
+  seg?: { s0: number; s1: number; a: number }
 }
 
 // Curve from a keyframe to the next one. 'easeInCubic' etc. are accepted from older shows.

@@ -7,7 +7,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import crypto from 'crypto'
+import zlib from 'zlib'
 import { loadAudioFile } from './audio-file'
+import { cachedStringify } from '../shared/cachedJson'
 import type { EngineHost } from './engine-host'
 
 const readBody = (req: IncomingMessage) => new Promise<string>((resolve, reject) => {
@@ -45,9 +47,26 @@ export async function handleTl(host: EngineHost, req: IncomingMessage, res: Serv
     // A tablet whose Wi-Fi died keeps its socket until TCP gives up (minutes): everything sent
     // meanwhile would pile up here. Past a few MB it is dropped (its page reconnects anew).
     req.socket.setKeepAlive(true, 5000)
+    // Brskalnikova lastna ponovna povezava (EventSource) čez 1 s, ne privzetih ~3 s
+    res.write('retry: 1000\n\n')
+    // Kompozicija (0,3-1 MB vsaki 2 s) gre tablici ob spremembi zgradbe (layerji, clipi, kaj je
+    // na sporedu), sicer največ vsakih 10 s (F2: šibek Wi-Fi na festivalu)
+    let compKey = '', compAt = 0
     const send = (channel: string, payload: unknown) => {
-      if (res.writableLength > MAX_BUFFERED) { res.destroy(); return }
-      res.write(`event: ${channel}\ndata: ${jsonOnce(payload)}\n\n`)
+      // LTC iz CoreAudio pomočnika (25 sličic/s) potrebuje samo okno, ki vodi LTC, ne tablice
+      if (channel === 'ltc:native' && key !== undefined) return
+      // Samo tablice na omrežju (key); okno v brskalniku na tem računalniku dobi vse (QA, urejanje)
+      if (channel === 'resolume:compositionUpdate' && key !== undefined) {
+        const key = compositionKey(payload), now = Date.now()
+        if (key === compKey && now - compAt < COMPOSITION_EVERY_MS) return
+        compKey = key; compAt = now
+      }
+      let json = jsonOnce(payload)
+      // Velika sprememba seje (cel rundown brez osnove) gre kot obvestilo: stran jo prebere sama
+      if (channel === 'session:changed' && json.length > BIG_SESSION_BYTES) json = bigSessionNotice(payload)
+      // Odklopi stran, ki ne sprejema (mrtev Wi-Fi); eno veliko sporočilo samo še ni razlog
+      if (res.writableLength > Math.max(MAX_BUFFERED, json.length * 2)) { res.destroy(); return }
+      res.write(`event: ${channel}\ndata: ${json}\n\n`)
     }
     send('resolume:status', { connected: host.resolumeConnected })
     const remove = host.addSink(send)
@@ -78,7 +97,8 @@ export async function handleTl(host: EngineHost, req: IncomingMessage, res: Serv
       res.setHeader('Content-Type', 'application/json')
       if (!fn) { res.statusCode = 404; res.end(JSON.stringify({ error: `unknown method ${method}` })); return true }
       const result = await fn(...(args ?? []))
-      res.end(JSON.stringify({ result: result ?? null }))
+      // Cela seja (5 MB pri gostem showu): besedilo nespremenjenih delov je že pripravljeno
+      res.end(method === 'sessionGet' ? `{"result":${cachedStringify(result ?? null)}}` : JSON.stringify({ result: result ?? null }))
     } catch (e) {
       res.statusCode = 500
       res.end(JSON.stringify({ error: String(e) }))
@@ -101,9 +121,32 @@ function jsonOnce(payload: unknown) {
   }
   return lastJson
 }
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg'])
+const gzCache = new Map<string, { size: number; gz: Buffer }>()   // stisnjene datoteke okna (enkrat na zagon)
+const COMPOSITION_EVERY_MS = 10000
+const BIG_SESSION_BYTES = 1024 * 1024
+function bigSessionNotice(payload: unknown) {
+  const p = payload as { from?: unknown; rev?: unknown; prevRev?: unknown }
+  return JSON.stringify({ from: p.from ?? null, rev: p.rev, prevRev: p.prevRev, data: null, big: true })
+}
+// Zgradba kompozicije: layerji, clipi (ime, na sporedu, izbran), decki; vrednosti parametrov ne
+const compKeys = new WeakMap<object, string>()
+function compositionKey(c: unknown): string {
+  if (!c || typeof c !== 'object') return ''
+  const hit = compKeys.get(c)
+  if (hit !== undefined) return hit
+  const v = (x: any) => x && typeof x === 'object' && 'value' in x ? x.value : x
+  const comp = c as any
+  const layers = (comp.layers ?? []).map((l: any) => `${l?.id}:${v(l?.name)}:${v(l?.colorid)}:${(l?.clips ?? []).map((k: any) => `${k?.id}/${v(k?.name)}/${v(k?.connected)}/${v(k?.selected)}/${v(k?.colorid)}`).join(',')}`).join('|')
+  const decks = (comp.decks ?? []).map((d: any) => `${d?.id}:${v(d?.name)}:${v(d?.selected)}`).join(',')
+  const groups = (comp.layergroups ?? []).map((g: any) => `${g?.id}:${v(g?.name)}`).join(',')
+  const key = `${v(comp.name)}#${decks}#${groups}#${layers}`
+  compKeys.set(c, key)
+  return key
+}
 const HEARTBEAT_MS = 3000   // web-shim marks the link down after LINK_TIMEOUT_MS without one
 
-const LOCAL_ONLY = new Set(['showfileDefaultPath', 'showfileWrite', 'showfileRename', 'showfileRead'])
+const LOCAL_ONLY = new Set(['ltcNativeInputs', 'ltcNativeStart', 'ltcNativeStop', 'ltcNativeSet', 'audioFileStat', 'showfileDefaultPath', 'showfileWrite', 'showfileWriteSession', 'showfileRename', 'showfileRead'])
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
@@ -175,7 +218,20 @@ export class WebServer {
         res.end(data.toString('utf8').replace('<head>', '<head><script>window.__TL_REMOTE__=true</script>'))
         return
       }
-      res.end(data)
+      // Datoteke v assets/ imajo hash v imenu: tablica jih obdrži; stisnjene z gzip (F2: Wi-Fi)
+      if (rel.startsWith('assets/')) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+      const gz = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && COMPRESSIBLE.has(path.extname(file))
+      if (!gz) { res.end(data); return }
+      const z = gzCache.get(file)
+      if (z && z.size === data.length) {
+        res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); res.end(z.gz); return
+      }
+      // Stiskanje asinhrono (ne ustavi ticka); do konca dobi tablica nestisnjeno
+      zlib.gzip(data, (err, gz) => {
+        if (!err) gzCache.set(file, { size: data.length, gz })
+        if (err) { res.end(data); return }
+        res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); res.end(gz)
+      })
     })
   }
 }

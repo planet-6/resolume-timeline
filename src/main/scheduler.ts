@@ -3,11 +3,11 @@ import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
 import { ResolumeWs } from './resolume-ws'
 import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue } from '../shared/show'
-import { frameKeyframes, sampleLane } from '../shared/automation'
+import { frameKeyframes, lowerBound, sampleLane } from '../shared/automation'
 import { toRestValue, normalize, type LaneTarget } from '../shared/paramTree'
 import { rv } from '../shared/resolume'
 import { continuesFrom, mediaStartOf } from '../shared/cues'
-import { beatsAtFrame, tempoAt, tempoMapOf, type TempoMap } from '../shared/tempo'
+import { beatsAtFrame, tempoAt, tempoChangeFrames, tempoMapOf, type TempoMap } from '../shared/tempo'
 
 export type { LaneTarget }
 
@@ -80,6 +80,20 @@ function mediaPosition(ms: number, inMs: number, outMs: number, mode: string): n
   return inMs + Math.min(ms, len)   // play once: holds / clears at the end
 }
 
+// Sličice časov clipov in dogodkov, predpomnjene po objektu (urejanje naredi nove objekte): tick
+// jih je vsako sličico razčlenil znova (F2: 0,25 ms na sličico pri 333 clipih)
+const frameCache = new WeakMap<object, { fps: number; t: number; d: number }>()
+function cachedFrames(o: { time: string; duration?: string }, fps: number) {
+  let c = frameCache.get(o)
+  if (!c || c.fps !== fps) {
+    c = { fps, t: smpteToFrames(o.time, fps), d: o.duration ? smpteToFrames(o.duration, fps) : 0 }
+    frameCache.set(o, c)
+  }
+  return c
+}
+const timeF = (o: { time: string; duration?: string }, fps: number) => cachedFrames(o, fps).t
+const durF_ = (o: { time: string; duration?: string }, fps: number) => cachedFrames(o, fps).d
+
 export class Scheduler {
   private transport: Transport
   private osc: OscClient
@@ -90,6 +104,10 @@ export class Scheduler {
   private lastSent = new Map<string, number | string>()
   // Lanes whose keyframe span contained the playhead on the previous tick
   private wasInside = new Set<string>()
+  // Ena steza na parameter Arene (F1): katera je ta trenutek pošiljala (ključ: id parametra ali OSC naslov)
+  private paramWinner = new Map<string, string>()
+  private arbCands = new Map<string, { auto: AutomationSubTrack; prio: number; rank: number }>()
+  private arbAll: { auto: AutomationSubTrack; inside: boolean }[] = []
   private targets = new Map<string, LaneTarget>()
   // Manual changes in Resolume on automated parameters: last value we sent / last value seen
   // per lane, lanes suspended because the operator took over, and whether changes are recorded
@@ -162,7 +180,7 @@ export class Scheduler {
     this.indexLanes()
     // Only lanes whose value at the playhead changed are sent (dedupe by lane); re-sending
     // everything on every edit would overwrite what the operator does in Resolume.
-    this.updateAllAutomation(this.transport.now())
+    this.updateAllAutomation(this.automationFrame())
     this.relinkEdited()
   }
 
@@ -279,6 +297,9 @@ export class Scheduler {
     if (hi < db || !(bpb > 0)) return
     // Takti po mapi tempa (z avtomatizacijo tempa niso enako dolgi)
     const bar = (f: number) => Math.floor((beatsAtFrame(m, f) - beatsAtFrame(m, db)) / bpb)
+    // Sprememba tempa (korak, začetek ali konec prehoda) na poti: Arena jo dobi z zamikom ene
+    // sličice, zato se njen beat malo zamakne; na naslednji črti takta se znova poravna
+    if (this.resyncedSinceStart && m.segs.length > 1 && tempoChangeFrames(m).some(c => c > lo && c <= hi)) this.resyncedSinceStart = false
     if (this.resyncedSinceStart || bar(lo) >= bar(hi)) return
     this.resyncedSinceStart = true
     this.osc.send('/composition/tempocontroller/resync', 1)   // press + release, like the button
@@ -291,7 +312,7 @@ export class Scheduler {
     this.dropGoneLanes()
     this.syncWsParams()
     this.indexLanes()
-    this.updateAllAutomation(this.transport.now())
+    this.updateAllAutomation(this.automationFrame())
   }
 
   // Lanes no longer in the show (another timeline): what was seen of them is stale; when they
@@ -304,6 +325,9 @@ export class Scheduler {
     for (const t of this.show?.tracks ?? []) if (t.type === 'layer' || t.type === 'group')
       for (const a of (t as LayerTrack | GroupTrack).automations) ids.add(a.id)
     for (const id of [...this.lastSeen.keys()]) if (!ids.has(id)) this.lastSeen.delete(id)
+    // Zmagovalec izbrisane steze ali prejšnjega timelinea ne velja več (ne ob vsakem urejanju:
+    // to bi ob vlečenju vsakič znova poslalo vse parametre)
+    for (const [k, id] of [...this.paramWinner]) if (!ids.has(id)) this.paramWinner.delete(k)
     let dropped = false
     for (const id of [...this.overridden.keys()]) if (!ids.has(id)) { this.overridden.delete(id); dropped = true }
     if (dropped) this.emitOverrides()
@@ -527,7 +551,7 @@ export class Scheduler {
     const away = awayP ? String(awayP.value) : null
     const hold = !this.transport.playing && follows(cue)
     // The three sets are independent (each only has to land before the connect): sent together,
-    // the connect waits one round trip, not three — during playback every one of them is late
+    // the connect waits one round trip, not three: during playback every one of them is late
     // A free-running clip starts from its own start, a following one from the playhead
     const ms = mediaMsAt(cue, c, follows(cue) ? this.transport.exactFrame() : smpteToFrames(cue.time, fps), fps)
     await Promise.all([
@@ -631,6 +655,7 @@ export class Scheduler {
     this.lastSeen.clear()
     this.lastSent.clear()
     this.wasInside.clear()
+    this.paramWinner.clear()
     this.tempoSent = null   // tempo timelinea gre spet v Areno
     // Which clip is on air is not known any more (the operator may have triggered others):
     // the next Play / move connects the timeline's clips again instead of only moving them
@@ -661,13 +686,19 @@ export class Scheduler {
   private resetAt = new Map<number, number>()
 
   /** Hand overridden lanes back to the timeline (all, or the given ids). */
+  /** Sličica za vrednosti ob urejanju: med predvajanjem točna (decimalna), kot jo pošilja tick;
+   *  zaokrožena bi bila do pol sličice zadaj in vrednosti bi skakale naprej in nazaj. */
+  private automationFrame() {
+    return this.transport.playing ? this.transport.exactFrame() : this.transport.now()
+  }
+
   reenable(ids?: string[]) {
     for (const id of ids ?? [...this.overridden.keys()]) {
       this.overridden.delete(id)
       this.lastSent.delete(id)
     }
     this.emitOverrides()
-    this.updateAllAutomation(this.transport.now(), true)   // nothing while detached
+    this.updateAllAutomation(this.automationFrame(), true)   // nothing while detached
   }
 
   /** Value set by the app itself (engine or inspector fader): not an operator change. */
@@ -727,6 +758,12 @@ export class Scheduler {
     if (this.isEcho(target.paramId, value, target)) return
     const v = normalize({ kind: target.kind, min: target.min, max: target.max, options: target.options }, value)
     if (this.recordArmed) {
+      // REC piše samo v stezo, ki ta trenutek velja za parameter (F1): prej je dobila točko vsaka
+      // kopija razrezanega clipa, tudi skrite, ki jih je engine nato pošiljal
+      // Zmagovalec šteje samo, če ta steza še obstaja in ima točke (nova prazna steza sicer nikoli
+      // ne zmaga in REC ne bi posnel ničesar)
+      const winner = this.paramWinner.get('p' + target.paramId)
+      if (winner && winner !== auto.id && (this.lanesByParam.get(target.paramId) ?? []).some(([a]) => a.id === winner && a.keyframes.length > 0)) return
       // Touch: the lane stops sending while the operator holds the parameter
       this.touchedAt.set(auto.id, Date.now())
       this.queueRecord(auto.id, v, target.kind === 'choice' ? String(value) : undefined)
@@ -772,18 +809,24 @@ export class Scheduler {
   reconnectWs() { this.ws.reconnect() }
 
   // Polls automated parameters (REST by id, ~0.3 ms each on localhost) that the WebSocket
-  // doesn't cover yet; every 2 s all of them, in case a push was missed.
+  // doesn't cover yet; every 10 s all of them, in case a push was missed.
   private watching = false
   private async watchManualChanges() {
     if (this.watching || !this.show || this.detached) return
     this.watching = true
     try {
-      const full = Date.now() - this.lastFullPoll > 2000
+      // Parametri, ki jih WebSocket javlja, samo kot varnostna mreža vsakih 10 s (F2: prej vsi
+      // vsaki 2 s, eden za drugim, tudi ko je WebSocket živ)
+      const full = Date.now() - this.lastFullPoll > 10000
       if (full) this.lastFullPoll = Date.now()
       for (const [auto, target] of [...this.watchedLanes()]) {
         if (!full && this.ws.isLive(target.paramId)) continue
+        const asked = Date.now()
         const p = await this.rest.getParamById(target.paramId)
         if (!p || p.value === undefined) continue
+        // Odgovor na poizvedbo, med katero smo parameter že poslali (skok, preklop steze), je star:
+        // ni operaterjev premik (prej je ob hitrih skokih steza sama šla v MANUAL)
+        if ((this.recentSent.get(target.paramId) ?? []).some(e => e.at >= asked)) continue
         this.observe(auto, target, p.value as number | string | boolean)
       }
     } finally {
@@ -820,7 +863,7 @@ export class Scheduler {
     if (T === this.lastFrame) {
       if (!this.transport.playing) { this.wasPlaying = false; return }
       // Between frames: the lanes move on at the exact (fractional) position, at most every
-      // AUTOMATION_MS — a fade or a move reaches Resolume as smoothly as it draws, not in
+      // AUTOMATION_MS: a fade or a move reaches Resolume as smoothly as it draws, not in
       // 25 steps a second
       if (performance.now() - this.autoAt >= AUTOMATION_MS) this.updateAutomationNow()
       return
@@ -887,7 +930,7 @@ export class Scheduler {
       if (track.type === 'trigger') {
         const t = track as TriggerTrack
         for (const evt of t.events) {
-          const f = smpteToFrames(evt.time, fps)
+          const f = timeF(evt, fps)
           if (f > lo && f <= hi) this.fireCue(evt, t.resolumeLayer)
         }
       } else if (track.type === 'layer') {
@@ -899,17 +942,17 @@ export class Scheduler {
         // end up to TAKEOVER_FRAMES later) isn't cleared at all: the next one replaces it,
         // so Resolume's layer transition blends A into B instead of A into an empty layer.
         for (const clip of lt.clips) {
-          const durF = smpteToFrames(clip.duration, fps)
+          const durF = durF_(clip, fps)
           if (durF <= 0) continue
-          const endF = smpteToFrames(clip.time, fps) + durF
+          const endF = timeF(clip, fps) + durF
           if (!(endF > lo && endF <= hi && this.activeCue.get(layer) === clip.id)) continue
-          const next = lt.clips.some(c => { const f = smpteToFrames(c.time, fps); return c !== clip && f > lo && f <= endF + TAKEOVER_FRAMES })
+          const next = lt.clips.some(c => { const f = timeF(c, fps); return c !== clip && f > lo && f <= endF + TAKEOVER_FRAMES })
           if (!next) this.clearLayer(layer)
         }
         // Cross-deck cues start their deck switch PREROLL_MS early so they fire on time
         const pre = Math.ceil((PREROLL_MS / 1000) * fps)
         for (const clip of lt.clips) {
-          const sf = smpteToFrames(clip.time, fps)
+          const sf = timeF(clip, fps)
           const target = this.deckIndexOf(clip)
           const crossDeck = target !== 0 && target !== this.homeDeck && this.decks.length > 0
           if (crossDeck && sf - pre > lo && sf - pre <= hi && !this.prerolled.has(clip.id)) {
@@ -940,6 +983,8 @@ export class Scheduler {
   }
 
   private updateAllAutomation(T: number, force = false) {
+    this.arbCands.clear()
+    this.arbAll.length = 0
     if (!this.show || this.detached) return
     this.updateTempo(T, force)
     const fps = this.show.frameRate
@@ -954,9 +999,75 @@ export class Scheduler {
         }
       } else if (track.type === 'layer' || track.type === 'group') {
         if (track.type === 'group' ? (track as GroupTrack).muted : isMuted(track as LayerTrack, mutedGroups)) continue
-        for (const auto of (track as LayerTrack | GroupTrack).automations) this.updateLane(auto, T, fps, force)
+        const clips = track.type === 'layer' ? (track as LayerTrack).clips : null
+        for (const auto of (track as LayerTrack | GroupTrack).automations) this.considerLane(auto, clips, T, fps)
       }
     }
+    // Pošlje samo zmagovalna steza vsakega parametra. Ko zmagovalec zamenja, pošlje takoj
+    // (njena zadnja vrednost ne velja več, ker je vmes pošiljala druga steza)
+    const winners = new Set<string>()
+    for (const [key, c] of this.arbCands) {
+      winners.add(c.auto.id)
+      if (this.paramWinner.get(key) !== c.auto.id) {
+        this.paramWinner.set(key, c.auto.id)
+        this.lastSent.delete(c.auto.id)
+      }
+      this.updateLane(c.auto, T, fps, force)
+    }
+    // Poražene steze: samo sledenje, ali je playhead v njihovih točkah (za pošiljanje konca fade)
+    for (const a of this.arbAll) {
+      if (winners.has(a.auto.id)) continue
+      if (a.inside) this.wasInside.add(a.auto.id); else this.wasInside.delete(a.auto.id)
+    }
+    this.arbCands.clear()
+    this.arbAll.length = 0
+  }
+
+  /** Izbira ene steze na parameter Arene po času, nikoli po vrstnem redu v seznamu (F1).
+   *  Prej je ob skoku zmagala zadnja steza v seznamu (clip je lahko ostal črn), med predvajanjem
+   *  pa tista, ki se je spreminjala. Prednost: 3 = steza clipa, ki je pod playheadom;
+   *  2 = steza, katere točke obsegajo playhead; 1 = steza, ki je že končala (zadnja končana
+   *  zmaga, kot ob skoku čez fade); 0 = steza, ki se še ni začela (najbližja zmaga). */
+  private considerLane(auto: AutomationSubTrack, clips: ClipCue[] | null, T: number, fps: number) {
+    if (auto.enabled === false || !auto.keyframes.length) return
+    const target = this.targets.get(auto.id)
+    const key = target ? 'p' + target.paramId : auto.ref ? null : 'o' + auto.target
+    if (key === null) return   // cilj v Areni manjka: ta steza ne pošilja nič
+    const kfs = frameKeyframes(auto.keyframes, fps, t => smpteToFrames(t, fps))
+    const first = kfs[0].frame, last = kfs[kfs.length - 1].frame
+    let prio: number, rank: number
+    const cue = auto.clipId && clips ? clips.find(c => c.id === auto.clipId) : undefined
+    const cs = cue ? timeF(cue, fps) : 0, cd = cue ? durF_(cue, fps) : 0
+    // F3a: steza, ki sledi clipom (ena za vse kose), je "steza clipa pod playheadom", ko je pod
+    // njim clip, ki mu sledi; med kosi šteje kot končana (prej je tam steza kosa že končala)
+    const fol = !cue && clips ? this.followedCueAt(auto, clips, T, fps) : -1
+    if (cue && cd > 0 && T >= cs && T < cs + cd) { prio = 3; rank = cs }
+    else if (fol >= 0) { prio = 3; rank = fol }
+    else if (T >= first && T <= last && fol === -2) { prio = 1; rank = kfs[lowerBound(kfs, Math.floor(T) + 1) - 1].frame }
+    else if (T >= first && T <= last) { prio = 2; rank = first }
+    else if (T > last) { prio = 1; rank = last }
+    else { prio = 0; rank = -first }
+    // Steza, ki jo operater drži (MANUAL, REC), tekmuje enako: če zmaga, ne pošlje nihče
+    this.arbAll.push({ auto, inside: T >= first && T <= last })
+    const cur = this.arbCands.get(key)
+    if (!cur || prio > cur.prio || (prio === cur.prio && rank > cur.rank)) this.arbCands.set(key, { auto, prio, rank })
+  }
+
+  /** Začetek clipa pod T, ki mu steza sledi (parameter clipa: kos njegovega clipa, parameter
+   *  layerja s followsClips: katerikoli clip); -2 = steza sledi clipom, a pod T ni nobenega;
+   *  -1 = steza ne sledi clipom. Brez alokacij (teče vsak tick). */
+  private followedCueAt(auto: AutomationSubTrack, clips: ClipCue[], T: number, fps: number): number {
+    if (auto.layerBound) return -1
+    const clipScope = auto.ref?.scope === 'clip'
+    if (!clipScope && !auto.followsClips) return -1
+    const rid = clipScope ? auto.ref!.clipId : undefined
+    let best = -1
+    for (const c of clips) {
+      if (rid != null && c.clipId !== rid) continue
+      const s = timeF(c, fps), d = durF_(c, fps)
+      if (d > 0 && T >= s && T < s + d && s > best) best = s
+    }
+    return best >= 0 ? best : -2
   }
 
   private updateLane(auto: AutomationSubTrack, T: number, fps: number, force: boolean) {

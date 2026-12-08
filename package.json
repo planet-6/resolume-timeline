@@ -10,8 +10,9 @@
     "web": "vite --config web.vite.config.ts",
     "test:ltc": "node scripts/ltc-test.mjs",
     "postinstall": "",
-    "dist": "electron-vite build && electron-builder --mac",
-    "dist:dir": "electron-vite build && electron-builder --mac dir"
+    "dist": "npm run build:native && electron-vite build && electron-builder --mac",
+    "dist:dir": "npm run build:native && electron-vite build && electron-builder --mac dir",
+    "build:native": "mkdir -p build/native && swiftc -O native/ltc-capture.swift -o build/native/ltc-capture"
   },
   "dependencies": {
     "node-osc": "^9.1.0",
@@ -73,6 +74,12 @@
     "dmg": {
       "title": "Resolume Timeline"
     },
-    "afterPack": "build/after-pack.cjs"
+    "afterPack": "build/after-pack.cjs",
+    "extraFiles": [
+      {
+        "from": "build/native/ltc-capture",
+        "to": "MacOS/ltc-capture"
+      }
+    ]
   }
 }
