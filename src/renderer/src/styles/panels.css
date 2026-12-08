@@ -45,6 +45,7 @@
 .bottom-panel .btn.ghost:disabled { background: transparent; color: var(--text-disabled); cursor: default; }
 
 .bp-body { flex: 1; overflow-y: auto; overflow-x: hidden; background: var(--bg-lane); }
+.bottom-panel.docked .bp-body, .bottom-panel.docked .bp-params, .bottom-panel.docked .bp-param-grid { min-width: 0; max-width: 100%; }   /* F1: dok se ni smel pomikati vstran */
 .bp-empty { color: var(--text-dim); font-size: var(--fs-ui); padding: 12px; }
 
 /* Property / parameter rows: 24px including the 1px black separator */
@@ -130,6 +131,169 @@ input[type=range].bp-slider {
 .bp-cue-dur { color: var(--text-dim); }
 .bp-cue-row .btn { height: 100%; }
 
+/* ── Panel parametrov v doku (F2e, BottomPanel.tsx): Arenin vrstni red, Clip · Layer · Group spodaj.
+   Mere iz design/project/setup/Parameters.dc.html in Inspector.dc.html ── */
+.ip-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-monitor); font-size: var(--fs-label); color: var(--text); }
+.ip-title {
+  position: relative; flex: none; min-height: 52px; padding: 7px 40px 8px 16px; background: var(--bg-lane);
+  box-shadow: inset 3px 0 0 var(--stripe), inset 0 -1px 0 var(--bg-gutter);
+}
+.ip-title-main { display: flex; align-items: center; gap: 8px; height: 22px; min-width: 0; }
+.ip-num {
+  min-width: 22px; height: 20px; padding: 0 4px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  background: #111; color: var(--text-hi); font-size: var(--fs-ui); font-weight: 700;
+}
+.ip-name { min-width: 0; font-size: var(--fs-body); font-weight: 700; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-count { flex: none; font-size: var(--fs-label); color: var(--text-dim); white-space: nowrap; }
+.ip-title-sub { margin-top: 2px; font-size: var(--fs-ui); line-height: 16px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-general .ip-title-sub { margin: 0 0 3px; }
+.ip-tc { color: var(--text); }
+.ip-ro { position: absolute; right: 40px; top: 8px; }
+.ip-close {
+  position: absolute; right: 6px; top: 7px; width: 28px; height: 24px; border: none; background: transparent;
+  color: var(--text-dim); font-size: var(--fs-label); cursor: pointer;
+}
+.ip-close:hover { background: var(--bg-track); color: var(--text-hi); }
+
+.ip-filter { flex: none; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 12px; box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.ip-search-box { position: relative; flex: 1; min-width: 0; }
+.ip-search-box svg { position: absolute; left: 10px; top: 7px; pointer-events: none; }
+.ip-search {
+  width: 100%; height: 28px; padding: 0 10px 0 30px; border: 0; border-radius: 0; outline: none;
+  background: var(--bg-well); box-shadow: inset 0 0 0 1px #525252; color: var(--text-hi); font: inherit; font-size: var(--fs-label);
+}
+.ip-search::placeholder { color: var(--text-faint); }
+.ip-search:focus { box-shadow: inset 0 0 0 1px var(--select); }
+.ip-check { display: flex; align-items: center; gap: 8px; flex: none; font-size: var(--fs-label); color: var(--text); white-space: nowrap; cursor: pointer; }
+.ip-check input[type=checkbox] { width: 16px; height: 16px; margin: 0; }
+.ip-check:has(input:disabled) { color: var(--text-disabled); cursor: default; }
+
+.ip-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.ip-flex { flex: 1; }
+.ip-empty, .ip-hint { padding: 12px 16px; font-size: var(--fs-ui); line-height: 16px; color: var(--text-faint); }
+.ip-note { padding: 6px 16px; font-size: var(--fs-ui); color: var(--loop); box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+
+/* Razdelek (Video, Transform, Effects › …): 26 px */
+.ip-sec-head {
+  width: 100%; height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border: none;
+  background: var(--bg-lane); box-shadow: inset 0 -1px 0 var(--bg-gutter); color: var(--text-dim); cursor: pointer; text-align: left;
+}
+.ip-sec-head:hover { background: var(--bg-track); }
+.ip-tri { width: 12px; flex: none; font-size: var(--fs-ui); color: var(--text-dim); }
+.ip-sec-title {
+  min-width: 0; font-size: var(--fs-ui); font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ip-sec-count { flex: none; font-size: var(--fs-ui); color: var(--text-faint); }
+.ip-sec-anim { flex: none; font-size: var(--fs-ui); font-weight: 700; }
+
+/* Vrstica parametra: 30 px, animiran 50 px (druga vrstica z lastnikom in Lane ›) */
+.ip-row { padding: 0 4px 0 16px; background: var(--bg-monitor); box-shadow: inset 0 -1px 0 #1f1e1d; }
+.ip-row.manual { background: #221a10; }
+.ip-row.sel { background: #2a2a26; box-shadow: inset 4px 0 0 var(--select), inset 0 -1px 0 #1f1e1d; }
+.ip-row.sel .ip-pname { color: var(--text-hi); font-weight: 600; }
+.ip-line { height: 30px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ip-pname { flex: 1 1 100px; min-width: 76px; font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Ime in kontrola si delita prostor (dok 300-520): ime nikoli pod 76 px, kontrola raste do 160 */
+.ip-ctl { flex: 0 1 140px; min-width: 64px; max-width: 160px; display: flex; align-items: center; }
+input[type=range].ip-fader {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; padding: 0; background: transparent; cursor: pointer;
+}
+input[type=range].ip-fader::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, var(--f) var(--p), var(--bg-control) var(--p)); }
+input[type=range].ip-fader::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 8px; height: 16px; margin-top: -6px; border-radius: 1px;
+  background: var(--t); box-shadow: 0 0 0 1px #000;
+}
+input[type=range].ip-fader:hover::-webkit-slider-thumb { background: var(--text-hi); }
+.ip-choice {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 24px; padding: 0 22px 0 8px; border: 0; border-radius: 0;
+  background: var(--bg-well) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23b0b0b0'/%3E%3C/svg%3E") no-repeat right 8px center;
+  box-shadow: inset 0 0 0 1px #525252; color: var(--text); font: inherit; font-size: var(--fs-label); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ip-choice:disabled, .ip-bool:disabled { color: var(--text-disabled); cursor: default; }
+.ip-bool {
+  height: 24px; padding: 0 12px; border: none; background: var(--bg-control); color: var(--text);
+  font-size: var(--fs-label); font-weight: 600; cursor: pointer;
+}
+.ip-bool.on { background: var(--bg-pressed); color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
+.ip-bool:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.ip-val {
+  width: 72px; flex: none; padding: 0; border: none; background: transparent; text-align: right;
+  font-family: var(--font-tc); font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text;
+}
+button.ip-val:hover:not(:disabled) { box-shadow: inset 0 -1px 0 var(--text-faint); }
+button.ip-val:disabled { cursor: default; }
+input.ip-val-edit { height: 24px; padding: 0 4px; background: var(--bg-well); box-shadow: inset 0 0 0 1px var(--select); color: var(--text-hi); outline: none; }
+.ip-key {
+  width: 28px; height: 24px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  border: none; background: transparent; box-shadow: inset 0 0 0 1px #525252; cursor: pointer;
+}
+.ip-key.anim { background: var(--bg-header); }
+.ip-key:hover:not(:disabled) { background: var(--bg-hover); }
+.ip-key:disabled { opacity: .4; cursor: default; }
+.ip-key-spacer { width: 28px; flex: none; }
+.ip-swatch { width: 48px; height: 16px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+.ip-line2 { height: 18px; margin-bottom: 2px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ip-badge {
+  height: 18px; padding: 0 5px; flex: none; display: inline-flex; align-items: center; border-radius: 2px;
+  font-size: var(--fs-meta); font-weight: 700; letter-spacing: .06em; white-space: nowrap;
+}
+.ip-off { background: var(--bg-control); color: var(--text); }
+.ip-manual { background: var(--loop); color: #111; }
+.ip-missing { color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.ip-meta { min-width: 0; font-size: var(--fs-ui); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-tool {
+  height: 18px; padding: 0 7px; flex: none; display: inline-flex; align-items: center; border: none;
+  background: var(--bg-control); color: var(--text); font-size: var(--fs-ui); font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.ip-tool:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.ip-tool.sel, .ip-tool.sel:hover { background: var(--select); color: #111; }
+.ip-tool.ip-back { background: transparent; color: var(--loop); box-shadow: inset 0 0 0 1px var(--loop); }
+.ip-frow .ip-tool { height: 24px; }
+
+/* Zavihki obsega spodaj (Gregor, 8. 12.) */
+.ip-tabs { flex: none; height: 40px; display: flex; align-items: center; gap: 1px; padding: 0 12px; background: var(--bg-lane); box-shadow: inset 0 1px 0 var(--bg-gutter); }
+.ip-tab {
+  flex: 1; min-width: 0; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: none;
+  background: var(--bg-control); color: var(--text); font-size: var(--fs-label); font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.ip-tab:hover { background: var(--bg-hover); color: var(--text-hi); }
+.ip-tab.on, .ip-tab.on:hover { background: var(--bg-hover); color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
+.ip-tab-n { font-family: var(--font-tc); font-size: var(--fs-ui); font-weight: 700; }
+
+/* Polja kosa in splošnega Inspectorja: stolpec oznak 104, vrednosti desno */
+.ip-frow { min-height: 40px; display: flex; align-items: center; padding: 0 16px; box-shadow: inset 0 -1px 0 #1f1e1d; }
+.ip-lbl { width: 104px; flex: none; font-size: var(--fs-ui); color: var(--text-dim); }
+.ip-fbody { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.ip-fval { min-width: 0; font-size: 14px; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-fval.mono { font-family: var(--font-tc); font-variant-numeric: tabular-nums; }
+.ip-fld {
+  height: 28px; flex: none; display: inline-flex; align-items: center; padding: 0 10px; border: 0; border-radius: 0;
+  background: var(--bg-well); box-shadow: inset 0 0 0 1px #525252; color: var(--text-hi);
+  font-family: var(--font-tc); font-size: 14px; white-space: nowrap;
+}
+input.ip-tcin { width: 124px; outline: none; }
+input.ip-tcin:focus { box-shadow: inset 0 0 0 1px var(--select); }
+input.ip-tcin:disabled { color: var(--text-disabled); }
+.ip-fsub { font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-fsub.mono { font-family: var(--font-tc); }
+.ip-stack { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; min-width: 0; }
+.ip-pair { display: flex; gap: 1px; flex: none; }
+.btn.ip-sq { width: 28px; height: 28px; padding: 0; }
+.ip-cue { box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.ip-cue-head { height: 30px; background: #241c12; box-shadow: inset 3px 0 0 var(--scope-clip), inset 0 -1px 0 var(--bg-gutter); }
+.ip-cue-head:hover { background: #2e2416; }
+.ip-cue-head .ip-sec-title { color: var(--text); }
+.ip-cue-actions { height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 16px; background: var(--bg-lane); box-shadow: inset 0 1px 0 var(--bg-gutter); }
+.btn.ip-fire { height: 32px; padding: 0 14px; gap: 6px; text-transform: none; letter-spacing: 0; font-size: var(--fs-label); }
+.ip-fire-tri { color: var(--live); }
+.btn.ip-fire:disabled .ip-fire-tri { color: var(--text-disabled); }
+.btn.ip-del { height: 32px; padding: 0 12px; text-transform: none; letter-spacing: 0; font-size: var(--fs-label); background: transparent; color: var(--danger); box-shadow: inset 0 0 0 1px #5a2a28; }
+.btn.ip-del.armed { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
+.ip-inline { flex: none; }
+
 /* ── Clip browser ─────────────────────────────────────────────────── */
 
 .clip-browser {
@@ -142,12 +306,19 @@ input[type=range].bp-slider {
   padding-left: 10px; background: var(--bg-header); border-bottom: 1px solid var(--bg-gutter);
 }
 .browser-title {
-  flex: 1; align-self: center; color: var(--text-dim); font-size: var(--fs-meta); font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.08em;
+  flex: 1; align-self: center; color: var(--text-dim); font-size: var(--fs-ui); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.06em;
 }
 .btn.browser-icon { height: 100%; padding: 0; width: var(--target-min); }
 
-.browser-search { flex-shrink: 0; padding: 6px; border-bottom: 1px solid var(--bg-gutter); }
+.browser-search { flex-shrink: 0; padding: 6px; border-bottom: 1px solid var(--bg-gutter); display: flex; align-items: center; gap: 6px; }
+/* Osveži (F2d): ob imenu decka ali ob iskanju */
+.browser-refresh {
+  flex: none; width: 24px; height: 20px; padding: 0; border: none; background: transparent; cursor: pointer;
+  color: var(--text-dim); font-size: var(--fs-label); line-height: 1;
+}
+.browser-refresh:hover:not(:disabled) { color: var(--text-hi); background: var(--bg-hover); }
+.browser-refresh:disabled { cursor: default; color: var(--text-faint); }
 .browser-search-inp {
   width: 100%; height: var(--target-min); padding: 0 8px;
   background: var(--bg-track); border: 1px solid var(--border-field); border-radius: 0;
@@ -323,13 +494,22 @@ input[type=range].bp-slider {
 .keys-body { overflow-y: auto; padding: var(--sp-2) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
 .keys-body h3 { margin: var(--sp-2) 0 var(--sp-1); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
 .keys-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: var(--sp-3); align-items: baseline; padding: 3px 0; font-size: var(--fs-ui); color: var(--text); }
+.midi-sheet { width: 640px; }
+.midi-note { margin: var(--sp-2) 0; color: var(--text-dim); font-size: var(--fs-ui); line-height: 1.45; }
+.midi-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px auto auto; gap: var(--sp-2); align-items: center; padding: 8px 0; box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.midi-row.learning { box-shadow: inset 0 -1px 0 var(--bg-gutter), inset 3px 0 0 var(--loop); padding-left: 8px; }
+.midi-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.midi-what b { color: var(--text-hi); font-size: var(--fs-ui); }
+.midi-what span { color: var(--text-dim); font-size: var(--fs-meta); }
+.midi-bind { font-size: var(--fs-ui); color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.midi-bind.none { color: var(--text-faint); }
+.midi-row.learning .midi-bind { color: var(--loop); }
+.midi-status { display: flex; flex-direction: column; gap: 4px; margin-top: var(--sp-2); color: var(--text-dim); font-size: var(--fs-meta); }
+.midi-err { color: var(--loop); }
 .keys-row kbd { font-family: var(--font-tc); font-size: var(--fs-ui); color: var(--text-hi); white-space: nowrap; }
 
 /* Pregled avtomatizacij (desni panel, izmenično s CLIPS) */
 .auto-panel { width: 280px; }
-.auto-panel-tools { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--bg-gutter); }
-.auto-panel-tools .btn { height: var(--target-min); font-size: var(--fs-ui); }
-.auto-panel-tools .kbd { margin-left: 4px; color: var(--text-faint); font-family: var(--font-tc); font-size: var(--fs-meta); }
 .auto-panel-manual {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
   border: none; border-bottom: 1px solid var(--bg-gutter); background: color-mix(in srgb, var(--loop) 18%, var(--bg-well));
@@ -374,3 +554,34 @@ input[type=range].bp-slider {
 .bp-row-action { position: sticky; bottom: 0; z-index: 2; background: var(--bg-header); box-shadow: 0 -1px 0 var(--bg-gutter); }
 .btn.bp-delete { margin-left: 24px; margin-right: 0; }
 .bp-val.bp-offline { color: var(--text-faint); }
+
+/* F3b: panel Automation kot pregled / navigator (skupina, njeni layerji zamaknjeni, ena vrstica na
+   stezo z značko lastnika in mini krivuljo v slogu lastnika) */
+.auto-panel .auto-panel-manual { display: none; }
+.ap-manual {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--bg-gutter);
+  background: color-mix(in srgb, var(--loop) 14%, var(--bg-well)); font-size: var(--fs-label);
+}
+.ap-manual-text { flex: 1; color: var(--loop); }
+.ap-filter { padding: 8px 12px; border-bottom: 1px solid var(--bg-gutter); }
+.ap-filter-input {
+  width: 100%; height: 28px; padding: 0 8px; background: var(--bg-well); color: var(--text-hi);
+  border: 1px solid var(--border-field); outline: none; font-size: var(--fs-label);
+}
+.ap-filter-input:focus { border-color: var(--focus-ring); }
+button.ap-group-head { width: 100%; border: none; cursor: pointer; color: var(--text); text-align: left; }
+.ap-tri { width: 10px; color: var(--text-dim); font-size: var(--fs-meta); flex: none; }
+.ap-tag { flex: none; font-size: var(--fs-ui); font-weight: 700; color: var(--text-dim); }
+.ap-group-name { flex: 1; }
+.ap-count { flex: none; color: var(--text-dim); font-size: var(--fs-ui); }
+.ap-group.member .ap-group-head { padding-left: 20px; }
+.ap-group.member .ap-row { padding-left: 24px; }
+.ap-row { gap: 10px; min-height: 44px; }
+.ap-row.sel { background: #2a2a26; box-shadow: inset 4px 0 0 var(--select); }
+.ap-row .ah-badge { width: 52px; justify-content: center; }
+.ap-sub { display: flex; align-items: center; gap: 6px; font-size: var(--fs-ui); }
+.ap-sub .ah-chip { height: 16px; font-size: 10px; }
+.ap-chip { flex: none; height: 16px; padding: 0 4px; display: inline-flex; align-items: center; background: var(--bg-control); color: var(--text-dim); font-size: 10px; font-weight: 700; }
+.ap-a { color: var(--select); font-size: var(--fs-ui); font-weight: 700; }
+.ap-spark { background: #121110; }
+.ap-row.off .ap-name { text-decoration: none; }

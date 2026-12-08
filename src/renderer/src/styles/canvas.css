@@ -122,7 +122,7 @@
    lines up with the timeline canvas. Height must match BAR_H in OverviewBar.tsx. */
 
 .timeline-column { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden; gap: 1px; }
-.overview-bar { height: 22px; flex-shrink: 0; display: flex; gap: 1px; background: var(--bg-gutter); }
+.overview-bar { height: 24px; flex-shrink: 0; display: flex; gap: 1px; background: var(--bg-gutter); }
 .overview-label {
   width: var(--headers-w); flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
   padding: 0 10px; background: var(--bg-header);

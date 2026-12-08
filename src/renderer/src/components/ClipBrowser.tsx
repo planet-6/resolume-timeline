@@ -6,6 +6,8 @@ import { rv, layerDisplayName } from '../../../shared/resolume'
 import { decksOf } from '../decks'
 import { TOUCH } from '../touch'
 
+const THUMB_CONCURRENCY = 4   // sličic clipov hkrati (Resolumov spletni strežnik)
+
 // Empty slots are listed by Resolume too; they cannot be triggered meaningfully
 const isEmptySlot = (clip: ResolumeClip) => rv(clip.connected as any, '') === 'Empty'
 
@@ -14,7 +16,7 @@ const api = (window as any).timeline
 interface Props {
   tracks: Track[]
   liveComposition: ResolumeComposition | null   // the app's 2 s polling: refresh when layers, clips or the deck change
-  onClose: () => void
+  onClose: () => void   // dok ga zapre v vrstici zavihkov (F2c); panel nima več svojega ✕
   onDragStart: (data: DragClipData) => void
   onDragEnd: () => void
   onPlace: (clips: DragClipData[]) => void   // touch: picked clips go where the timeline is tapped
@@ -29,7 +31,7 @@ function contentKey(comp: ResolumeComposition | null): string {
   ).join(';')
 }
 
-export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onDragEnd, onPlace }: Props) {
+export function ClipBrowser({ tracks, liveComposition, onDragStart, onDragEnd, onPlace }: Props) {
   const [composition, setComposition] = useState<ResolumeComposition | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -59,16 +61,22 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
           }
           return prev
         })
-        const jobs: Promise<void>[] = []
+        // Največ 4 hkrati: vse naenkrat bi med showom zasule Resolumov spletni strežnik
+        const todo: { layer: number; clip: number }[] = []
         for (const layer of comp.layers ?? []) {
           for (const clip of layer?.clips ?? []) {
             if (!clip || isEmptySlot(clip) || thumbsRef.current[`${layer.id}-${clip.id}`]) continue
-            jobs.push(api.getThumbnail(layer.id, clip.id).then((t: string | null) => {
-              if (t) setThumbnails(prev => ({ ...prev, [`${layer.id}-${clip.id}`]: t }))
-            }))
+            todo.push({ layer: layer.id, clip: clip.id })
           }
         }
-        await Promise.all(jobs)
+        const worker = async () => {
+          for (let j = todo.shift(); j; j = todo.shift()) {
+            const key = `${j.layer}-${j.clip}`
+            const t: string | null = await api.getThumbnail(j.layer, j.clip).catch(() => null)
+            if (t) setThumbnails(prev => ({ ...prev, [key]: t }))
+          }
+        }
+        await Promise.all(Array.from({ length: THUMB_CONCURRENCY }, worker))
       }
     } catch (e) { setError(String(e)) }
     setLoading(false)
@@ -154,16 +162,16 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
   }
 
   const q = query.trim().toLowerCase()
+  // Osveži iz Resolume (F2d): ob imenu decka (prej lastna vrstica "CLIPS ↺" pod zavihki doka);
+  // brez deckov (Arena ne odgovarja) ob iskanju
+  const refreshBtn = (
+    <button className="browser-refresh" onClick={() => refresh()} disabled={loading} title="Refresh the clips from Resolume" aria-label="Refresh">
+      {loading ? '…' : '↺'}
+    </button>
+  )
 
   return (
     <div className="clip-browser">
-      <div className="browser-header">
-        <span className="browser-title">Clips</span>
-        <button className="btn ghost browser-icon" onClick={() => refresh()} disabled={loading} title="Refresh from Resolume">
-          {loading ? '…' : '↺'}
-        </button>
-        <button className="btn ghost browser-icon" onClick={onClose} title="Close" aria-label="Close">✕</button>
-      </div>
 
       {decks.length > 0 && (
         // Numbered keys scale to 10+ decks (Resolume's own tabs are names; names don't fit
@@ -194,6 +202,7 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
               {(cuesByDeck.get(shownDeck.id) ?? 0) > 0 && (
                 <span className="deck-current-used">{cuesByDeck.get(shownDeck.id)} on timeline</span>
               )}
+              {refreshBtn}
             </div>
           )}
         </div>
@@ -204,6 +213,7 @@ export function ClipBrowser({ tracks, liveComposition, onClose, onDragStart, onD
           className="browser-search-inp" type="search" placeholder="Search clips…"
           value={query} onChange={e => setQuery(e.target.value)}
         />
+        {!shownDeck && refreshBtn}
       </div>
 
       <div className="browser-body">

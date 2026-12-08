@@ -9,6 +9,7 @@ import type { LaneStatusMap } from './laneStatus'
 import { smpteToFrames } from './components/timeUtils'
 import { beatsBetween, type Tempo } from './grid'
 import { displayOrder } from './trackOrder'
+import { cleanClipName } from './clipName'
 
 export interface ClipSpan { id: string; start: number; end: number; name: string; color?: string }   // id: the cue's
 
@@ -20,7 +21,7 @@ export interface ShowLane {
   moves: Move[]
   runs: StepRun[]           // quick step runs (strobes): one event each
   lo: number                // the span of values the lane uses (normalised): curves and bars are drawn
-  hi: number                // in it, so 100 → 125 % on a 0–1000 % parameter is not a flat line
+  hi: number                // in it, so 100 → 125 % on a 0-1000 % parameter is not a flat line
 }
 
 export interface ShowLayer {
@@ -141,7 +142,7 @@ function clipSpans(lt: LayerTrack, toF: (t: string) => number): ClipSpan[] {
     .filter((s, i, all) => i === 0 || all[i - 1].f !== s.f)
   return starts.map(({ c, f, d }, i) => {
     const nextF = i + 1 < starts.length ? starts[i + 1].f : Infinity
-    return { id: c.id, start: f, end: Math.min(d > 0 ? f + d : Infinity, nextF), name: c.clipName, color: c.color ?? c.resolumeColor }
+    return { id: c.id, start: f, end: Math.min(d > 0 ? f + d : Infinity, nextF), name: c.clipName ? cleanClipName(c.clipName) : `Clip ${c.clipIndex}`, color: c.color ?? c.resolumeColor }
   })
 }
 
@@ -186,7 +187,22 @@ export const sectionAt = (sections: readonly Section[], frame: number) =>
 export function laneValue(lane: ShowLane, laneStatus: LaneStatusMap, value: number, option?: string): string {
   const a = lane.lane, st = laneStatus[a.id]
   const range = { min: st?.info?.min ?? a.min, max: st?.info?.max ?? a.max, options: st?.info?.options ?? a.options, multiplier: st?.info?.multiplier }
+  // Parameter brez enote na 0-1 (Opacity, Amount ...) je za operaterja odstotek: "72 %", ne "0.722"
+  const unit = (st?.info?.suffix ?? '').trim()
+  if (lane.kind === 'range' && !unit && (range.min ?? 0) === 0 && (range.max ?? 1) === 1 && (range.multiplier ?? 1) === 1)
+    return `${Math.round(Math.max(0, Math.min(1, value)) * 100)} %`
   return formatValue(lane.kind, value, range, option, st?.info?.suffix)
+}
+
+/** Kratka koda imena markerja za ozek odsek: "Verse 2" → V2, "Chorus 1" → C1, "Bridge" → BR,
+ *  "Drop Intro" → DI (časovnica in trak odsekov v SHOW). */
+export function markerCode(name: string): string {
+  const num = (name.match(/\d+/g) ?? []).join('')
+  const words = name.replace(/\d+/g, ' ').split(/[^\p{L}]+/u).filter(Boolean)
+  if (!words.length) return num || name.slice(0, 2).toUpperCase()
+  const head = num ? words.slice(0, 2).map(w => w[0]).join('')
+    : words.length > 1 ? words.slice(0, 3).map(w => w[0]).join('') : words[0].slice(0, 2)
+  return (head + num).toUpperCase()
 }
 
 /** A move in words: "FADE OUT", "Strobe ON", "Blur 0 → 45 %", "Scale 100 → 140 → 100 %". */
@@ -199,7 +215,7 @@ export function moveText(lane: ShowLane, m: Move, laneStatus: LaneStatusMap): st
     if (v[0] < 0.01) return step ? 'CUT IN' : 'FADE IN'
   }
   if (lane.kind === 'boolean') return `${lane.name} ${last >= 0.5 ? 'ON' : 'OFF'}`
-  if (lane.kind === 'choice') return `${lane.name} → ${m.options?.[m.options.length - 1] || '—'}`
+  if (lane.kind === 'choice') return `${lane.name} → ${m.options?.[m.options.length - 1] || '\u2014'}`
   // The unit once, at the end: "0 → 45 %"
   const parts = v.map(x => laneValue(lane, laneStatus, x))
   const unit = /\s(\S+)$/.exec(parts[parts.length - 1])?.[1]

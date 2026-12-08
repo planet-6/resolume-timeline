@@ -14,7 +14,7 @@ import { T, TAG_COLORS } from '../theme'
 import { deckOfCue, type DeckInfo } from '../decks'
 import { smpteToFrames, framesToSmpte } from './timeUtils'
 
-const BAR_H = 22          // keep in sync with .overview-bar in canvas.css
+const BAR_H = 24          // keep in sync with .overview-bar in canvas.css (F2d: 24)
 const PAD_Y = 3
 const MAX_ROWS = 8        // more layers than this: several layers share a row
 const MAX_ROW_H = 8
@@ -135,6 +135,7 @@ interface Props {
   pxPerFrame: number
   onScrollFrame: (f: number) => void
   onPxPerFrame: (ppf: number) => void
+  onFit?: () => void   // dvojni klik: cela pesem (F5)
   onSeek: (f: number) => void
 }
 
@@ -142,7 +143,7 @@ type Drag = { mode: 'move' | 'left' | 'right'; grab: number; total: number; w: n
 
 export function OverviewBar({
   tracks, markers, fps, decks, endFrame, playing, readOnly,
-  scrollFrame, pxPerFrame, onScrollFrame, onPxPerFrame, onSeek,
+  scrollFrame, pxPerFrame, onScrollFrame, onPxPerFrame, onFit, onSeek,
 }: Props) {
   const frame = useFrame()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -307,6 +308,7 @@ export function OverviewBar({
   }
 
   const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (onFit) { onFit(); return }   // F5: dvojni klik na pregled = cela pesem (kot v Live)
     if (readOnly && playing) return
     const { total: tot, w: width } = live.current
     if (width === 0) return

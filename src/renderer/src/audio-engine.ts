@@ -7,8 +7,12 @@ export interface WaveformInfo {
   sampleRate: number
 }
 
+/** Dekodiran WAV: vzorci po kanalih (float -1..1). */
+export interface WavChannels { sampleRate: number; channels: Float32Array[] }
+
 // Pure-JS WAV decoder: PCM 8/16/24/32-bit and float 32/64, plain or WAVE_FORMAT_EXTENSIBLE.
-export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBuffer'>): AudioBuffer | null {
+// Samostojna (brez sklicev izven sebe): teče tudi v Workerju iz svojega besedila (parseWav.toString()).
+export function parseWav(ab: ArrayBuffer): WavChannels | null {
   const dv = new DataView(ab)
   let numChannels = 0, sampleRate = 0, bitsPerSample = 0, audioFormat = 0
   let dataOffset = -1, dataSize = 0
@@ -55,8 +59,8 @@ export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBu
   }
   console.log(`[AudioEngine] WAV: ${numChannels}ch ${sampleRate}Hz ${bitsPerSample}bit format=${audioFormat} samples=${numSamples}`)
 
-  const audioBuffer = ctx.createBuffer(numChannels, numSamples, sampleRate)
-  const channels = Array.from({ length: numChannels }, (_, c) => audioBuffer.getChannelData(c))
+  const channels = Array.from({ length: numChannels }, () => new Float32Array(numSamples))
+  const out = { sampleRate, channels }
 
   if (isPcm && bytesPerSample === 3) {
     const raw = new Uint8Array(ab, dataOffset, total * 3)
@@ -66,7 +70,7 @@ export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBu
         channels[c][i] = s / 8388608
       }
     }
-    return audioBuffer
+    return out
   }
 
   // Typed-array views need an element-aligned offset (data after an 18-byte fmt chunk isn't), else copy
@@ -84,7 +88,60 @@ export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBu
   for (let i = 0, j = 0; i < numSamples; i++) {
     for (let c = 0; c < numChannels; c++, j++) channels[c][i] = (pcm[j] + bias) * scale
   }
-  return audioBuffer
+  return out
+}
+
+/** Dekodiran WAV kot AudioBuffer (na glavni niti). */
+export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBuffer'>): AudioBuffer | null {
+  return toAudioBuffer(parseWav(ab), ctx)
+}
+
+function toAudioBuffer(w: WavChannels | null, ctx: Pick<BaseAudioContext, 'createBuffer'>): AudioBuffer | null {
+  if (!w || !w.channels.length) return null
+  const b = ctx.createBuffer(w.channels.length, w.channels[0].length, w.sampleRate)
+  w.channels.forEach((c, i) => b.copyToChannel(c as Float32Array<ArrayBuffer>, i))
+  return b
+}
+
+// ── WAV v Workerju (F2): 4-minutni WAV je bil 78 ms dolga naloga na glavni niti, ravno ob GO ────
+let wavWorker: Worker | null = null
+let wavWorkerDead = false   // Worker se je sesul (npr. zmanjkalo pomnilnika): odslej na glavni niti
+let wavSeq = 0
+const WAV_CRASH = 'crash' as const
+const wavPending = new Map<number, (r: WavChannels | null | typeof WAV_CRASH) => void>()
+/** Worker se je sesul med dekodiranjem; datoteka je lahko v redu (App jo dekodira znova). */
+class WavWorkerCrash extends Error {}
+function getWavWorker(): Worker | null {
+  if (wavWorker || wavWorkerDead) return wavWorker
+  try {
+    const src = `const parseWav = ${parseWav.toString()};
+onmessage = (e) => {
+  const { id, ab } = e.data
+  let r = null
+  try { r = parseWav(ab) } catch (err) { console.error('[wav worker]', err) }
+  postMessage({ id, r }, r ? r.channels.map(c => c.buffer) : [])
+}`
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'application/javascript' })))
+    w.onmessage = (e: MessageEvent<{ id: number; r: WavChannels | null }>) => {
+      wavPending.get(e.data.id)?.(e.data.r); wavPending.delete(e.data.id)
+    }
+    w.onerror = (ev) => {
+      console.error('[wav worker] crashed:', ev.message)
+      wavWorker = null; wavWorkerDead = true
+      for (const cb of wavPending.values()) cb(WAV_CRASH)
+      wavPending.clear()
+      try { w.terminate() } catch { /* že mrtev */ }
+    }
+    wavWorker = w
+  } catch { wavWorker = null }
+  return wavWorker
+}
+/** WAV dekodiran v Workerju (ArrayBuffer se prenese tja); brez Workerja na glavni niti. */
+export function parseWavOffThread(ab: ArrayBuffer): Promise<WavChannels | null | typeof WAV_CRASH> {
+  const w = getWavWorker()
+  if (!w) return Promise.resolve(parseWav(ab))
+  const id = ++wavSeq
+  return new Promise(res => { wavPending.set(id, res); w.postMessage({ id, ab }, [ab]) })
 }
 
 // Razlika med zvokom in playheadom, ki jo zvok še pusti (LTC skoki so precej večji), in najkrajši
@@ -109,32 +166,112 @@ export class AudioEngine {
 
   onWaveformReady?: (info: WaveformInfo) => void
 
-  async load(arrayBuffer: ArrayBuffer, fps: number, startOffsetFrames = 0): Promise<boolean> {
-    this._fps = fps
-    this._startOffsetFrames = startOffsetFrames
+  // Dekodirani zvoki po poti (F2): trenutni in NEXT, da GO ne dekodira znova (zadnji uporabljeni
+  // ostanejo; 4 min stereo je ~90 MB)
+  private static readonly CACHE_MAX = 3
+  private cache = new Map<string, { buffer: AudioBuffer; waveform: Float32Array | null }>()
+  private prefetching = new Set<string>()
+
+  private ensureCtx(): AudioContext {
+    if (!this.ctx) {
+      this.ctx = new AudioContext()
+      this.gainNode = this.ctx.createGain()
+      this._rewireOutput()
+    }
+    return this.ctx
+  }
+
+  private async decode(arrayBuffer: ArrayBuffer): Promise<AudioBuffer> {
+    const ctx = this.ensureCtx()
+    // WAV files: decode manually in pure JS to avoid Chromium SIGSEGV bug
+    // with certain WAV files (known issue in Chromium 120 / Electron 28); v Workerju (F2)
+    if (this._isWav(arrayBuffer)) {
+      const r = await parseWavOffThread(arrayBuffer)
+      if (r === WAV_CRASH) throw new WavWorkerCrash('WAV worker crashed')
+      const decoded = toAudioBuffer(r, ctx)
+      if (!decoded) throw new Error('WAV decode failed')
+      return decoded
+    }
+    return await ctx.decodeAudioData(arrayBuffer)
+  }
+
+  private remember(key: string, buffer: AudioBuffer) {
+    this.cache.delete(key)
+    this.cache.set(key, { buffer, waveform: null })
+    while (this.cache.size > AudioEngine.CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string)
+  }
+
+  // Vsako nalaganje (load, useCached, unload) dobi svojo številko: dekodiranje, ki se konča za
+  // novejšim nalaganjem, zvoka ne zamenja več (z Workerjem je dekodiranje asinhrono)
+  private loadToken = 0
+  /** Nobeno nalaganje na poti ne nastavi več zvoka (App ob preklopu timelinea). */
+  cancelLoads() { this.loadToken++ }
+
+  /** Zvok iz datoteke (ArrayBuffer se porabi). `key` (pot) ga shrani za naslednjič. `again` da
+   *  isto datoteko še enkrat, če se Worker sesuje (ArrayBuffer je že prenesen vanj): sicer bi bila
+   *  dobra datoteka prikazana kot manjkajoča. */
+  async load(arrayBuffer: ArrayBuffer, fps: number, startOffsetFrames = 0, key?: string, again?: () => ArrayBuffer): Promise<boolean> {
+    const token = ++this.loadToken
     try {
-      if (!this.ctx) {
-        this.ctx = new AudioContext()
-        this.gainNode = this.ctx.createGain()
-        this._rewireOutput()
+      let buf: AudioBuffer
+      try { buf = await this.decode(arrayBuffer) } catch (e) {
+        if (!(e instanceof WavWorkerCrash) || !again) throw e
+        buf = await this.decode(again())   // Worker je zdaj izklopljen: glavna nit
       }
-      // WAV files: decode manually in pure JS to avoid Chromium SIGSEGV bug
-      // with certain WAV files (known issue in Chromium 120 / Electron 28)
-      if (this._isWav(arrayBuffer)) {
-        const decoded = decodeWav(arrayBuffer, this.ctx)
-        if (!decoded) throw new Error('WAV decode failed')
-        this.buffer = decoded
-      } else {
-        this.buffer = await this.ctx.decodeAudioData(arrayBuffer.slice(0))
-      }
-      this._waveformData = null
-      const gen = ++this._waveformGen
-      this._computeWaveformAsync(gen).catch(e => console.error('[AudioEngine] waveform error:', e))
+      if (key) this.remember(key, buf)
+      if (token !== this.loadToken) return false   // med tem drugo nalaganje: ta zvok ni več trenutni
+      this._fps = fps
+      this._startOffsetFrames = startOffsetFrames
+      this.setBuffer(buf, key)
       return true
     } catch (e) {
       console.error('[AudioEngine] load failed:', e)
       return false
     }
+  }
+
+  /** Že dekodiran zvok (prejšnji GO ali vnaprej naložen NEXT); false = ga ni. */
+  useCached(key: string, fps: number, startOffsetFrames = 0): boolean {
+    const c = this.cache.get(key)
+    if (!c) return false
+    this.loadToken++
+    this.ensureCtx()
+    this._fps = fps
+    this._startOffsetFrames = startOffsetFrames
+    this.cache.delete(key); this.cache.set(key, c)   // nazadnje uporabljen
+    this.setBuffer(c.buffer, key)
+    return true
+  }
+
+  hasCached(key: string) { return this.cache.has(key) }
+  /** Datoteka na tej poti je nova (zamenjana): stara dekodirana ne velja. */
+  forget(key: string) { this.cache.delete(key) }
+
+  /** Dekodira zvok vnaprej (NEXT timeline), ne da bi zamenjal trenutnega. */
+  async prefetch(key: string, read: () => Promise<ArrayBuffer | null>) {
+    if (this.cache.has(key) || this.prefetching.has(key)) return
+    this.prefetching.add(key)
+    try {
+      const ab = await read()
+      if (!ab || this.cache.has(key)) return
+      const buf = await this.decode(ab)
+      if (!this.cache.has(key)) { this.remember(key, buf); this._computeWaveformAsync(buf, key, -1).catch(() => {}) }
+    } catch (e) { console.warn('[AudioEngine] prefetch failed:', e) }
+    finally { this.prefetching.delete(key) }
+  }
+
+  private setBuffer(buf: AudioBuffer, key?: string) {
+    this.buffer = buf
+    const gen = ++this._waveformGen
+    const known = key ? this.cache.get(key)?.waveform : null
+    if (known) {
+      this._waveformData = known
+      // Kot ob izračunu: App posluša onWaveformReady (po koncu tega klica)
+      queueMicrotask(() => { if (gen === this._waveformGen) this.onWaveformReady?.({ data: known, samplesPerPeak: this._samplesPerPeak, sampleRate: buf.sampleRate }) })
+      return
+    }
+    this._waveformData = null
+    this._computeWaveformAsync(buf, key, gen).catch(e => console.error('[AudioEngine] waveform error:', e))
   }
 
   private _isWav(ab: ArrayBuffer): boolean {
@@ -145,9 +282,9 @@ export class AudioEngine {
            dv.getUint32(8, false) === 0x57415645
   }
 
-  private async _computeWaveformAsync(gen: number): Promise<void> {
-    const buf = this.buffer
-    if (!buf) return
+  // gen -1 = vnaprej naložen zvok (ni trenutni): samo v predpomnilnik
+  private async _computeWaveformAsync(buf: AudioBuffer, key: string | undefined, gen: number): Promise<void> {
+    const live = () => gen === -1 ? !!key && this.cache.get(key)?.buffer === buf : gen === this._waveformGen
     const spp = this._samplesPerPeak
     const numPeaks = Math.ceil(buf.length / spp)
     const data = new Float32Array(numPeaks * 2)
@@ -157,10 +294,10 @@ export class AudioEngine {
     // Process in chunks of 1000 peaks (~5ms each), yielding between chunks
     const CHUNK = 1000
     for (let i = 0; i < numPeaks; i++) {
-      if (gen !== this._waveformGen) return  // cancelled by new load
+      if (!live()) return  // cancelled by new load
       if (i > 0 && i % CHUNK === 0) {
         await new Promise<void>(r => requestAnimationFrame(() => r()))
-        if (gen !== this._waveformGen) return
+        if (!live()) return
       }
       let mn = 0, mx = 0
       const s = i * spp, e = Math.min(s + spp, buf.length)
@@ -174,7 +311,9 @@ export class AudioEngine {
       data[i * 2] = mn
       data[i * 2 + 1] = mx
     }
-    if (gen === this._waveformGen) {
+    const c = key ? this.cache.get(key) : undefined
+    if (c && c.buffer === buf) c.waveform = data
+    if (gen !== -1 && gen === this._waveformGen) {
       this._waveformData = data
       this.onWaveformReady?.({ data, samplesPerPeak: spp, sampleRate: buf.sampleRate })
     }
@@ -293,7 +432,12 @@ export class AudioEngine {
   }
 
   setStartOffsetFrames(frames: number) {
+    if (frames === this._startOffsetFrames) return
     this._startOffsetFrames = frames
+    // Med predvajanjem zvok takoj na novo mesto (F9: follow primerja sličico timelinea, premika
+    // začetka zvoka ne vidi)
+    const pos = this.positionFrame()
+    if (pos !== null) this.play(pos)
   }
 
   setFps(fps: number) {

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useEscape } from './useEscape'
 import type { ProjectSettings } from '../../../shared/showfile'
+import { NATIVE_PREFIX } from '../ltc-decoder'
 
 // ⚙ Project settings: what the whole showfile shares on this rig (Resolume's address, the LTC
 // inputs, the audio output, decks, Follow TC). Saved in the showfile. Each timeline's own clock
@@ -70,6 +71,18 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([])
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([])
   const [channelCountByDevice, setChannelCountByDevice] = useState<Record<string, number>>({})
+  // Vhodi kartic prek CoreAudio pomočnika (engine): vsi kanali; okno samo (getUserMedia) da največ 2
+  const [nativeInputs, setNativeInputs] = useState<{ uid: string; name: string; channels: number }[]>([])
+  useEffect(() => {
+    let live = true
+    const api = (window as any).timeline
+    api?.ltcNativeInputs?.().then((list: { uid: string; name: string; channels: number }[]) => {
+      if (!live || !Array.isArray(list)) return
+      setNativeInputs(list)
+      setChannelCountByDevice(prev => ({ ...prev, ...Object.fromEntries(list.map(d => [NATIVE_PREFIX + d.uid, d.channels])) }))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [])
 
   // Fetch all audio devices on mount (need media permission for labels)
   useEffect(() => {
@@ -94,7 +107,7 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
   // under-reports (some interfaces show 2 channels until they are opened natively).
   const initialDevices = useRef({ a: ltcDeviceA, b: ltcDeviceB, out: audioOutputDevice })
   useEffect(() => {
-    if (!ltcDeviceA) return
+    if (!ltcDeviceA || ltcDeviceA.startsWith(NATIVE_PREFIX)) return
     let cancelled = false
     probeInputChannels(ltcDeviceA).then(n => {
       if (cancelled || n == null) return
@@ -105,7 +118,7 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
   }, [ltcDeviceA])
 
   useEffect(() => {
-    if (!ltcDeviceB) return
+    if (!ltcDeviceB || ltcDeviceB.startsWith(NATIVE_PREFIX)) return
     let cancelled = false
     probeInputChannels(ltcDeviceB).then(n => {
       if (cancelled || n == null) return
@@ -143,6 +156,25 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
     })
     onClose()
   }
+
+  // Kartice prek pomočnika (vsi kanali) prve; vhodi okna samo, ko pomočnika ni, ali za že shranjeno izbiro
+  const browserIds = new Set([ltcDeviceA, ltcDeviceB])
+  const inputOptions = (
+    <>
+      {nativeInputs.length > 0 && (
+        <optgroup label="Audio interfaces (every channel)">
+          {nativeInputs.map(d => <option key={d.uid} value={NATIVE_PREFIX + d.uid}>{d.name} · {d.channels} ch</option>)}
+        </optgroup>
+      )}
+      {(nativeInputs.length ? audioInputs.filter(d => browserIds.has(d.deviceId)) : audioInputs).length > 0 && (
+        <optgroup label={nativeInputs.length ? 'Window input (channels 1-2 only)' : 'Audio inputs'}>
+          {(nativeInputs.length ? audioInputs.filter(d => browserIds.has(d.deviceId)) : audioInputs).map(d => (
+            <option key={d.deviceId} value={d.deviceId}>{d.label || `Audio input ${d.deviceId.slice(0, 8)}`}</option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  )
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -204,18 +236,14 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
                 onChange={e => setLtcDeviceA(e.target.value)}
               >
                 <option value="">— default device —</option>
-                {audioInputs.map(d => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.label || `Audio input ${d.deviceId.slice(0, 8)}`}
-                  </option>
-                ))}
+                {inputOptions}
               </select>
               <select
                 className="modal-inp modal-sel"
                 value={ltcChannelA}
                 onChange={e => setLtcChannelA(Number(e.target.value))}
               >
-                {Array.from({ length: Math.max(channelCountByDevice[ltcDeviceA] ?? 16, ltcChannelA + 1) }, (_, i) => (
+                {Array.from({ length: Math.max(channelCountByDevice[ltcDeviceA] ?? 2, ltcChannelA + 1) }, (_, i) => (
                   <option key={i} value={i}>Ch {i + 1}</option>
                 ))}
               </select>
@@ -227,24 +255,20 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
                 onChange={e => setLtcDeviceB(e.target.value)}
               >
                 <option value="">— default device —</option>
-                {audioInputs.map(d => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.label || `Audio input ${d.deviceId.slice(0, 8)}`}
-                  </option>
-                ))}
+                {inputOptions}
               </select>
               <select
                 className="modal-inp modal-sel"
                 value={ltcChannelB}
                 onChange={e => setLtcChannelB(Number(e.target.value))}
               >
-                {Array.from({ length: Math.max(channelCountByDevice[ltcDeviceB] ?? 16, ltcChannelB + 1) }, (_, i) => (
+                {Array.from({ length: Math.max(channelCountByDevice[ltcDeviceB] ?? 2, ltcChannelB + 1) }, (_, i) => (
                   <option key={i} value={i}>Ch {i + 1}</option>
                 ))}
               </select>
             </Row>
             <span className="modal-hint modal-hint-indent">
-              SMPTE A/B are two separate LTC inputs. Which one a timeline follows, and from which start TC, is set per timeline in ✎ Edit timeline.
+              SMPTE A/B are two separate LTC inputs. Which one a timeline follows, and from which start TC, is set per timeline in ✎ Edit timeline. Audio interfaces offer every input channel; a window input only channels 1-2.
             </span>
             <Row label="Follow TC">
               <label className="modal-check" title="Incoming LTC selects the timeline whose start TC it belongs to (one song per TC range), and it plays from the right place. Also the FOLLOW TC chip next to the clock.">

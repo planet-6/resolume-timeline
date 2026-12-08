@@ -12,17 +12,20 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   background: var(--bg-gutter); color: var(--text); font-family: var(--font-ui); font-size: var(--fs-body);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-/* SHOW mode: a mint frame round the whole view, as round the editor */
-.sv.show-mode::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 2px var(--live); z-index: 5; }
+/* SHOW mode: a mint frame round the whole view, as round the editor (inside the phone's safe area) */
+.sv.show-mode::after {
+  content: ''; position: absolute; pointer-events: none; z-index: 8; box-shadow: inset 0 0 0 2px var(--live);
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.sv.show-mode.unlinked::after { box-shadow: inset 0 0 0 3px var(--loop); }
 .sv .mono { font-family: var(--font-tc); font-variant-numeric: tabular-nums; }
 .sv button, .show-main button { font-family: var(--font-ui); border: none; cursor: pointer; touch-action: manipulation; }
 .sv button:disabled, .show-main button:disabled { cursor: default; }
 .sv-tag { flex-shrink: 0; width: 46px; justify-content: center; }
 .chip.on-live { background: var(--live); color: var(--text-on-live); }
 
-/* Show size (VIEW › Show size, per device): every size below comes from these. Normal is the
-   default; Compact fits more on a tablet, Large reads from further away (the first design). */
-.sv, .show-main {
+/* Show size (VIEW › Show size, per device) for the Desktop style's picture (ShowMain). */
+.show-main {
   --s-band: 44px; --s-strip: 44px; --s-ctl: 76px; --s-tabs: 40px; --s-row: 36px; --s-bandtext: var(--fs-label);
   --s-pad: 10px 14px; --s-song: 24px; --s-bar: 24px; --s-sect: var(--fs-body); --s-remain: 44px;
   --s-text: var(--fs-label); --s-clip: var(--fs-body); --s-cd: var(--fs-cue-live); --s-cd1: var(--fs-title); --s-cdw: 100px;
@@ -30,7 +33,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   --s-left: 230px; --s-right: 340px; --s-side-p: 260px;
   --s-small: var(--fs-meta); --s-secname: var(--fs-ui);
 }
-.sv.size-compact, .show-main.size-compact {
+.show-main.size-compact {
   --s-band: 36px; --s-strip: 36px; --s-ctl: 56px; --s-tabs: 32px; --s-row: 30px; --s-bandtext: var(--fs-ui);
   --s-pad: 6px 12px; --s-song: 19px; --s-bar: 19px; --s-sect: var(--fs-label); --s-remain: 32px;
   --s-text: var(--fs-ui); --s-clip: var(--fs-label); --s-cd: var(--fs-label); --s-cd1: var(--fs-cue-live); --s-cdw: 84px;
@@ -38,7 +41,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   --s-left: 200px; --s-right: 300px; --s-side-p: 220px;
   --s-small: var(--fs-micro); --s-secname: var(--fs-meta);
 }
-.sv.size-large, .show-main.size-large {
+.show-main.size-large {
   --s-band: 52px; --s-strip: 52px; --s-ctl: 104px; --s-tabs: 44px; --s-row: 42px; --s-bandtext: var(--fs-body);
   --s-pad: 12px 16px; --s-song: 28px; --s-bar: 28px; --s-sect: var(--fs-cue-live); --s-remain: 56px;
   --s-text: var(--fs-body); --s-clip: var(--fs-cue-live); --s-cd: var(--fs-title); --s-cd1: 24px; --s-cdw: 116px;
@@ -46,40 +49,64 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   --s-left: 240px; --s-right: 360px; --s-side-p: 300px;
   --s-small: var(--fs-ui); --s-secname: var(--fs-body);
 }
-/* A computer (≥ 1400 px): the clock and song a step bigger, the columns wider */
-.sv.big.size-normal { --s-song: 30px; --s-bar: 30px; --s-remain: 56px; }
-.sv.big.size-large { --s-song: 36px; --s-bar: 36px; --s-remain: 72px; }
+
+/* Tablica in telefon (F4b, osnutek show/TabletLandscape · TabletPortrait · Phone): vse mere so mere
+   osnutka pri Normal, pomnožene s --k (Show size: Compact 0.86, Normal 1, Large 1.2; računalnik
+   ≥ 1400 px korak večje). Najmanjše besedilo ostane 12-13 px. */
+.sv {
+  --k: 1;
+  --s-band: calc(48px * var(--k)); --s-bandtext: calc(14px * var(--k)); --s-view: calc(104px * var(--k));
+  --s-head: calc(100px * var(--k)); --s-pos: calc(320px * var(--k)); --s-time: calc(250px * var(--k));
+  --s-song: calc(30px * var(--k)); --s-bar: calc(30px * var(--k)); --s-remain: calc(56px * var(--k));
+  --s-strip: calc(48px * var(--k)); --s-jump: calc(44px * var(--k)); --s-secname: 13px;
+  --s-left: calc(240px * var(--k)); --s-right: calc(360px * var(--k)); --s-coming-p: calc(300px * var(--k));
+  --s-tabs: calc(44px * var(--k)); --s-row: calc(44px * var(--k));
+  --s-text: calc(15px * var(--k)); --s-clip: calc(15px * var(--k)); --s-small: max(12px, calc(13px * var(--k)));
+  --s-cdw: calc(94px * var(--k)); --s-cd: calc(20px * var(--k)); --s-cd1: calc(22px * var(--k));
+  --s-ctl: calc(88px * var(--k)); --s-unlink: calc(120px * var(--k)); --s-gap: max(24px, calc(24px * var(--k)));
+  --s-back: calc(112px * var(--k)); --s-stop: calc(200px * var(--k)); --s-play: calc(240px * var(--k));
+  --s-lb: calc(17px * var(--k)); --s-go: calc(22px * var(--k)); --s-gosub: calc(15px * var(--k)); --s-ic: calc(24px * var(--k));
+}
+.sv.size-compact { --k: 0.86; }
+.sv.size-large { --k: 1.2; }
+.sv.big.size-normal { --k: 1.1; }
+.sv.big.size-large { --k: 1.3; }
+/* Pokončno: glava v dveh vrsticah, COMING 300, gumbi 96 (UNLINK 100 · 24 · ← 96 · ■ 160 · ▶ 180 · GO) */
+.sv-portrait {
+  --s-ctl: calc(96px * var(--k)); --s-unlink: calc(100px * var(--k)); --s-back: calc(96px * var(--k));
+  --s-stop: calc(160px * var(--k)); --s-play: calc(180px * var(--k)); --s-time: calc(300px * var(--k));
+  --s-view: calc(96px * var(--k)); --s-song: calc(32px * var(--k)); --s-bar: calc(28px * var(--k)); --s-cdw: calc(110px * var(--k));
+}
 
 /* ── Layouts ─────────────────────────────────────────────────────────── */
 
 /* Tablet landscape and computer: LAYER · NOW | radar | COMING */
 .sv-landscape {
   grid-template-columns: var(--s-left) minmax(0, 1fr) var(--s-right);
-  grid-template-rows: auto auto var(--s-strip) minmax(0, 1fr) var(--s-ctl);
+  grid-template-rows: var(--s-band) var(--s-head) var(--s-strip) minmax(0, 1fr) var(--s-ctl);
   grid-template-areas: "band band band" "head head head" "strip strip strip" "layers radar side" "ctl ctl ctl";
 }
-.sv-landscape.big { grid-template-columns: calc(var(--s-left) + 40px) minmax(0, 1fr) calc(var(--s-right) + 40px); }
 .sv-landscape.huge {
-  grid-template-columns: calc(var(--s-left) + 40px) minmax(0, 1fr) calc(var(--s-right) + 40px) 300px;
+  grid-template-columns: var(--s-left) minmax(0, 1fr) var(--s-right) 300px;
   grid-template-areas: "band band band band" "head head head head" "strip strip strip strip" "layers radar side rd" "ctl ctl ctl ctl";
 }
-/* Tablet portrait: the radar across, COMING under it */
+/* Tablet portrait: the radar across (layer names in its rows), COMING under it */
 .sv-portrait {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto var(--s-strip) minmax(0, 1fr) var(--s-side-p) var(--s-ctl);
+  grid-template-rows: var(--s-band) auto var(--s-strip) minmax(0, 1fr) var(--s-coming-p) var(--s-ctl);
   grid-template-areas: "band" "head" "strip" "radar" "side" "ctl";
 }
-/* Phone: one column, the controls low in thumb reach */
+/* Phone: one column, UNLINK in the band, the controls low in thumb reach */
 .sv-phone {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "band" "head" "strip" "layers" "side" "ctl";
+  grid-template-rows: auto auto auto auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "band" "alarms" "now" "pos" "sec" "side" "ctl";
 }
 
 .sv-band { grid-area: band; }
 .sv-head { grid-area: head; }
 .sv-strip { grid-area: strip; }
-.sv-layers, .sv-phone-layers { grid-area: layers; }
+.sv-layers { grid-area: layers; }
 .sv-radar { grid-area: radar; }
 .sv-side { grid-area: side; }
 .sv-rundown-col { grid-area: rd; }
@@ -91,63 +118,81 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   background: var(--bg-header); color: var(--text-faint);
   font-size: var(--s-small); font-weight: 800; letter-spacing: 0.12em;
 }
+.sv .sv-colhead { padding: 0 16px; background: var(--bg-lane); font-weight: 700; letter-spacing: 0.06em; }
 
-/* ── Band: status, alarms, REC, SETUP ────────────────────────────────── */
+/* ── Band 48: SHOW · 01 / 04 · Engine · Arena · LTC · health · VIEW ──── */
 
 .sv-band {
-  display: flex; align-items: center; gap: var(--sp-3); min-height: var(--s-band); padding: 0 var(--sp-2) 0 var(--sp-3);
-  background: var(--bg-header); font-size: var(--s-bandtext); font-weight: 800; letter-spacing: 0.08em; overflow: hidden;
+  position: relative; z-index: 7; min-width: 0; display: flex; align-items: center; gap: calc(16px * var(--k));
+  padding-left: 16px; background: var(--bg-lane); font-size: var(--s-bandtext); color: var(--text); white-space: nowrap;
 }
-.sv-dot { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); white-space: nowrap; }
-.sv-dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
-.sv-dot.bad { color: var(--danger); }
-.sv-dot.bad::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--danger); }
+.sv-show-chip {
+  flex: none; height: calc(24px * var(--k)); padding: 0 8px; display: inline-flex; align-items: center;
+  background: var(--live); color: var(--text-on-live); font-size: var(--s-small); font-weight: 800; letter-spacing: 0.06em;
+}
+.sv-band-count { flex: none; font-size: calc(17px * var(--k)); font-weight: 700; color: var(--text-hi); }
+.sv-band-fill { flex: 1 1 0; min-width: 0; margin-left: calc(-16px * var(--k)); }
+.sv-dot { flex-shrink: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--text); white-space: nowrap; }
+.sv-dot::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--live); }
+.sv-dot.bad { color: var(--danger); font-weight: 700; }
+.sv-dot.bad::before { background: var(--danger); animation: chip-blink 1s steps(2, start) infinite; }
 .sv-dot.unknown { color: var(--text-faint); }
 .sv-dot.unknown::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-faint); }
-.sv-dot.plain::before { display: none; }
-.sv-alarms { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); overflow: hidden; }
-.sv-alarm { flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--sp-2); height: calc(var(--s-band) - 8px); padding: 0 var(--sp-2); white-space: nowrap; }
+.sv-dot.plain::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-faint); }
+.sv-band-sep { flex: none; width: 1px; height: 20px; background: var(--bg-control); }
+/* Zdravje: stalno mesto desno od stanja, nikoli ne premakne pasu */
+.sv-alarms { flex: 0 1 auto; min-width: calc(120px * var(--k)); display: flex; align-items: center; gap: var(--sp-2); overflow: hidden; }
+.sv-allok { font-weight: 600; color: var(--text-faint); }
+.sv-alarm {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: var(--sp-2); height: calc(32px * var(--k)); padding: 0 var(--sp-2);
+  font-size: var(--s-small); font-weight: 700; letter-spacing: 0.04em; white-space: nowrap;
+}
 .sv-alarm.danger { background: var(--danger-fill); color: var(--text-hi); }
 .sv-alarm.danger i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-hi); animation: chip-blink 1s steps(2, start) infinite; }
 .sv-alarm.warn { box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
-.sv-alarm.manual { color: var(--loop); padding-right: 0; }
+.sv-alarm.note { box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
+.sv-alarm.manual { color: var(--loop); padding: 0; gap: 1px; }
 .sv-alarm.danger.unlinked { background: var(--loop); color: var(--text-on-live); }
 .sv-alarm.danger.unlinked i { background: var(--text-on-live); }
-.sv-alarm.manual > b { color: var(--text-on-live); background: var(--loop); padding: 4px var(--sp-2); }
+.sv-alarm.manual > b { height: 100%; display: inline-flex; align-items: center; color: var(--text-on-live); background: var(--loop); padding: 0 var(--sp-2); }
 .sv-giveback {
-  height: calc(var(--s-band) - 8px); padding: 0 var(--sp-2); background: var(--bg-control); color: var(--text-hi);
-  font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.04em;
+  height: 100%; padding: 0 var(--sp-2); background: color-mix(in srgb, var(--loop) 18%, var(--bg-control)); color: var(--text-hi);
+  font-size: var(--s-small); font-weight: 700; letter-spacing: 0.04em;
 }
-.sv-giveback:active { background: var(--bg-hover); }
+.sv-giveback:active { background: var(--loop); color: var(--text-on-live); }
 .sv-rec, .sv-setup {
-  flex-shrink: 0; height: var(--s-band); padding: 0 var(--sp-3); display: inline-flex; align-items: center; gap: 6px;
-  background: var(--bg-control); color: var(--text-hi); font-size: var(--s-bandtext); font-weight: 800; letter-spacing: 0.08em; white-space: nowrap;
+  flex-shrink: 0; height: var(--s-band); padding: 0 var(--sp-3); display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  background: var(--bg-control); color: var(--text-hi); font-size: var(--s-small); font-weight: 800; letter-spacing: 0.06em; white-space: nowrap;
 }
-.sv-rec { color: var(--text-dim); box-shadow: inset 0 0 0 1px var(--border-field); }
-.sv-rec .sv-rec-dot { color: var(--text-faint); }
-.sv-rec.armed { color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
-.sv-rec.armed .sv-rec-dot { color: var(--danger); }
+.sv-band .menu-anchor { flex: none; align-self: stretch; display: flex; }
+.sv-view { width: var(--s-view); font-size: calc(15px * var(--k)); }
+.sv-view small { font-size: 12px; color: var(--text-dim); }
+.sv-rec { color: var(--danger); background: transparent; box-shadow: inset 0 0 0 1px var(--danger); }
+.sv-rec .sv-rec-dot { color: var(--danger); }
+.sv-rec.armed { color: var(--danger); box-shadow: inset 0 0 0 2px var(--danger); }
 .sv-rec.recording, .sv-rec.stop-armed { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
-.sv-rec.recording .sv-rec-dot { color: var(--text-hi); animation: chip-blink 1s steps(2, start) infinite; }
+.sv-rec.recording .sv-rec-dot, .sv-rec.stop-armed .sv-rec-dot { color: var(--text-hi); }
+.sv-rec.recording .sv-rec-dot { animation: chip-blink 1s steps(2, start) infinite; }
 .sv-rec:disabled, .sv-setup:disabled { color: var(--text-disabled); box-shadow: none; }
 .sv-setup:active, .sv-rec:active { background: var(--bg-hover); }
 .sv-setup.armed { background: var(--danger-fill); color: var(--text-hi); }
 /* The VIEW menu opens under its button, towards the left (the band ends at the screen edge) */
-.sv-band .dropdown { left: auto; right: 0; letter-spacing: 0; font-weight: 400; }
-.sv-band { overflow: visible; position: relative; z-index: 7; }
+.sv-band .dropdown { left: auto; right: 0; top: 100%; letter-spacing: 0; font-weight: 400; white-space: normal; }
 /* Full screen is a tap away: outlined so it reads as an offer, not as a state */
 .sv-fs { background: transparent; box-shadow: inset 0 0 0 1px var(--text-dim); }
-/* The VIEW menu is used with a finger here: rows and buttons a thumb hits */
-.sv-band .view-menu { min-width: 340px; }
-.sv-band .view-menu-row { padding: 6px 14px; }
+/* The VIEW menu is used with a finger here: rows of 48 px (S13) */
+.sv-band .view-menu { min-width: 360px; }
+.sv-band .view-menu-row { min-height: 48px; padding: 4px 14px; }
 .sv-band .view-menu-row > span { width: 96px; font-size: var(--fs-label); }
 .sv-band .view-menu .seg-btn { height: 40px; min-width: 64px; font-size: var(--fs-label); }
 .sv-band .view-menu-note { padding-left: 110px; }
 .sv-menu-act {
-  height: 48px; display: flex; gap: var(--sp-2); padding: 0 14px;
+  width: 100%; height: 48px; display: flex; align-items: center; justify-content: flex-start; gap: var(--sp-2); padding: 0 14px;
   font-size: var(--fs-label); font-weight: 800; letter-spacing: 0.08em;
 }
-.sv-menu-act.sv-rec { background: transparent; box-shadow: none; }
+/* REC ARENA na dnu menija: rdeč obris (dva tapa za oborožitev) */
+.sv-menu-act.sv-rec { height: 48px; margin: 4px 0; background: transparent; box-shadow: inset 0 0 0 1px var(--danger); }
+.sv-menu-act.sv-rec.stop-armed { background: var(--danger-fill); box-shadow: none; }
 .sv-menu-act.armed { background: var(--danger-fill); color: var(--text-hi); }
 
 .sv-offline {
@@ -156,26 +201,62 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 }
 .sv.offline .sv-bar, .sv.offline .sv-remain-big { color: var(--text-faint); }
 
-/* ── Head: song · position · time to end ─────────────────────────────── */
+/* ── Head 100: NOW / NEXT | BAR + section | time to end ──────────────── */
 
-.sv-head { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 1px; background: var(--bg-gutter); }
-.sv-head > div { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: var(--s-pad); background: var(--bg-monitor); }
-.sv-song-row, .sv-next-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.sv-song { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-song); font-weight: 800; line-height: 1.15; color: var(--text-hi); }
-.sv-count { flex-shrink: 0; font-size: var(--fs-label); color: var(--text-faint); }
-.sv-next-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); color: var(--text-dim); }
-.sv-pos-row { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
-.sv-bar { font-size: var(--s-bar); font-weight: 800; color: var(--text-hi); white-space: nowrap; }
-.sv-tc { font-size: var(--fs-body); color: var(--text-dim); }
-.sv-sect { min-height: 1.3em; font-size: var(--s-sect); font-weight: 700; color: var(--loop); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sv-sect-next { color: var(--text-dim); font-weight: 600; }
-.sv-sect.dim { color: var(--text-dim); font-weight: 600; font-size: var(--fs-body); white-space: normal; }
+.sv-head { display: grid; grid-template-columns: minmax(0, 1fr) var(--s-pos) var(--s-time); grid-template-rows: var(--s-head); gap: 1px; background: var(--bg-gutter); }
+.sv-head > div { min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 calc(20px * var(--k)); background: var(--bg-lane); }
+.sv-songs { gap: calc(10px * var(--k)); }
+.sv-song-row, .sv-next-row { display: flex; align-items: center; gap: calc(12px * var(--k)); min-width: 0; white-space: nowrap; }
+.sv-chip {
+  flex: none; width: calc(56px * var(--k)); height: calc(24px * var(--k)); display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-chip, 2px); font-size: var(--s-small); font-weight: 700; letter-spacing: 0.06em;
+}
+.sv-chip.now { background: var(--bg-control); color: var(--text); }
+.sv-chip.now.live { background: var(--live-deep); color: var(--live); }
+.sv-chip.next { box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
+.sv-song {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--s-song); line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; color: var(--text-hi);
+}
+.sv-song-num { margin-right: 8px; font-size: calc(var(--s-song) * 0.8); font-weight: 600; letter-spacing: 0; color: var(--text-faint); }
+.sv-next-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(17px * var(--k)); font-weight: 600; color: var(--text); }
+.sv-next-name.none { color: var(--text-faint); font-weight: 400; font-style: italic; }
+.sv-next-meta { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(14px * var(--k)); color: var(--text-faint); }
+.sv-pos { gap: calc(6px * var(--k)); white-space: nowrap; }
+.sv-head > .sv-pos { padding: 0 calc(16px * var(--k)); }
+/* Vrstice celice se ne krčijo (F6, N6): vrstica "waits for LTC" ne sme odrezati BAR in odseka */
+.sv-pos > * { flex-shrink: 0; }
+.sv-pos-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; }
+.sv-bar { font-size: var(--s-bar); line-height: 1.2; font-weight: 700; color: var(--text-hi); white-space: nowrap; }
+.sv-bar.running { color: var(--live); }
+.sv-bar.tc { font-size: calc(var(--s-bar) * 0.75); }
+.sv.unlinked .sv-bar { color: var(--loop); }
+.sv-tc { font-size: var(--s-small); color: var(--text-faint); white-space: nowrap; }
+.sv-sect { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(15px * var(--k)); color: var(--text-dim); }
+.sv-sect > b { font-weight: 700; }
+.sv-sect-next b { color: var(--next); font-weight: 700; }
+.sv-sect.dim { color: var(--text-dim); }
+.sv-sect.dim b { color: var(--next); font-weight: 600; }
+.sv-sect.held { color: var(--loop); font-size: var(--s-small); font-weight: 700; letter-spacing: 0.06em; }
+.sv-pos.break .sv-bar { letter-spacing: 0.04em; }
 .sv-remain { align-items: flex-end; text-align: right; }
-.sv-remain-big { font-size: var(--s-remain); font-weight: 800; line-height: 1; letter-spacing: -0.02em; color: var(--text-hi); }
-.sv-remain-big.warn { color: var(--loop); }
-.sv-remain-big.danger { color: var(--danger); }
-.sv-remain-big.idle { color: var(--text-faint); }
-.sv-remain small { font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; color: var(--text-faint); }
+.sv-remain-big { font-size: var(--s-remain); line-height: 1.07; font-weight: 700; letter-spacing: -0.02em; color: var(--text-hi); white-space: nowrap; }
+.sv-remain-meta { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.sv-remain-meta .sv-prog { flex: 1; height: 4px; }
+.sv-remain small { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: var(--text-faint); white-space: nowrap; }
+.sv-remain.warn .sv-remain-big { color: var(--loop); }
+.sv-remain.danger .sv-remain-big { color: var(--danger); }
+.sv-remain.idle .sv-remain-big { color: var(--text-faint); }
+.sv-remain.held .sv-remain-big { color: var(--text-dim); }
+.sv-remain.held small { color: var(--loop); }
+/* Odmor: belo, jantarno zadnji 2 min, rdeče čez načrtovano (kot Desktop) */
+.sv-remain.break .sv-prog > i { background: var(--text-dim); }
+.sv-remain.break.warn .sv-remain-big { color: var(--loop); }
+.sv-remain.break.warn .sv-prog > i { background: var(--loop); }
+.sv-head .sv-remain.break.over { background: #2a1414; box-shadow: inset 0 0 0 1px var(--danger); }
+.sv-remain.break.over .sv-remain-big { color: var(--danger); }
+.sv-remain.break.over small { color: #ff8a8a; }
+.sv-remain.break.over .sv-prog, .sv-remain.break.over .sv-prog > i { background: var(--danger); }
 .sv-prog { width: 100%; height: 6px; background: var(--bg-well); }
 .sv-prog > i { display: block; height: 100%; background: var(--live-fill); }
 
@@ -217,6 +298,14 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-strip.break { display: flex; align-items: center; padding: 0 var(--sp-4); background: var(--bg-lane); }
 .sv-break-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-body); }
 .sv-break-note:not(.none) { color: var(--text-hi); }
+/* Tablica: trak kot Desktop (desk), LOCKED 80 (pokončno 64, samo ključavnica), skoki 44 široki, 48 visoki */
+.sv .sv-strip.desk { grid-template-columns: calc(var(--s-jump) * 2 + 1px) minmax(0, 1fr) auto; }
+.sv .sv-strip.desk.locked { grid-template-columns: calc(80px * var(--k)) minmax(0, 1fr); }
+.sv .sv-strip.desk .sv-jumps button { width: var(--s-jump); }
+.sv .sv-strip.desk .sv-lockcell { min-width: 0; font-size: 12px; }
+.sv-portrait .sv-strip.desk.locked { grid-template-columns: calc(64px * var(--k)) minmax(0, 1fr); }
+.sv-portrait .sv-strip.desk .sv-lock-word { display: none; }
+.sv-portrait .sv-strip.desk .sv-lockcell svg { width: 14px; height: 16px; }
 
 /* ── LAYER · NOW ─────────────────────────────────────────────────────── */
 
@@ -240,6 +329,20 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-mv-bar > i { display: block; height: 100%; background: var(--live); }
 .sv-mv-val { grid-column: 1 / -1; font-size: var(--fs-label); font-weight: 700; color: var(--live); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sv-cell-quiet { font-size: var(--s-text); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tablica (osnutek): oznaka 13 mono + ime 15, clip 15 mint, napredek clipa 3 px ob spodnjem robu,
+   gib v eni vrstici (ime | vrednost), tih layer 13 */
+.sv .sv-cell { position: relative; gap: 2px; justify-content: center; padding: 6px 12px 6px 16px; }
+.sv .sv-cell-name { font-weight: 600; letter-spacing: 0; }
+.sv .sv-cell-name .mono { font-size: var(--s-small); font-weight: 700; color: var(--text-faint); margin-right: 4px; }
+.sv .sv-cell-clip { font-weight: 600; line-height: 1.33; }
+.sv .sv-cell-prog { position: absolute; left: 4px; right: 0; bottom: 0; }
+.sv .sv-cell-prog .sv-prog { height: 3px; }
+.sv .sv-cell-prog .mono { display: none; }
+.sv .sv-mv { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.sv .sv-mv-bar { display: none; }
+.sv .sv-mv-name { font-size: calc(14px * var(--k)); font-weight: 400; color: var(--text); }
+.sv .sv-mv-val { grid-column: auto; font-size: calc(14px * var(--k)); font-weight: 600; }
+.sv .sv-cell-quiet { font-size: var(--s-small); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 /* ── Radar ───────────────────────────────────────────────────────────── */
 
@@ -249,6 +352,10 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-tick.now { color: var(--live); border-left-color: var(--live); }
 .sv-tick:last-child { transform: translateX(-100%); border-left: none; border-right: 1px solid var(--bg-splitter); padding: 0 4px 0 0; }
 .sv-radar canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+.sv .sv-radar-head { padding: 0; }
+.sv .sv-tick { border-left: none; padding-left: 6px; font-size: var(--s-small); font-weight: 700; letter-spacing: 0.06em; }
+.sv .sv-tick:last-child { border-right: none; padding-right: 8px; }
+.sv-portrait .sv-radar-head { height: calc(32px * var(--k)); }
 
 /* ── Side: COMING / RUNDOWN ──────────────────────────────────────────── */
 
@@ -259,6 +366,8 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
   font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.12em;
 }
 .sv-tabs button.on { background: var(--bg-lane); color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--live); }
+.sv .sv-tabs button { background: var(--bg-lane); color: var(--text-faint); font-size: var(--s-small); font-weight: 700; letter-spacing: 0.06em; }
+.sv .sv-tabs button.on { background: var(--bg-tab-active); color: var(--text-hi); box-shadow: inset 0 -3px 0 var(--live); }
 /* Rows that don't fit whole wrap into a second column, out of sight: no row is ever cut in half */
 .sv-events { flex: 1; min-height: 0; display: flex; flex-direction: column; flex-wrap: wrap; align-content: flex-start; gap: 1px; overflow: hidden; }
 .sv-events > * { width: 100%; }
@@ -287,6 +396,16 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 /* A section's own colour (inline) would vanish on the blue: dark like the rest of the row */
 .sv-ev.imminent .sv-it-text { color: var(--text-on-live) !important; }
 .sv-ev-empty { flex: 1; padding: var(--sp-4); background: var(--bg-lane); color: var(--text-faint); font-size: var(--fs-label); }
+/* Tablica (osnutek): odštevanje 94 (pokončno 110) 20 / prva 22, sekunde 13, predmeti 15 z oznako 22 */
+.sv .sv-ev { min-height: calc(56px * var(--k)); gap: 2px calc(10px * var(--k)); padding: calc(9px * var(--k)) 14px; }
+.sv .sv-cd { font-weight: 700; line-height: 1.15; }
+.sv .sv-cd small { margin-top: 0; font-size: var(--s-small); font-weight: 400; color: var(--text-faint); }
+.sv .sv-its { gap: 3px; justify-content: flex-start; padding-top: 2px; }
+.sv .sv-it { line-height: 1.33; }
+.sv .sv-it b { font-weight: 500; color: var(--text); }
+.sv .sv-ly { min-width: 22px; margin-right: 8px; font-size: var(--s-small); font-weight: 700; color: var(--text-faint); }
+.sv .sv-it.sec .sv-it-text { font-weight: 700; }
+.sv-portrait .sv-ev { gap: 2px calc(16px * var(--k)); padding: calc(8px * var(--k)) calc(20px * var(--k)); }
 
 .sv-rundown { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
 /* The space under a short list: the panel's colour, not the gutter's */
@@ -300,106 +419,498 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-rd.now .sv-rd-num { color: var(--live); }
 .sv-rd.next { box-shadow: inset 3px 0 0 var(--next); }
 .sv-rd.break .sv-rd-name { font-style: italic; color: var(--text-dim); }
-.sv-rd-num { flex-shrink: 0; width: 22px; font-size: var(--fs-meta); color: var(--text-faint); }
+.sv-rd-num { flex-shrink: 0; width: 24px; font-size: var(--fs-ui); color: var(--text-faint); }
 .sv-rd-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ── Controls ────────────────────────────────────────────────────────── */
+/* ── Controls 88: UNLINK · 24 · ← BACK · ■ STOP · ▶ PLAY · GO ─────────── */
 
-.sv-ctl { display: grid; grid-template-columns: var(--s-prev) var(--s-prev) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 1px; background: var(--bg-gutter); }
-/* UNLINK (emergency): amber, set apart from BACK by a gap; unlinked it fills and pulses */
-.sv-btn.unlink { margin-right: var(--sp-3); color: var(--loop); box-shadow: inset 0 0 0 2px var(--loop); }
-.sv-btn.unlink .sv-sub { color: inherit; opacity: 0.8; }
+/* Stalni stolpci: oborožen gumb ("AGAIN") ne spremeni nobene širine */
+.sv-ctl {
+  display: grid; grid-template-columns: var(--s-unlink) var(--s-gap) var(--s-back) var(--s-stop) var(--s-play) minmax(0, 1fr);
+  column-gap: 1px; background: var(--bg-gutter);
+}
+.sv-ctl-gap { background: var(--bg-monitor); }
+.sv-btn {
+  position: relative; overflow: hidden; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: calc(6px * var(--k)); background: var(--bg-control); color: var(--text-hi);
+  font-size: var(--s-lb); font-weight: 800; letter-spacing: 0.06em;
+}
+.sv-btn:active { background: var(--bg-hover); }
+.sv-btn:disabled { background: var(--bg-track); color: var(--text-disabled); }
+.sv-ic { font-size: var(--s-ic); line-height: 1; }
+.sv-lb { white-space: nowrap; }
+.sv-sq { width: calc(22px * var(--k)); height: calc(22px * var(--k)); flex: none; border-radius: 1px; background: currentColor; }
+.sv-btn.prev { color: var(--text); }
+.sv-btn.prev .sv-ic { font-size: calc(26px * var(--k)); }
+.sv-btn.prev:disabled { color: var(--text-disabled); }
+.sv-btn.stop { color: var(--text-dim); }
+.sv-btn.stop.ready { color: var(--text-hi); }
+.sv-btn.play.on { background: var(--live); color: var(--text-on-live); }
+.sv-btn.play.rec-armed { box-shadow: inset 0 0 0 2px var(--danger); }
+.sv-btn .sv-rec-dot { color: var(--danger); margin-right: 6px; }
+.sv-btn.go { gap: 4px; padding: 0 10px; background: #1d2a3a; box-shadow: inset 0 0 0 2px var(--next); color: var(--next); }
+.sv-go-lb { font-size: var(--s-go); line-height: 1.27; font-weight: 800; letter-spacing: 0.1em; white-space: nowrap; }
+.sv-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-gosub); font-weight: 600; letter-spacing: 0; color: var(--text); }
+.sv-btn.go:disabled { box-shadow: none; background: var(--bg-track); color: var(--text-disabled); }
+.sv-btn.go:disabled .sv-sub { color: var(--text-disabled); }
+/* Oborožen: rdeče polnilo v isti širini, "AGAIN" nad dejanjem, trak (sd-armbar) odšteva okno */
+.sv-btn.armed { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
+.sv-again { font-size: max(12px, calc(13px * var(--k))); font-weight: 700; letter-spacing: 0.06em; color: #ffd9d6; white-space: nowrap; }
+.sv-btn.go.armed .sv-sub { color: #ffe8e6; }
+/* UNLINK (emergency): amber outline, 24 px from BACK; unlinked it fills and pulses */
+.sv-btn.unlink { background: #241b0f; box-shadow: inset 0 0 0 2px var(--loop); color: var(--loop); letter-spacing: 0.08em; }
 .sv-btn.unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; animation: sv-unlink-pulse 0.9s ease-in-out infinite alternate; }
-.sv-btn.unlink:disabled { box-shadow: none; color: var(--text-disabled); }
+.sv-btn.unlink:disabled { background: var(--bg-track); box-shadow: none; color: var(--text-disabled); }
 @keyframes sv-unlink-pulse { to { opacity: 0.75; } }
 .sv-unlinked {
   position: absolute; left: 0; right: 0; bottom: var(--s-ctl); z-index: 6; padding: var(--sp-2) var(--sp-3);
   background: var(--loop); color: var(--text-on-live); font-size: var(--fs-label); font-weight: 700;
 }
 .sv-unlinked b { letter-spacing: 0.1em; margin-right: var(--sp-2); }
-.sv-phone .sv-unlinked { bottom: calc(var(--s-ctl) * 1.8 + 1px); }
-.sv-btn {
-  min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-  background: var(--bg-control); color: var(--text-hi); font-size: var(--s-lb); font-weight: 800; letter-spacing: 0.1em;
-}
-.sv-btn:active { background: var(--bg-hover); }
-.sv-btn:disabled { background: var(--bg-track); color: var(--text-disabled); }
-.sv-ic { font-size: var(--s-ic); line-height: 1; }
-.sv-lb { white-space: nowrap; }
-.sv-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-text); font-weight: 500; letter-spacing: 0; color: var(--text-dim); }
-.sv-btn.stop { color: var(--text-dim); }
-/* While it plays STOP is the one that acts: lit, outlined (stopped it stays quiet) */
-.sv-btn.stop.ready { color: var(--text-hi); box-shadow: inset 0 0 0 2px var(--text-dim); }
-.sv-btn.stop.armed, .sv-btn.prev.armed, .sv-btn.go.armed { background: var(--danger-fill); color: var(--text-hi); }
-.sv-btn.play.on { background: var(--live); color: var(--text-on-live); }
-.sv-btn.play.rec-armed { box-shadow: inset 0 0 0 2px var(--danger); }
-.sv-btn .sv-rec-dot { color: var(--danger); margin-right: 6px; }
-.sv-btn.go { background: var(--bg-header); box-shadow: inset 0 0 0 2px var(--next); color: var(--next); }
-.sv-btn.go .sv-lb { font-size: var(--s-go); }
-.sv-btn.go:disabled { box-shadow: none; background: var(--bg-track); color: var(--text-disabled); }
-.sv-btn.go.armed { box-shadow: none; }
-.sv-btn.go.armed .sv-sub { color: var(--text-hi); }
+/* F1: po UNLINK slika ne velja več (radar in COMING bi odštevala do dogodkov, ki jih ne bo):
+   zatemnjena, brez kazalca; trak odsekov je onemogočen */
+.sv.unlinked .sv-radar, .sv.unlinked .sv-side, .sv.unlinked .sv-layers, .sv.unlinked .sv-strip, .sv.unlinked .sv-ph-sec,
+.show-main.unlinked .show-main-row > *, .show-main.unlinked > .sv-strip { opacity: 0.35; filter: saturate(0.3); pointer-events: none; }
+.show-main > .sv-unlinked { position: static; flex-shrink: 0; }
+.sv.unlinked .sv-ph-sec .sv-strip { opacity: 1; filter: none; }
 
-/* ── Tablet portrait: song across the top, position and time to end under it ── */
+/* ── Tablet portrait: song across the top, position | time to end under it ── */
 
-.sv-portrait .sv-head { grid-template-columns: minmax(0, 1fr) auto; }
-.sv-portrait .sv-songs { grid-column: 1 / -1; }
-.sv-portrait .sv-sect { white-space: normal; }
+.sv-portrait .sv-head { grid-template-columns: minmax(0, 1fr) var(--s-time); grid-template-rows: calc(80px * var(--k)) minmax(calc(69px * var(--k)), auto); }
+/* Celica dobi višino vsebine (waits + BAR + odsek), z robom zgoraj in spodaj */
+.sv-portrait .sv-head > .sv-pos { padding-top: calc(6px * var(--k)); padding-bottom: calc(6px * var(--k)); }
+.sv-portrait .sv-songs { grid-column: 1 / -1; gap: calc(8px * var(--k)); }
+.sv-portrait .sv-pos { gap: 4px; }
+.sv-portrait .sv-next-row .sv-chip { height: calc(22px * var(--k)); }
+/* Čas do konca: TO END in napredek levo od številke */
+.sv-portrait .sv-remain { flex-direction: row-reverse; align-items: center; justify-content: flex-start; gap: 16px; }
+.sv-portrait .sv-remain-meta { width: auto; flex-direction: column-reverse; align-items: flex-end; gap: 6px; margin: 0; }
+.sv-portrait .sv-remain-meta .sv-prog { flex: none; width: 72px; }
 
-/* ── Phone ───────────────────────────────────────────────────────────── */
+/* ── Phone (390 × 844): band 56 with UNLINK · NOW / NEXT · BAR | time · section · COMING · controls ── */
 
-.sv-phone .sv-band { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) var(--sp-2); min-height: 36px; }
+.sv-phone { --s-band: calc(56px * var(--k)); }
+.sv-phone .sv-band { gap: 12px; padding-left: 14px; height: calc(56px * var(--k)); }
+.sv-phone .sv-band > .sv-show-chip { height: 22px; padding: 0 7px; }
+.sv-phone .sv-band-fill { margin-left: -12px; }
+/* Telefon: stanje se skrči (odrezano), UNLINK in VIEW nikoli ne gresta v drugo vrstico */
+.sv-phone .sv-dot { min-width: 0; flex-shrink: 1; overflow: hidden; }
 .sv-phone .sv-long { display: none; }
-/* The link is up when nothing says otherwise (a lost link shows a red bar): room for the rest */
-.sv-phone .sv-dot.engine.ok { display: none; }
-.sv-phone .sv-dot::before { width: 7px; height: 7px; }
-.sv-phone .sv-alarms { order: 10; flex-basis: 100%; flex-wrap: wrap; }
-.sv-phone .sv-alarms:empty { display: none; }
-.sv-phone .sv-awake { display: none; }
-.sv-phone .sv-rec, .sv-phone .sv-setup { height: 36px; padding: 0 var(--sp-2); }
-.sv-phone .sv-head { grid-template-columns: minmax(0, 1fr) auto; }
-.sv-phone .sv-head > div { padding: var(--sp-2) var(--sp-3); }
-.sv-phone .sv-pos { grid-column: 1 / -1; grid-row: 2; }
-.sv-phone .sv-song { font-size: calc(var(--s-song) - 4px); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.sv-phone .sv-sect { white-space: normal; }
-.sv-phone .sv-bar { font-size: calc(var(--s-bar) - 4px); }
-.sv-phone .sv-remain-big { font-size: calc(var(--s-remain) * 0.7); }
-.sv-phone .sv-strip { grid-template-columns: 1fr 1fr; grid-template-rows: var(--s-strip) calc(var(--s-strip) - 4px); grid-template-areas: "secs secs" "l r"; }
-.sv-phone .sv-secs { grid-area: secs; }
-/* A phone is too narrow for every section's name ("INT…", "C… 1"): only the current one is
-   named, in full, over the next ones (the band above says what comes next) */
-.sv-phone .sv-sec { padding-left: 3px; }
-.sv-phone .sv-sec:not(.cur) .sv-sec-name { display: none; }
-.sv-phone .sv-sec.cur { overflow: visible; z-index: 3; }
-.sv-phone .sv-sec.cur span { overflow: visible; text-overflow: clip; }
-.sv-phone .sv-jumps.left { grid-area: l; }
-.sv-phone .sv-jumps.right { grid-area: r; }
-.sv-phone .sv-jumps button, .sv-phone .sv-lockcell { flex: 1; min-width: 0; }
-.sv-phone-layers { display: flex; flex-direction: column; gap: 1px; background: var(--bg-gutter); }
-.sv-pl {
-  display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--bg-lane);
-  box-shadow: inset 3px 0 0 var(--c); font-size: var(--fs-label); white-space: nowrap; overflow: hidden;
+/* Kar je v redu, ne zaseda prostora (izgubljena povezava pokaže rdečo vrstico) */
+.sv-phone .sv-dot.engine.ok, .sv-phone .sv-dot.arena.ok, .sv-phone .sv-awake { display: none; }
+.sv-phone .sv-dot { font-size: 13px; gap: 7px; }
+.sv-ph-alarms { grid-area: alarms; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 14px; background: var(--bg-lane); }
+.sv-ph-alarms .sv-alarms { min-width: 0; flex-wrap: wrap; }
+.sv-ph-alarms .sv-rec { height: 40px; }
+.sv-phone .sv-fs { display: none; }   /* VIEW › Full screen ali tap na pogled */
+.sv-phone .sv-band .sv-btn.unlink { width: calc(96px * var(--k)); height: calc(56px * var(--k)); flex: none; margin-right: 4px; font-size: calc(15px * var(--k)); }
+.sv-phone .sv-view { width: calc(64px * var(--k)); font-size: 14px; letter-spacing: 0.04em; }
+
+.sv-ph-now {
+  grid-area: now; min-width: 0; min-height: calc(116px * var(--k)); display: flex; flex-direction: column; justify-content: center; gap: 6px;
+  padding: 10px 16px; background: var(--bg-lane);
 }
-.sv-pl b { flex-shrink: 0; color: var(--text-dim); }
-.sv-pl-clip { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--live); font-weight: 700; }
-.sv-pl-clip.none { color: var(--text-faint); font-weight: 400; }
-.sv-pl-mv { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-hi); }
-.sv-phone .sv-ctl { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.4fr); grid-template-rows: var(--s-ctl) calc(var(--s-ctl) * 0.8); grid-template-areas: "unlink stop play" "prev go go"; }
-.sv-phone .sv-btn.unlink { grid-area: unlink; margin-right: 0; }
+.sv-ph-now .sv-chip { width: auto; height: 22px; padding: 0 7px; }
+.sv-ph-now .sv-song-row, .sv-ph-now .sv-next-row { gap: 10px; }
+.sv-ph-now .sv-band-count { font-size: 13px; font-weight: 400; color: var(--text-faint); }
+.sv-ph-now .sv-song {
+  flex: none; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  font-size: calc(26px * var(--k)); line-height: 1.23;
+}
+.sv-ph-now .sv-song-num { margin-right: 6px; font-size: calc(21px * var(--k)); }
+.sv-ph-now .sv-next-name { font-size: calc(15px * var(--k)); }
+.sv-ph-pos {
+  grid-area: pos; position: relative; min-width: 0; height: calc(96px * var(--k)); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 16px 4px; background: var(--bg-lane);
+}
+.sv-ph-bar { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.sv-ph-bar .sv-bar { font-size: calc(24px * var(--k)); line-height: 1.25; }
+.sv-ph-bar .sv-tc { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.sv-ph-pos .sv-remain { flex: none; display: flex; flex-direction: column; align-items: flex-end; }
+.sv-ph-pos .sv-remain-big { font-size: calc(58px * var(--k)); }
+.sv-ph-pos .sv-remain-meta { width: auto; margin: 0; }
+.sv-ph-pos .sv-remain-meta .sv-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; }
+.sv-ph-pos .sv-remain small { font-size: 13px; }
+.sv-ph-sec {
+  grid-area: sec; min-width: 0; min-height: calc(84px * var(--k)); display: flex; flex-direction: column; justify-content: center; gap: 10px;
+  padding: 10px 16px; background: var(--bg-lane);
+}
+.sv-phone > .sv-strip.break { grid-area: sec; min-height: calc(84px * var(--k)); }
+.sv-ph-secline { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; white-space: nowrap; }
+.sv-ph-cur { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(22px * var(--k)); line-height: 1.2; font-weight: 800; color: var(--text-dim); }
+.sv-ph-next { flex: none; font-size: calc(15px * var(--k)); color: var(--text-dim); }
+.sv-ph-next b { color: var(--next); font-weight: 700; }
+/* Barvni trak celega timelinea: samo barve (odigrani 35 %, trenutni poln, naslednji 70 %) */
+.sv-strip.ph-mini { grid-template-columns: 1fr 1fr; grid-template-areas: "secs secs" "l r"; gap: 1px; background: transparent; }
+.sv-strip.ph-mini.locked { grid-template-areas: "secs secs"; }
+.sv-strip.ph-mini .sv-secs { grid-area: secs; height: 12px; overflow: visible; background: var(--bg-gutter); }
+.sv-strip.ph-mini:not(.locked) .sv-secs { height: 28px; }
+.sv-strip.ph-mini .sv-sec { border-left: none; padding: 0; background: var(--sec); opacity: 0.7; box-shadow: inset -1px 0 0 var(--bg-gutter); }
+.sv-strip.ph-mini .sv-sec.cur { opacity: 1; }
+.sv-strip.ph-mini .sv-sec.played { opacity: 0.35; }
+.sv-strip.ph-mini .sv-secs-head { top: -3px; bottom: -3px; }
+.sv-strip.ph-mini .sv-jumps.left { grid-area: l; }
+.sv-strip.ph-mini .sv-jumps.right { grid-area: r; }
+.sv-strip.ph-mini .sv-jumps button { flex: 1; min-width: 0; height: 44px; }
+.sv-phone .sv-tabs button { height: calc(36px * var(--k)); }
+.sv-phone .sv-ev { grid-template-columns: calc(84px * var(--k)) minmax(0, 1fr); gap: 2px 12px; padding: 8px 16px; }
+.sv-phone .sv-cd { font-size: calc(18px * var(--k)); }
+.sv-phone .sv-ev.first .sv-cd { font-size: calc(22px * var(--k)); }
+/* Gumbi: ■ STOP | ▶ PLAY (64), ← BACK | GO (72); STOP nad BACK, PLAY nad GO (STOP in GO se dotakneta le v kotu) */
+.sv-phone .sv-ctl {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: calc(64px * var(--k)) calc(72px * var(--k));
+  grid-template-areas: "stop play" "prev go"; gap: 1px;
+}
 .sv-phone .sv-btn.stop { grid-area: stop; }
 .sv-phone .sv-btn.play { grid-area: play; }
 .sv-phone .sv-btn.prev { grid-area: prev; }
-.sv-phone .sv-btn.go { grid-area: go; }
+.sv-phone .sv-btn.go { grid-area: go; gap: 2px; }
+.sv-phone .sv-btn:not(.go):not(.armed) { flex-direction: row; gap: 10px; }
+.sv-phone .sv-btn.armed { gap: 2px; }
+.sv-phone .sv-sq { width: 18px; height: 18px; }
+.sv-phone .sv-ic { font-size: calc(20px * var(--k)); }
+.sv-phone .sv-btn.prev .sv-ic { font-size: calc(22px * var(--k)); }
+.sv-phone .sv-sub { font-size: calc(14px * var(--k)); }
+.sv-phone .sv-unlinked { bottom: calc(136px * var(--k) + 1px); }
 
-/* ── Desktop SHOW style: the same picture under the editor's top bar and show bar ── */
+/* ── Desktop SHOW (F4a): kontrolni pas 112, vrstica zdravja 28, trak odsekov 48, nato
+   LAYER · NOW 300 | radar | COMING 400. Mere in barve iz osnutka show/Desktop.dc.html ── */
 
 .show-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; background: var(--bg-gutter); font-size: var(--fs-body); }
+.show-main.desk.size-normal { --s-tabs: 28px; --s-strip: 48px; --s-text: var(--fs-label); --s-clip: var(--fs-body); --s-small: var(--fs-ui); }
 .show-main > .sv-strip { flex-shrink: 0; height: var(--s-strip); }
-.show-main-row { flex: 1; min-height: 0; display: grid; grid-template-columns: calc(var(--s-left) + 40px) minmax(0, 1fr) var(--s-right); gap: 1px; }
+.show-main-row { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr) 400px; gap: 1px; }
+.show-main.huge .show-main-row { grid-template-columns: 300px minmax(0, 1fr) 400px 300px; }
 /* The show view's parts carry its named grid areas: here they sit in plain columns */
 .show-main-row > * { grid-area: auto; min-width: 0; min-height: 0; }
 .show-main > .sv-strip { grid-area: auto; }
-.show-main-row .show-column { width: auto; }
+@media (max-width: 1399px) { .show-main-row { grid-template-columns: 260px minmax(0, 1fr) 340px; } }
+
+/* Glave stolpcev 28 px, 12 px caps (LAYER · NOW, radar, COMING / RUNDOWN) */
+.show-main .sv-colhead { padding: 0 14px; background: var(--bg-lane); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; }
+.show-main .sv-tabs button { background: var(--bg-lane); color: var(--text-faint); font-size: var(--fs-label); font-weight: 700; letter-spacing: 0.06em; }
+.show-main .sv-tabs button.on { background: var(--bg-tab-active); color: var(--text-hi); }
+.show-main .sv-tabs button.on.preview { box-shadow: inset 0 -2px 0 var(--next); }
+.show-main .sv-tick { font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; border-left: none; padding-left: 6px; }
+.show-main .sv-tick:last-child { border-right: none; padding-right: 8px; }
+
+/* LAYER · NOW: oznaka 13 mono + ime 15, clip 15 mint, napredek clipa, gibi 14 */
+.show-main .sv-cell { gap: 4px; justify-content: center; padding: 6px 14px 6px 16px; }
+.show-main .sv-cell-name { font-size: var(--fs-body); font-weight: 600; letter-spacing: 0; }
+.show-main .sv-cell-name .mono { font-size: var(--fs-label); font-weight: 700; color: var(--text-faint); margin-right: 4px; }
+.show-main .sv-cell-clip { font-weight: 600; }
+.sv-cell-prog { display: flex; align-items: center; gap: 8px; }
+.sv-cell-prog .sv-prog { flex: 1; height: 4px; }
+.sv-cell-prog .mono { font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; }
+.show-main .sv-mv-name { font-size: 14px; font-weight: 400; color: var(--text); }
+.show-main .sv-mv-val { font-size: 14px; font-weight: 600; }
+.show-main .sv-cell-quiet { font-size: var(--fs-label); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* COMING: odštevanje 104 px (prva vrstica 24 px), predmeti 15 px z oznako layerja 22 px */
+.show-main .sv-ev { grid-template-columns: 104px minmax(0, 1fr); gap: 2px 12px; padding: 10px 14px; }
+.show-main .sv-cd { font-size: var(--fs-title); font-weight: 700; }
+.show-main .sv-ev.first .sv-cd { font-size: 24px; }
+.show-main .sv-cd small { font-size: var(--fs-label); font-weight: 400; color: var(--text-faint); }
+.show-main .sv-its { gap: 4px; justify-content: flex-start; padding-top: 2px; }
+.show-main .sv-it { font-size: var(--fs-body); line-height: 20px; }
+.show-main .sv-it b { font-weight: 500; color: var(--text); }
+.show-main .sv-ly { min-width: 22px; margin-right: 8px; font-size: var(--fs-label); font-weight: 700; color: var(--text-faint); }
+.show-main .sv-it.sec .sv-it-text { font-weight: 700; }
+
+/* Trak odsekov (desk): imena 13 cond, začetni čas 12 mono, trenutni poudarjen, odigrani zatemnjeni */
+.sv-strip.desk { grid-template-columns: 88px minmax(0, 1fr) auto; }
+.sv-strip.desk.locked { grid-template-columns: 88px minmax(0, 1fr); }
+.sv-strip.desk .sv-jumps button { min-width: 0; width: 44px; padding: 0; background: var(--bg-lane); font-size: var(--fs-label); }
+.sv-strip.desk .sv-jumps button:hover:not(:disabled) { background: var(--bg-hover); }
+.sv-strip.desk .sv-jumps button:disabled { background: var(--bg-track); color: var(--text-disabled); }
+.sv-strip.desk .sv-lockcell { min-width: 88px; gap: 6px; background: var(--bg-lane); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; }
+.sv-strip.desk .sv-secs { background: var(--bg-monitor); }
+.sv-strip.desk .sv-sec {
+  align-items: flex-start; padding: 7px 0 0 7px; background: var(--bg-lane); color: var(--text);
+  box-shadow: inset 1px 0 0 var(--bg-gutter);
+}
+.sv-strip.desk .sv-sec.played { background: var(--bg-monitor); color: var(--text-faint); }
+.sv-strip.desk .sv-sec.cur { background: #2a3832; color: var(--text-hi); }
+.sv-sec-desk { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.sv-sec-desk b { font-family: var(--font-cond); font-stretch: 75%; font-size: var(--fs-label); line-height: 16px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.sv-sec-desk i { font-style: normal; font-size: var(--fs-ui); line-height: 14px; color: var(--text-faint); white-space: nowrap; }
+.sv-sec.cur .sv-sec-desk i { color: var(--text-dim); }
+.sv-strip.desk .sv-secs-head { width: 2px; }
+.sv-strip.desk.break, .sv-strip.break.desk { display: flex; gap: 14px; padding: 0 16px; background: var(--bg-lane); }
+.sv-break-tag {
+  flex: none; height: 24px; padding: 0 8px; display: inline-flex; align-items: center; background: var(--bg-control);
+  color: var(--text); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+}
+.sv-strip.break.desk .sv-break-note.none { color: var(--text-dim); }
+.sv-strip.break.desk .sv-break-note b { color: var(--text); font-weight: 600; }
+
+/* UNLINKED (desk): slika zatemnjena in prečrtana jantarno, en stavek čez njo; skoki izklopljeni,
+   imena odsekov na 40 %, kazalec jantaren */
+.show-main.unlinked > .sv-strip.desk { opacity: 1; filter: none; pointer-events: auto; }
+.show-main.unlinked > .sv-strip.desk .sv-sec { opacity: 0.4; }
+.show-main.unlinked > .sv-strip.desk .sv-secs-head { background: var(--loop); }
+.show-main.unlinked .show-main-row::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background-image: repeating-linear-gradient(135deg, rgba(242, 163, 58, 0.16) 0 2px, transparent 2px 14px);
+}
+.sd-held-note {
+  position: absolute; left: 50%; top: 46px; transform: translateX(-50%); z-index: 2; max-width: calc(100% - 32px);
+  height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 18px; overflow: hidden;
+  background: var(--bg-monitor); box-shadow: inset 0 0 0 1px var(--loop); font-size: var(--fs-body); white-space: nowrap;
+}
+.show-main.unlinked .show-main-row > .sd-held-note { opacity: 1; filter: none; }
+.sd-held-note b { flex: none; color: var(--loop); letter-spacing: 0.04em; }
+.sd-held-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+/* Jantarni okvir namesto mint, ko je odklopljeno */
+.app.show-mode.unlinked::after { box-shadow: inset 0 0 0 3px var(--loop); }
+
+/* ── Kontrolni pas (ShowBand) ────────────────────────────────────────── */
+
+.sd-band {
+  flex-shrink: 0; height: 112px; display: flex; align-items: center; padding: 0 8px; background: var(--bg-monitor);
+  font-family: var(--font-ui); color: var(--text);
+}
+.sd-band button { font-family: var(--font-ui); border: none; border-radius: 0; cursor: pointer; color: inherit; }
+.sd-band button:disabled { cursor: default; }
+.sd-band .mono { font-family: var(--font-tc); font-variant-numeric: tabular-nums; }
+.sd-cap { font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint); white-space: nowrap; }
+
+.sd-unlink {
+  width: 120px; height: 96px; flex: none; margin-right: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: #241b0f; box-shadow: inset 0 0 0 2px var(--loop); color: var(--loop);
+}
+.sd-unlink:hover { background: #33250f; }
+.sd-unlink-lb { font-size: var(--fs-cue-live); font-weight: 800; letter-spacing: 0.08em; }
+.sd-unlink-key { font-size: 14px; font-weight: 600; font-family: system-ui, sans-serif; color: #c9a46e; }
+.sd-unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; }
+.sd-unlink.on:hover { background: #f5b35a; }
+.sd-unlink.on .sd-unlink-key { color: #3d2a0d; }
+
+.sd-info { flex: 1; min-width: 0; height: 96px; display: flex; gap: 1px; background: var(--bg-gutter); }
+.sd-cell { min-width: 0; display: flex; flex-direction: column; justify-content: center; background: var(--bg-lane); overflow: hidden; }
+.sd-band.unlinked .sd-cell { background: #221a10; }
+
+.sd-now { flex: 1; gap: 6px; padding: 0 16px; }
+.sd-line1, .sd-next { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
+.sd-chip {
+  flex: none; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; border-radius: var(--radius-chip);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+}
+.sd-chip.now { background: var(--bg-control); color: var(--text); }
+.sd-chip.now.live { background: var(--live-deep); color: var(--live); }
+.sd-chip.next { padding: 0 6px; box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
+.sd-chip.unlinked { background: var(--loop); color: var(--text-on-live); }
+.sd-count { font-size: var(--fs-label); color: var(--text-faint); }
+.sd-waits { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--next); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.04em; }
+.sd-unlinked-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; color: var(--loop); }
+.sd-song {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-display); line-height: 34px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-hi);
+}
+.sd-song-num { margin-right: 8px; font-size: 22px; font-weight: 600; color: var(--text-faint); }
+.sd-next-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
+.sd-next-name.none { color: var(--text-faint); font-weight: 400; font-style: italic; }
+.sd-next-meta { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-label); color: var(--text-faint); }   /* ozko: najprej se umakne ura, ime ostane */
+
+.sd-pos { width: 196px; flex: none; gap: 4px; padding: 0 14px; white-space: nowrap; }
+.sd-bar { font-size: 30px; line-height: 38px; font-weight: 700; color: var(--text-hi); }
+.sd-bar.tc { font-size: 22px; line-height: 30px; }
+.sd-bar.running { color: var(--live); }
+.sd-band.unlinked .sd-bar { color: var(--loop); }
+.sd-sect { overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-body); font-weight: 700; color: var(--text-dim); }
+.sd-sect-next { overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-label); color: var(--text-dim); }
+.sd-sect-next b { color: var(--next); font-weight: 700; }
+.sd-held { font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; color: var(--loop); }
+.sd-pos.break { gap: 0; }
+.sd-break-word { font-size: var(--fs-display); line-height: 34px; font-weight: 800; letter-spacing: 0.04em; color: var(--text-hi); }
+.sd-break-go { font-size: var(--fs-label); line-height: 18px; color: var(--text-dim); }
+.sd-break-next { overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-body); line-height: 20px; font-weight: 600; color: var(--next); }
+
+.sd-time { width: 206px; flex: none; align-items: flex-end; padding: 0 14px; }
+.sd-time-big { font-size: var(--fs-huge); line-height: 60px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-hi); white-space: nowrap; }
+.sd-time.warn .sd-time-big { color: var(--loop); }
+.sd-time.danger .sd-time-big { color: var(--danger); }
+.sd-time.idle .sd-time-big { color: var(--text-faint); }
+.sd-time-row { width: 100%; display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.sd-time-row.end { justify-content: flex-end; }
+.sd-tc { font-size: var(--fs-ui); color: var(--text-faint); }
+.sd-prog { width: 100%; height: 4px; margin-top: 6px; background: var(--bg-well); }
+.sd-prog > i { display: block; height: 100%; background: var(--live-fill); }
+.sd-band.unlinked .sd-time-big { color: var(--text-dim); }
+.sd-band.unlinked .sd-tc, .sd-band.unlinked .sd-time .sd-cap { color: var(--loop); }
+.sd-band.unlinked .sd-prog > i { background: var(--tag-ochre); }
+/* Odmor: belo, jantarno zadnji 2 min, rdeče čez načrtovano */
+.sd-time.break .sd-prog > i { background: var(--text-dim); }
+.sd-time.break.warn .sd-time-big { color: var(--loop); }
+.sd-time.break.warn .sd-prog > i { background: var(--loop); }
+.sd-time.break.over { background: #2a1414; box-shadow: inset 0 0 0 1px var(--danger); }
+.sd-time.break.over .sd-time-big { color: var(--danger); }
+.sd-time.break.over .sd-cap { color: #ff8a8a; }
+.sd-time.break.over .sd-prog, .sd-time.break.over .sd-prog > i { background: var(--danger); }
+
+/* Gumbi: 96 visoki, širine v vseh stanjih enake; BACK 72 · STOP 112 · PLAY 120 · 24 · GO 200 */
+.sd-ctl { flex: none; height: 96px; margin-left: 24px; display: flex; gap: 1px; }
+.sd-btn {
+  position: relative; height: 96px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  overflow: hidden; background: var(--bg-control); color: var(--text-hi);
+}
+.sd-btn:hover:not(:disabled) { background: var(--bg-hover); }
+.sd-btn:disabled { background: var(--bg-track); color: var(--text-disabled); }
+.sd-lb { font-size: var(--fs-cue-live); font-weight: 800; letter-spacing: 0.06em; white-space: nowrap; }
+.sd-ic { font-size: 22px; line-height: 22px; }
+.sd-back { width: 72px; gap: 6px; }
+.sd-back .sd-ic { font-size: 24px; line-height: 24px; }
+.sd-back .sd-lb { font-size: var(--fs-body); color: var(--text-dim); }
+.sd-back:disabled .sd-lb { color: inherit; }
+.sd-stop { width: 112px; }
+.sd-sq { width: 20px; height: 20px; border-radius: 1px; background: currentColor; }
+.sd-sq.small { width: 18px; height: 18px; }
+.sd-stop.stopped { color: var(--text-dim); }
+.sd-play { width: 120px; }
+.sd-play.on, .sd-play.on:hover:not(:disabled) { background: var(--live); color: var(--text-on-live); }
+.sd-play.rec-armed { box-shadow: inset 0 0 0 2px var(--danger); }
+.sd-rec-dot { color: var(--danger); margin-right: 6px; }
+.sd-gap { width: 24px; flex: none; background: var(--bg-monitor); margin: 0 -1px; }
+.sd-go {
+  width: 200px; gap: 6px; padding: 0 10px;
+  background: #1d2a3a; box-shadow: inset 0 0 0 2px var(--next); color: var(--next);
+}
+.sd-go:hover:not(:disabled) { background: #26374c; }
+.sd-go:disabled { box-shadow: none; }
+.sd-go-lb { font-size: 24px; line-height: 28px; font-weight: 800; letter-spacing: 0.1em; }
+.sd-go-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
+.sd-go:disabled .sd-go-sub { color: var(--text-disabled); }
+/* Oborožen: rdeče polnilo v isti širini, "CLICK AGAIN", trak odšteva okno potrditve */
+.sd-btn.armed, .sd-btn.armed:hover:not(:disabled) { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; gap: 6px; }
+.sd-again { font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; color: #ffd9d6; white-space: nowrap; }
+.sd-back.armed .sd-lb { color: var(--text-hi); }
+.sd-go.armed { gap: 4px; }
+.sd-go-again { font-size: 22px; line-height: 28px; font-weight: 800; letter-spacing: 0.06em; white-space: nowrap; }
+.sd-go.armed .sd-go-sub { color: #ffe8e6; }
+.sd-armbar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #ffd9d6; animation: sd-armbar linear forwards; }
+@keyframes sd-armbar { from { width: 100%; } to { width: 0; } }
+
+/* Širok zaslon (2560 pri 100 %, F6 N15): pas ne pusti 1000 px praznine; ime pesmi in NEXT večja,
+   položaj in čas širša z večjimi številkami. Gumbi ostanejo isti (96 visoki, iste širine). */
+@media (min-width: 1800px) {
+  /* NOW levo, NEXT kot svoj stolpec desno v isti celici (namesto praznine za imenom pesmi) */
+  .sd-now {
+    display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); grid-template-rows: auto auto;
+    align-content: center; column-gap: 24px; row-gap: 6px; padding: 0 24px;
+  }
+  .sd-line1 { grid-column: 1; grid-row: 1; }
+  .sd-song { grid-column: 1; grid-row: 2; font-size: 40px; line-height: 46px; }
+  .sd-song-num { font-size: 30px; margin-right: 12px; }
+  .sd-next {
+    grid-column: 2; grid-row: 1 / 3; align-self: stretch; flex-direction: column; align-items: flex-start; justify-content: center;
+    gap: 8px; padding-left: 24px; box-shadow: inset 1px 0 0 var(--bg-gutter);
+  }
+  .sd-next-name { max-width: 100%; font-size: 26px; line-height: 32px; }
+  .sd-next-meta { max-width: 100%; font-size: var(--fs-body); }
+  .sd-pos { width: 280px; padding: 0 20px; }
+  .sd-bar { font-size: 40px; line-height: 46px; }
+  .sd-bar.tc { font-size: 30px; line-height: 38px; }
+  .sd-sect { font-size: 18px; }
+  .sd-sect-next { font-size: var(--fs-body); }
+  .sd-time { width: 300px; padding: 0 20px; }
+  .sd-time-big { font-size: 64px; line-height: 64px; }
+}
+
+/* Ožje okno (1272): položaj, čas in GO ožji, NOW / NEXT dobi prostor */
+@media (max-width: 1399px) {
+  .sd-pos { width: 168px; padding: 0 12px; }
+  .sd-bar { font-size: 26px; }
+  .sd-time { width: 176px; }
+  .sd-time-big { font-size: 46px; }
+  .sd-go { width: 176px; }
+  .sd-song { font-size: 24px; }
+  .sd-song-num { font-size: 19px; }
+  .sd-next-meta { display: none; }   /* ime naslednje pesmi ima prednost pred njeno uro */
+}
+
+/* ── Vrstica zdravja (ShowHealth): 28 px, fiksna ─────────────────────── */
+
+.sd-health {
+  flex-shrink: 0; height: 28px; display: flex; align-items: center; gap: 20px; padding: 0 16px; overflow: hidden;
+  background: var(--bg-monitor); font-size: var(--fs-label); color: var(--text); white-space: nowrap;
+}
+.sd-health button { font-family: var(--font-ui); border: none; cursor: pointer; }
+.sd-health button:disabled { cursor: default; opacity: 0.5; }
+.sd-health .mono { font-family: var(--font-tc); }
+/* LTC izgubljen: cela vrstica rdeča (samo v SHOW) */
+.sd-health.ltc-lost { background: var(--danger-fill); color: var(--text-hi); }
+.sd-h-sum { flex: none; font-weight: 600; color: var(--text-faint); }
+.sd-h-sum.warn { color: var(--loop); }
+.sd-h-sum.bad { color: var(--danger); }
+.sd-health.ltc-lost .sd-h-sum { color: var(--text-hi); }
+.sd-h-sep { flex: none; width: 1px; height: 14px; margin: 0 -10px 0 -10px; background: var(--bg-control); }
+.sd-h-unlinked {
+  flex: none; align-self: stretch; margin-left: -16px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  background: var(--loop); color: var(--text-on-live); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+}
+.sd-h-unlinked i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-on-live); }
+.sd-h-item { flex: none; display: flex; align-items: center; gap: 7px; }
+.sd-h-item i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.sd-h-item i.ok { background: var(--live); }
+.sd-h-item i.bad { background: var(--danger); animation: chip-blink 1s steps(2, start) infinite; }
+.sd-h-item i.ring { box-shadow: inset 0 0 0 1.5px var(--text-faint); }
+.sd-h-item i.warn { background: var(--loop); }
+.sd-h-item i.plain { display: none; }
+.sd-h-item.bad { color: var(--danger); font-weight: 600; }
+.sd-health.ltc-lost .sd-h-item.bad, .sd-health.ltc-lost .sd-h-item { color: var(--text-hi); }
+.sd-health.ltc-lost .sd-h-item i.bad { background: var(--text-hi); }
+.sd-h-follow {
+  flex: none; height: 20px; padding: 0 6px; margin-left: -12px; background: transparent; color: var(--text-faint);
+  box-shadow: inset 0 0 0 1px var(--bg-control); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+}
+.sd-h-follow.on { color: var(--live); box-shadow: inset 0 0 0 1px var(--live); }
+.sd-h-act { height: 20px; margin-left: 6px; padding: 0 8px; background: var(--bg-control); color: var(--text-hi); font-size: var(--fs-ui); font-weight: 600; }
+.sd-h-act:hover { background: var(--bg-hover); }
+.sd-h-rec {
+  flex: none; height: 22px; padding: 0 8px; display: inline-flex; align-items: center; background: transparent;
+  box-shadow: inset 0 0 0 1px var(--danger); color: var(--danger); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+}
+.sd-h-rec.recording, .sd-h-rec.armed { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
+.sd-h-rec .sd-rec-dot { margin-right: 6px; }
+.sd-h-rec.recording .sd-rec-dot { color: var(--text-hi); }
+.sd-h-chips { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; }
+.sd-h-chip {
+  flex: none; height: 22px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-ui); font-weight: 600;
+}
+.sd-h-chip.warn { box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
+.sd-h-chip.note { box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
+.sd-h-chip.danger { background: var(--danger-fill); color: var(--text-hi); }
+.sd-h-chip.manual { padding: 0; gap: 1px; color: var(--loop); }
+.sd-h-chip.manual > b { height: 22px; display: inline-flex; align-items: center; padding: 0 8px; background: var(--loop); color: var(--text-on-live); font-weight: 700; }
+.sd-h-give { height: 22px; padding: 0 8px; background: color-mix(in srgb, var(--loop) 18%, var(--bg-control)); color: var(--text-hi); font-size: var(--fs-ui); }
+.sd-h-give:hover { background: var(--loop); color: var(--text-on-live); }
+.sd-h-x { height: 20px; width: 20px; margin-right: -4px; background: transparent; color: inherit; font-size: var(--fs-ui); }
+.sd-h-x:hover { color: var(--text-hi); }
+.sd-h-bpm { flex: none; color: var(--text-dim); }
+/* F6 (N5): vrstica nikoli ne preteče. Kar se lahko skrajša (razlaga NO LTC, opozorila, napaka
+   snemanja), dobi tri pike; opombe so en čip s številom in oknom; BPM ima stalno mesto. */
+.sd-h-item.shrink, .sd-h-chip.shrink { flex: 0 1 auto; min-width: 0; }
+.sd-h-more { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sd-h-chips .sd-h-chip.warn { flex: 0 1 auto; min-width: 48px; }
+.sd-h-ct { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sd-h-notes { flex: none; display: flex; }
+.sd-h-notebtn { background: transparent; cursor: pointer; }
+.sd-h-notebtn:hover { background: var(--bg-hover); }
+.sd-h-caret { font-size: var(--fs-ui); }
+.sd-h-pop {
+  position: fixed; z-index: 300; width: 380px; max-width: calc(100vw - 16px); padding: 4px 0;
+  background: var(--bg-menu); box-shadow: 0 0 0 1px var(--bg-gutter), 0 8px 24px rgba(0, 0, 0, 0.5);
+  white-space: normal; color: var(--text);
+}
+.sd-h-note { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; box-shadow: inset 0 -1px 0 var(--bg-splitter); }
+.sd-h-note:last-child { box-shadow: none; }
+.sd-h-note-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-ui); line-height: 16px; overflow-wrap: anywhere; }
+.sd-h-note-text b { font-size: var(--fs-label); font-weight: 600; color: var(--text-hi); }
+.sd-h-note.warn .sd-h-note-text b { color: var(--loop); }
+.sd-h-note-text span { color: var(--text-dim); }
+.sd-h-note .sd-h-act { flex: none; height: 24px; margin: 0; border: none; cursor: pointer; font-family: var(--font-ui); }
+.sd-health.ltc-lost .sd-h-bpm { color: var(--text-hi); }
 
 /* A clip whose slot is empty in Arena (missing.ts): it fires nothing */
 .sv-gone {
@@ -410,3 +921,21 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 
 /* An LTC timeline in SHOW mode, stopped: it waits for its timecode (the band says if none comes) */
 .sv-wait { color: var(--next); font-size: var(--s-small); font-weight: 800; letter-spacing: 0.06em; margin-bottom: 2px; }
+
+/* Setlist v SHOW (F4b, S15): list ob desnem robu čez stolpec COMING, pod kontrolnim pasom in
+   vrstico zdravja (UNLINK, GO, STOP ostanejo vidni); številka, ime, dolžina; vrstice 40 */
+.setlist.sheet {
+  top: 176px; bottom: 0; left: auto; right: 0; transform: none; width: 400px; max-height: none;
+  box-shadow: 0 0 0 1px var(--bg-gutter), -12px 0 32px rgba(0, 0, 0, 0.5);
+}
+.setlist.sheet .setlist-head { flex-wrap: wrap; row-gap: 6px; }
+.setlist.sheet .setlist-head, .setlist.sheet .setlist-cols, .setlist.sheet .setlist-foot { flex-shrink: 0; }
+.setlist.sheet .modal-close { height: 28px; margin-left: auto; }
+.setlist.sheet .setlist-filter { order: 5; flex-basis: 100%; width: auto; margin-left: 0; height: 32px; }
+.setlist.sheet .setlist-cols, .setlist.sheet .setlist-row { grid-template-columns: 36px minmax(0, 1fr) 104px; }
+.setlist.sheet .setlist-cols > :nth-child(3), .setlist.sheet .setlist-cols > :nth-child(4), .setlist.sheet .setlist-cols > :nth-child(5),
+.setlist.sheet .setlist-cols > :nth-child(6), .setlist.sheet .setlist-cols > :nth-child(8),
+.setlist.sheet .setlist-row > :nth-child(3), .setlist.sheet .setlist-row > :nth-child(4), .setlist.sheet .setlist-row > :nth-child(5),
+.setlist.sheet .setlist-row > :nth-child(6), .setlist.sheet .setlist-row > :nth-child(8) { display: none; }
+.setlist.sheet .setlist-row { height: 40px; font-size: var(--fs-label); }
+.setlist.sheet .setlist-body { flex: 1; }

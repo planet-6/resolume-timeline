@@ -23,7 +23,7 @@ if (!w.timeline) {
   // caller waits forever (App's session push would never run again). Whole-show and
   // composition transfers get longer.
   const RPC_TIMEOUT_MS = 4000, RPC_SLOW_MS = 20000
-  const SLOW = new Set(['getComposition', 'loadShowDirect', 'selectShow', 'getCurrentShow', 'showfileWrite', 'showfileRead', 'sessionGet', 'sessionSet', 'connectResolume'])
+  const SLOW = new Set(['getComposition', 'loadShowDirect', 'loadShowDelta', 'selectShow', 'getCurrentShow', 'showfileWrite', 'showfileWriteSession', 'showfileRead', 'sessionGet', 'sessionSet', 'connectResolume'])
   const timeoutSignal = (ms: number): AbortSignal => {
     if (typeof (AbortSignal as any).timeout === 'function') return AbortSignal.timeout(ms)
     const c = new AbortController()   // older Safari (iPadOS < 16)
@@ -66,7 +66,8 @@ if (!w.timeline) {
     events?.close(); events = null
     retry = setTimeout(connect, delay)
   }
-  const retryLater = () => { setLink(false); reopen(backoff); backoff = Math.min(5000, backoff * 2) }
+  // Največ 1 s med poskusi: po izpadu Wi-Fi ali strežnika mora tablica nazaj v ≤ 1,5 s (F0)
+  const retryLater = () => { setLink(false); reopen(backoff); backoff = Math.min(1000, backoff * 2) }
   // No open or heartbeat within the timeout: the stream is dead even if it says otherwise
   const arm = () => { clearTimeout(watchdog); watchdog = setTimeout(retryLater, LINK_TIMEOUT_MS) }
   const beat = () => { lastBeat = Date.now(); setLink(true); arm() }
@@ -97,7 +98,9 @@ if (!w.timeline) {
     if (document.visibilityState === 'visible' && Date.now() - lastBeat > 4000) reopen(0)
   })
   const on = (channel: string) => (cb: (payload: any) => void) => {
-    const l = { channel, h: (e: MessageEvent) => cb(JSON.parse(e.data)) }
+    // Lasten odmev seje (to stran je spremenila) se ne razčlenjuje: App ga tako ali tako preskoči
+    const own = channel === 'session:changed' ? `{"from":${JSON.stringify(clientId)},` : null
+    const l = { channel, h: (e: MessageEvent) => cb(own && e.data.startsWith(own) ? { from: clientId, data: null } : JSON.parse(e.data)) }
     listeners.add(l)
     events?.addEventListener(channel, l.h)
     return () => { listeners.delete(l); events?.removeEventListener(channel, l.h) }
@@ -154,8 +157,16 @@ if (!w.timeline) {
     loadShow: async () => (await openShowFile())?.show ?? null,
     saveShow: async (show: Show) => download(`${show.name ?? 'show'}.json`, show),
     openShowFile,
-    loadShowDirect: (show: Show) => rpc('loadShowDirect', show),
-    selectShow: (show: Show) => rpc('selectShow', show, clientId),
+    loadShowDirect: (show: Show, seq?: number) => rpc('loadShowDirect', show, seq),
+    loadShowDelta: (sent: unknown, baseSeq: number, seq: number) => rpc('loadShowDelta', sent, baseSeq, seq),
+    ltcNativeInputs: () => rpc('ltcNativeInputs'),
+    ltcNativeStart: (uid: string, channel: number, fps: number, lostMs: number) => rpc('ltcNativeStart', uid, channel, fps, lostMs),
+    ltcNativeSet: (opts: { fps?: number; lostMs?: number }) => rpc('ltcNativeSet', opts),
+    ltcNativeStop: () => rpc('ltcNativeStop'),
+    onLtcNative: on('ltc:native'),
+    selectShow: (show: Show, entryId?: string) => rpc('selectShow', show, clientId, entryId),
+    onLtcFollow: on('ltc:follow'),
+    onLtcRec: on('ltc:rec'),
     getCurrentShow: () => rpc('getCurrentShow'),
     sessionGet: () => rpc('sessionGet'),
     sessionSet: (data: unknown, baseRev: number | null) => rpc('sessionSet', data, clientId, baseRev),
@@ -175,6 +186,8 @@ if (!w.timeline) {
     },
     showfileSaveAs: async () => null,
     showfileWrite: (path: string, data: unknown) => rpc('showfileWrite', path, data),
+    showfileWriteSession: (path: string, name: string, activeId: string, composition: string | undefined, rev: number) =>
+      rpc('showfileWriteSession', path, name, activeId, composition, rev),
     showfileDefaultPath: (name: string) => rpc('showfileDefaultPath', name),
     showfileRename: (path: string, name: string) => rpc('showfileRename', path, name),
 
@@ -190,6 +203,7 @@ if (!w.timeline) {
       return { filePath, data: new Uint8Array(await res.arrayBuffer()) }
     },
 
+    audioFileStat: (filePath: string) => rpc('audioFileStat', filePath),
     getComposition: () => rpc('getComposition'),
     getThumbnail: (layerId: number, clipId: number) => rpc('getThumbnail', layerId, clipId),
     getLayerRaw: (layerIndex: number) => rpc('getLayerRaw', layerIndex),

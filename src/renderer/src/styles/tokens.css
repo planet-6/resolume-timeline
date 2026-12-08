@@ -1,8 +1,8 @@
-/* Design tokens — Resolume design language (flat greys, 1px black gutters, one mint
+/* Design tokens - Resolume design language (flat greys, 1px black gutters, one mint
    "live" accent) combined with console state conventions (yellow = selection,
    blue = next/standby, orange = loop/warning, red = error/lost only).
    Sources and measurements: reports/Dizajn aplikacij za živo produkcijo.md
-   Canvas drawing mirrors these values in ../theme.ts — keep both in sync. */
+   Canvas drawing mirrors these values in ../theme.ts - keep both in sync. */
 
 :root {
   /* Surfaces (measured from Resolume 7 screenshots) */
@@ -19,6 +19,7 @@
   --bg-control: #3a3a39;
   --bg-menu: #424242;
   --bg-hover: #494949;
+  --bg-pressed: #5a5a59;     /* izbrana možnost segmentiranega gumba (orodna vrstica, F2c) */
   --border-field: #525252;
 
   /* Text */
@@ -29,7 +30,7 @@
   --text-disabled: #6e6e6e;  /* disabled controls only (exempt from contrast) */
   --text-on-live: #111111;
 
-  /* States — each state also carries a shape or word, never colour alone */
+  /* States - each state also carries a shape or word, never colour alone */
   --live: #a1fcd5;          /* on air: playing clip, playhead, PLAY, live cue */
   --live-fill: #5c8a76;     /* progress, slider fill */
   --live-deep: #345145;     /* live row background, locked sync chip */
@@ -46,6 +47,7 @@
   /* Automation scope: layer-level parameters green, clip-level orange (lanes, faders, chips) */
   --scope-layer: #6fd6a8;
   --scope-clip: #f2a33a;
+  --scope-group: #c59cff;   /* F3b: lastnik GROUP (pikčasta vijolična krivulja) */
 
   /* Identity tags (block fills, white text ≥ 5:1) */
   --tag-olive: #5f6b4c; --tag-slate: #56636e; --tag-rose: #7a625a; --tag-mauve: #6b4e62;
@@ -79,15 +81,15 @@
   --row-h-touch: 44px;
   --target-min: 24px;
   --panel-title-h: 24px;
-  --tabs-h: 32px;
+  --tabs-h: 36px;      /* zgornja vrstica (F2a) */
   --rundown-h: 64px;
   --transport-h: 64px;
-  --headers-w: 248px;
+  --headers-w: 280px;  /* stolpec glav = ura nad njim (F2d) */
   --group-none: #7a7a7a;  /* rail of a group without a Resolume colour tag */
   --browser-w: 260px;
   --radius-chip: 2px;
 
-  /* Legacy aliases — older rules still use these names */
+  /* Legacy aliases - older rules still use these names */
   --c0: var(--bg-gutter);
   --c1: var(--bg-well);
   --c2: var(--bg-lane);
@@ -208,4 +210,7 @@ input[type=checkbox] { accent-color: var(--text-dim); width: 14px; height: 14px;
    words already say it) */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-iteration-count: 1 !important; animation-duration: 1ms !important; }
+  /* Trak oboroženega gumba (čas za drugi pritisk) ostane (F6): brez gladkega gibanja, v petih
+     korakih po pol sekunde; trajanje iz --arm-ms (ArmBar) */
+  .sd-armbar, .mini-armbar { animation-duration: var(--arm-ms, 2500ms) !important; animation-timing-function: steps(5, end) !important; }
 }

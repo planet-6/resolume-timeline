@@ -228,7 +228,7 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
                 </div>
               </div>
               <div className="modal-hint modal-hint-indent">
-                Off (default): Arena's Resync is never pressed — the linked BPM sets its tempo, nothing jumps. Once: pressed at the first bar line after Play or a jump, to put Arena's beat on the timeline's bars (clips and effects synced to Arena's beat).
+                Off (default): Arena's Resync is never pressed: the linked BPM sets its tempo, nothing jumps. Once: pressed at the first bar line after Play or a jump, and after each tempo change of the tempo lane, to put Arena's beat on the timeline's bars (clips and effects synced to Arena's beat).
               </div>
             </div>
           )}

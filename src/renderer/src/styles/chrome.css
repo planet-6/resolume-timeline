@@ -16,34 +16,40 @@
   box-shadow: inset 0 0 0 2px var(--live);
 }
 
-/* ── Top bar ──────────────────────────────────────────────────────────── */
+/* ── App bar (F2a, 36 px): showfile · VIEW · Rig · SETUP | SHOW ───────── */
 
 .rundown { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; position: relative; z-index: 50; }
 
 .topbar {
-  height: var(--tabs-h); display: flex; align-items: center; gap: 8px;
-  padding: 0 8px; background: var(--bg-header);
+  height: var(--tabs-h); display: flex; align-items: center; gap: 0;
+  padding: 0 16px; background: var(--bg-track);
   -webkit-app-region: drag;
 }
 .topbar > * { -webkit-app-region: no-drag; }
-.topbar-mac-spacer { width: 76px; margin-left: -8px; align-self: stretch; flex-shrink: 0; -webkit-app-region: drag; }
-.topbar-title {
-  font-size: var(--fs-label); font-weight: 700; color: var(--text-hi);
-  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  background: transparent; border: none; padding: 2px 4px; margin-left: -4px; cursor: text; font-family: inherit;
+/* Semaforji okna na Macu: gumb showfila začne pri 88 px kot v osnutku */
+.topbar-mac-spacer { width: 88px; margin-left: -16px; align-self: stretch; flex-shrink: 0; -webkit-app-region: drag; }
+/* Showfile: ime in stanje shranjevanja sta ena kontrola z menijem */
+.showfile-btn {
+  height: 28px; max-width: 520px; display: flex; align-items: center; gap: 10px; padding: 0 10px;
+  background: transparent; border: none; cursor: pointer; min-width: 0;
 }
-.topbar-title:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--border-field); }
-.topbar-title:disabled { cursor: default; }
+.showfile-btn:hover:not(:disabled), .showfile-btn[aria-expanded="true"] { background: var(--bg-control); }
+.showfile-btn:disabled { cursor: default; }
+.showfile-name {
+  font-size: var(--fs-body); font-weight: 700; color: var(--text-hi);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.showfile-caret { font-size: var(--fs-meta); color: var(--text-dim); }
 .topbar-title-edit {
-  width: 240px; height: 22px; padding: 0 4px; font-size: var(--fs-label); font-weight: 700; font-family: inherit;
+  width: 260px; height: 28px; padding: 0 10px; font-size: var(--fs-body); font-weight: 700; font-family: inherit;
   background: var(--bg-well); color: var(--text-hi); border: 1px solid var(--focus-ring); outline: none;
 }
-/* Showfile save state next to its name: "Saved 21:04 · auto", "● Unsaved" */
-.save-state { margin-left: 6px; min-width: 104px; font-size: var(--fs-meta); color: var(--text-faint); white-space: nowrap; }   /* "Saved 14:57 · auto" doesn't push the menus */
+/* "Saved 21:04 · auto", "● Unsaved" */
+.save-state { flex-shrink: 0; font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; }
 .save-state.dirty { color: var(--select); }
 .save-state.danger { color: var(--danger); font-weight: 700; }
-.save-state .dirty-dot { margin-right: 3px; }
-.topbar-group { display: flex; align-items: center; gap: 2px; margin-left: 8px; }
+.save-state .dirty-dot { margin: 0 4px 0 0; }
+.btn.topbar-ghost { height: 28px; font-size: var(--fs-label); padding: 0 10px; }
 
 .menu-anchor { position: relative; }
 .dropdown {
@@ -62,130 +68,168 @@
 .dropdown-key { margin-left: auto; padding-left: 24px; color: var(--text-faint); font-size: var(--fs-meta); }
 .dropdown-key.on { color: var(--live); font-weight: 700; }
 .dropdown-item.confirm { color: var(--select); font-weight: 700; }
-
-/* SETUP | SHOW segmented switch */
-/* align-items: Electron's Chromium gives buttons align-items: flex-start, which left the two
-   halves at text height over a black strip */
-.mode-switch {
-  display: flex; align-items: stretch; height: 24px; padding: 0; border: none; background: var(--bg-gutter);
-  gap: 1px; cursor: pointer;
+.dropdown-title {
+  padding: 6px 16px 4px; font-size: var(--fs-ui); font-weight: 700; color: var(--text-dim);
+  max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.mode-switch span {
-  padding: 0 12px; display: flex; align-items: center; background: var(--bg-control);
-  color: var(--text-dim); font-size: var(--fs-meta); font-weight: 700;
-  letter-spacing: 0.08em; text-transform: uppercase;
+.dropdown-check { width: 18px; flex-shrink: 0; color: var(--text-hi); }
+/* Meniji zgornje vrstice in kartic (osnutek F2): 32 px vrstice, 13 px, senca */
+.showfile-menu, .cr-add-menu, .cards-ctx, .cards-all-menu {
+  padding: 6px 0; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-field);
 }
-.mode-switch.setup span.active { background: var(--select); color: var(--text-on-live); }
-.mode-switch.show span.active { background: var(--live); color: var(--text-on-live); }
-.conn-chip { height: 24px; border: none; cursor: pointer; }
+:is(.showfile-menu, .cr-add-menu, .cards-ctx, .cards-all-menu) .dropdown-item { height: 32px; padding: 0 12px 0 16px; font-size: var(--fs-label); }
+:is(.showfile-menu, .cr-add-menu, .cards-ctx, .cards-all-menu) .dropdown-key { font-family: var(--font-tc); font-size: var(--fs-ui); color: var(--text-dim); }
+:is(.showfile-menu, .cr-add-menu, .cards-ctx, .cards-all-menu) .dropdown-sep { background: var(--bg-header); }
+.showfile-menu { width: 252px; }
 
-/* ── Rundown row ──────────────────────────────────────────────────────── */
-
-.rundown-row { display: flex; height: var(--rundown-h); gap: 1px; background: var(--bg-gutter); }
-.rundown-scroll {
-  flex: 1; min-width: 0; display: flex; align-items: stretch; gap: 1px;
-  overflow-x: auto; overflow-y: hidden; background: var(--bg-well);
-  scrollbar-width: thin; scrollbar-color: var(--bg-splitter) var(--bg-well);
+/* SETUP | SHOW: najširša kontrola vrstice; drugi pritisk med predvajanjem v SHOW = "Again" */
+/* align-items: Electron's Chromium gives buttons align-items: flex-start */
+.mode-switch { display: flex; align-items: stretch; height: 28px; margin-left: 16px; gap: 1px; background: var(--bg-gutter); }
+.mode-switch button {
+  width: 88px; padding: 0; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  background: var(--bg-control); color: var(--text-dim); font-size: var(--fs-label); font-weight: 800;
+  letter-spacing: 0.06em; text-transform: uppercase;
 }
-.rundown-scroll::-webkit-scrollbar { height: 4px; }
+.mode-switch button:hover:not(.active):not(.armed) { background: var(--bg-hover); color: var(--text-hi); }
+.mode-switch button.active { background: var(--select); color: var(--text-on-live); cursor: default; }
+.mode-switch button.armed { background: var(--danger-fill); color: var(--text-hi); cursor: pointer; animation: chip-dim 1s steps(2, start) infinite; }
+/* Oborožen (F6): "AGAIN" nad "→ SETUP" v isti širini 88 px, kot drugi oboroženi gumbi */
+.mode-switch button.armed { flex-direction: column; font-size: var(--fs-ui); line-height: 13px; letter-spacing: 0.04em; }   /* SHOW med predvajanjem: čaka na drugi pritisk */
 
-.rd-slot { display: flex; align-items: stretch; flex-shrink: 0; }
-.rd-block {
-  position: relative; width: 168px; display: flex; flex-direction: column;
-  background: var(--bg-lane); cursor: pointer; user-select: none;
+/* ── Rig (pilula in okno, RigStatus.tsx) ─────────────────────────────── */
+.rig { margin-left: 8px; }
+.rig-pill {
+  height: 28px; display: flex; align-items: stretch; padding: 0; border: none; border-radius: var(--radius-chip);
+  background: var(--bg-lane); box-shadow: inset 0 0 0 1px var(--border-field);
+  color: var(--text); font-size: var(--fs-label); font-weight: 600; cursor: pointer; overflow: hidden;
 }
-.rd-block:hover { background: var(--bg-lane-alt); }
-.rd-block.active { background: var(--bg-control); }
-.rd-block.break { background: var(--bg-monitor); }
-.rd-block.break .rd-name { color: var(--text-dim); font-style: italic; }
-/* State outlines: inset 2px + 1px black halo, never the identity colour */
-.rd-block.active { box-shadow: inset 0 0 0 2px var(--text-dim); }
-.rd-block.live { box-shadow: inset 0 0 0 2px var(--live), inset 0 0 0 3px var(--bg-gutter); }
-.rd-block.next { box-shadow: inset 0 0 0 1px var(--next); }
+.rig-pill:hover, .rig-pill[aria-expanded="true"] { background: var(--bg-control); }
+.rig-seg { display: flex; align-items: center; gap: 7px; padding: 0 12px; white-space: nowrap; }
+.rig-seg.dim { color: var(--text-dim); }
+.rig-pill.offline .rig-seg.arena { background: var(--danger-fill); color: var(--text-hi); animation: chip-dim 1s steps(2, start) infinite; }
+.rig-sep { width: 1px; flex-shrink: 0; background: var(--border-field); }
+.rig-caret { display: flex; align-items: center; padding: 0 10px 0 2px; font-size: var(--fs-meta); color: var(--text-dim); }
+.rig-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--text-faint); }
+.rig-dot.ok { background: var(--live); }
+.rig-dot.bad { background: var(--danger); }
+.rig-dot.sq { border-radius: 0; }
+.rig-pop {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 200; width: 356px;
+  background: var(--bg-menu); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-field);
+  max-height: calc(100vh - 60px); overflow-y: auto;
+}
+.rig-row { display: flex; align-items: flex-start; gap: 12px; padding: 8px 16px; box-shadow: inset 0 -1px 0 var(--bg-splitter); }
+.rig-label {
+  width: 76px; flex-shrink: 0; line-height: 20px; color: var(--text-dim);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
+}
+.rig-body { flex: 1; min-width: 0; }
+.rig-main { display: flex; align-items: center; gap: 8px; font-size: var(--fs-label); font-weight: 600; line-height: 20px; color: var(--text-hi); }
+.rig-sub { font-size: var(--fs-ui); line-height: 18px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rig-sub.danger { color: var(--danger); font-weight: 700; }
+.rig-btn {
+  flex-shrink: 0; align-self: center; height: 24px; padding: 0 10px; border: none; cursor: pointer;
+  background: var(--bg-control); color: var(--text); font-size: var(--fs-ui); font-weight: 600; white-space: nowrap;
+}
+.rig-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.rig-btn:disabled { color: var(--text-disabled); cursor: default; }
+.rig-btn.strong { height: 28px; padding: 0 12px; background: var(--border-field); color: var(--text-hi); font-size: var(--fs-label); }
+.rig-btn.strong:hover:not(:disabled) { background: var(--text-disabled); }
+.rig-btn.strong:disabled { background: var(--bg-control); color: var(--text-disabled); }
+.rig-tablet { padding: 8px 16px 12px; box-shadow: inset 0 -1px 0 var(--bg-splitter); }
+.tablet-panel { display: flex; flex-direction: column; gap: 8px; }
+.rig-foot { display: flex; align-items: center; gap: 12px; padding: 10px 16px 12px; font-size: var(--fs-ui); color: var(--text); }
 
-.rd-stripe { height: 4px; flex-shrink: 0; }
-.rd-body { flex: 1; min-height: 0; padding: 4px 8px 5px; display: flex; flex-direction: column; justify-content: space-between; }
-.rd-head { display: flex; align-items: center; gap: 6px; height: 16px; flex-shrink: 0; }
-.rd-head .chip { height: 18px; font-size: var(--fs-meta); padding: 0 5px; }
-.rd-num { font-size: var(--fs-meta); color: var(--text-dim); }
-.rd-name {
-  flex-shrink: 0; font-size: var(--fs-label); font-weight: 700; color: var(--text-hi);
+/* ── Card row (F2a, SETUP, 48 px): kartice po 280 px, vodoravni preliv kot zavihki ── */
+.card-row { display: flex; height: var(--rundown-h); background: var(--bg-monitor); }
+.cards-view { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.cards-scroll {
+  height: 100%; display: flex; gap: 1px; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.cards-scroll::-webkit-scrollbar { display: none; }
+.card {
+  position: relative; flex: none; width: 280px; height: 100%;
+  background: var(--bg-track); cursor: pointer; user-select: none;
+}
+.card:hover { background: var(--bg-control); }
+.card.open { background: var(--bg-hover); }
+.card.break { background: var(--bg-tab-active); }
+.card.break:hover { background: var(--bg-control); }
+.card.break.open { background: var(--bg-hover); }
+.card.next { box-shadow: inset 0 0 0 1px var(--next); }
+.card.armed { background: var(--danger-fill); }
+.card.drop-before { box-shadow: inset 3px 0 0 var(--select); }
+.card.drop-after { box-shadow: inset -3px 0 0 var(--select); }
+.card-stripe { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--entry-color); }
+.card.break .card-stripe { background: repeating-linear-gradient(90deg, var(--text-disabled) 0 6px, transparent 6px 10px); }
+.card-line1 { position: absolute; left: 16px; right: 16px; top: 7px; height: 20px; display: flex; align-items: center; gap: 8px; }
+.card-name {
+  flex: 1; min-width: 0; font-size: var(--fs-body); font-weight: 700; line-height: 20px; color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.rd-meta { flex-shrink: 0; display: flex; font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; }
-/* The clock gives way (ellipsis), the BPM stays readable */
-.rd-meta-tc { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.rd-meta-bpm { flex-shrink: 0; }
-
-.rd-controls { position: absolute; top: 6px; right: 4px; display: none; gap: 1px; }
-.rd-block:hover .rd-controls, .rd-controls.confirming { display: flex; }
-.rd-ctl {
-  height: 20px; min-width: 20px; padding: 0 5px; border: none; cursor: pointer;
-  background: var(--bg-menu); color: var(--text); font-size: var(--fs-meta);
+.card.open .card-name, .card:hover .card-name, .card.armed .card-name { color: var(--text-hi); }
+/* Ob čipu ▶ LIVE ostane ime celo: ožja pisava (osnutek) */
+.card.live .card-name { font-family: var(--font-cond); font-stretch: condensed; }
+.card-chip {
+  flex: none; height: 18px; padding: 0 6px; display: inline-flex; align-items: center; border-radius: var(--radius-chip);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
 }
-.rd-ctl:hover { background: var(--bg-hover); color: var(--text-hi); }
-.rd-ctl.armed { background: var(--danger-fill); color: var(--text-hi); font-weight: 700; }
-.rd-drop-indicator { width: 3px; background: var(--select); flex-shrink: 0; }
-
-/* NOW → NEXT → GO: left to right in the order things happen. NOW is the running entry (mint
-   while playing), NEXT is what GO will load (blue), GO sits right next to what it acts on. */
-.now-next {
-  flex-shrink: 0; display: flex; align-items: stretch; gap: 1px; background: var(--bg-gutter);
+.card-chip.next { color: var(--next); box-shadow: inset 0 0 0 1px var(--next); }
+.card-chip.live { background: var(--live); color: var(--text-on-live); }
+.card-chip.again { color: var(--text-hi); padding: 0; }
+.card-edit {
+  display: none; flex: none; width: 24px; height: 24px; align-items: center; justify-content: center;
+  border: none; cursor: pointer; background: var(--border-field); color: var(--text-hi); font-size: var(--fs-label);
 }
-.nn-back {
-  width: 28px; border: none; background: var(--bg-header); color: var(--text-dim); cursor: pointer; font-size: var(--fs-meta);
+.card:hover .card-edit { display: inline-flex; }
+.card-edit:hover { background: var(--text-disabled); }
+.card-meta {
+  position: absolute; left: 16px; right: 8px; top: 29px; height: 16px; font-size: var(--fs-ui); line-height: 16px;
+  color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.nn-back:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
-.nn-back:disabled { color: var(--text-disabled); cursor: default; }
-
-.nn-card {
-  min-width: 0; padding: 5px 12px; display: flex; flex-direction: column; justify-content: center; gap: 2px;
-  background: var(--bg-header);
+.card.open .card-meta { color: var(--text); }
+.card.armed .card-meta { color: var(--text-hi); }
+/* Preliv: puščica in 96 px senca samo tam, kjer so kartice skrite */
+.cards-fade { position: absolute; top: 0; bottom: 0; width: 96px; z-index: 1; pointer-events: none; }
+.cards-fade.left { left: 0; background: linear-gradient(90deg, var(--bg-monitor) 28px, transparent); }
+.cards-fade.right { right: 0; background: linear-gradient(270deg, var(--bg-monitor) 28px, transparent); }
+.cards-arrow {
+  position: absolute; top: 0; z-index: 2; width: 28px; height: 100%; border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; background: var(--bg-header); color: var(--text-hi);
 }
-.nn-card.now { width: 280px; box-shadow: inset 3px 0 0 var(--text-dim); }
-.nn-card.now.live { box-shadow: inset 3px 0 0 var(--live); background: color-mix(in srgb, var(--live-deep) 45%, var(--bg-header)); }
-.nn-card.next { width: 220px; box-shadow: inset 3px 0 0 var(--next); }
-.nn-card.next.empty { box-shadow: inset 3px 0 0 var(--bg-splitter); }
-
-.nn-head { display: flex; align-items: center; gap: 6px; height: 14px; }
-.nn-label {
-  font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim);
+.cards-arrow:hover { background: var(--bg-hover); }
+.cards-arrow.left { left: 0; box-shadow: 1px 0 0 var(--bg-gutter); }
+.cards-arrow.right { right: 0; box-shadow: -1px 0 0 var(--bg-gutter); }
+/* Gumbi desno: z odprtim dokom se začnejo pri levem robu doka + 16 px (širina iz App) */
+.card-actions {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px;
+  box-shadow: inset 1px 0 0 var(--bg-gutter);
 }
-.nn-card.next .nn-label { color: var(--next); }
-.nn-num { font-size: var(--fs-meta); color: var(--text-faint); }
-.nn-state {
-  margin-left: auto; font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--text-dim);
+.cr-btn {
+  height: 32px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border: none; cursor: pointer;
+  background: var(--bg-control); color: var(--text); font-size: var(--fs-label); font-weight: 600; white-space: nowrap;
 }
-.nn-state.live { color: var(--live); }
-.nn-state.waits { color: var(--next); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
-
-.nn-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-hi); }
-.nn-card.now .nn-name { font-size: var(--fs-cue-live); line-height: 1.15; }
-.nn-card.next .nn-name { font-size: var(--fs-label); color: var(--text); }
-.nn-card.next.empty .nn-name { color: var(--text-faint); font-weight: 400; font-style: italic; }
-.nn-sub { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nn-remain { color: var(--text); }
-
-.nn-arrow {
-  width: 22px; display: flex; align-items: center; justify-content: center;
-  background: var(--bg-header); color: var(--text-faint); font-size: 14px;
+.cr-btn:hover, .cr-btn[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-hi); }
+.cr-btn.all { padding: 0 10px; }
+.cr-btn.all .mono { font-size: var(--fs-ui); }
+.cr-caret { font-size: var(--fs-meta); color: var(--text-dim); }
+.cr-key { font-size: var(--fs-ui); color: var(--text-faint); }
+.cr-add-menu { width: 244px; }
+.cr-break-item { gap: 10px; }
+.cr-break-icon { color: var(--text-dim); }
+.cr-item-note { padding: 0 16px 4px 40px; font-size: var(--fs-ui); line-height: 16px; color: var(--text-dim); white-space: normal; }
+.cards-ctx { position: fixed; z-index: 300; min-width: 220px; }
+.cards-all-menu { left: auto; right: 0; min-width: 300px; max-width: 420px; max-height: 60vh; overflow-y: auto; }
+.cards-all-menu .dropdown-item { gap: 8px; flex-shrink: 0; }
+.cards-all-menu .dropdown-item.on { background: var(--bg-hover); color: var(--text-hi); font-weight: 700; }
+.cards-all-stripe {
+  width: 3px; height: 18px; flex: none;
+  background: repeating-linear-gradient(180deg, var(--text-disabled) 0 3px, transparent 3px 5px);
 }
-
-.go-btn {
-  width: 104px; border: none; cursor: pointer;
-  background: var(--bg-control); color: var(--live);
-  box-shadow: inset 0 0 0 2px var(--live);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-}
-.go-word { font-size: var(--fs-title); font-weight: 800; letter-spacing: 0.1em; line-height: 1; }
-.go-hint { font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.75; }
-.go-btn:hover:not(:disabled) { background: var(--live-deep); }
-.go-btn:active:not(:disabled) { background: var(--live); color: var(--text-on-live); }
-.go-btn:disabled { color: var(--text-disabled); box-shadow: inset 0 0 0 1px var(--bg-splitter); cursor: default; }
-/* Armed (SHOW mode, first press while playing): the whole button, like the tablet's GO */
-.go-btn.armed, .go-btn.armed:hover { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
-.go-btn.armed .go-hint { opacity: 1; }
+.cards-all-num { width: 22px; flex: none; font-size: var(--fs-ui); color: var(--text-faint); }
+.cards-all-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cards-all-tag { flex: none; color: var(--next); font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 
 /* ── Transport bar ────────────────────────────────────────────────────── */
 
@@ -197,45 +241,195 @@
 .transport-bar > .spacer { background: var(--bg-header); }
 .transport-bar > .btn { height: auto; padding: 0 16px; }
 
-.tc-block { display: flex; flex-direction: column; justify-content: center; padding: 0 16px; gap: 2px; min-width: 300px; }
-.tc-display {
-  font-family: var(--font-tc); font-size: var(--fs-tc); line-height: 1; font-weight: 700;
-  color: var(--text-hi); letter-spacing: 0.02em;
+/* ── Transport v SETUP (F2b): celice na mreži 72 px, nalepke 12 px caps na isti višini, vrednosti
+   na isti višini, robovi 16 px. Ura 0-280 | LTC 160 | tipke 236 | REMAINING 180 | BPM 150 |
+   snemanje 140 | prazno | Health = stolpec doka (UNLINK na desnem koncu). Ozko okno: najprej se
+   skrči snemanje (samo ikone), nato REMAINING / BPM in ura; tipke in stanje LTC nikoli. ── */
+.transport-bar.tr-setup { height: 72px; position: relative; }
+.tr-setup > .tr-cell { background: var(--bg-header); }
+.tr-label {
+  height: 16px; line-height: 16px; font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; white-space: nowrap; color: var(--text-faint);
 }
-.tc-display.running { color: var(--live); }
-.tc-badges { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-/* The badges never run under the transport buttons: the section and status chips give way
-   (ellipsis), FOLLOW TC keeps its size */
-.tc-badges > * { flex-shrink: 0; }
-.tc-badges .chip.section, .tc-badges .chip.warn { flex-shrink: 1; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fps-badge {
-  height: 18px; min-width: 22px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center;
-  box-shadow: inset 0 0 0 1px var(--border-field); font-size: var(--fs-meta); font-weight: 700; color: var(--text-dim);
+.tr-setup .tr-value { height: 26px; line-height: 26px; margin-top: 2px; font-size: var(--fs-title); font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; }
+.tr-clock { flex: 0 1 280px; min-width: 194px; padding: 11px 16px 0; overflow: hidden; container-type: inline-size; }
+/* Ozka ura: manjša pisava, nikoli odrezan čas (30 px rabi 201 px, 26 px 174, 24 px 161) */
+@container (max-width: 200px) { .tr-clock .tr-tc { font-size: 26px; } }
+@container (max-width: 173px) { .tr-clock .tr-tc { font-size: 24px; } }
+.tr-tc { font-size: 30px; font-weight: 600; line-height: 34px; letter-spacing: -0.01em; color: var(--text-hi); white-space: nowrap; }
+.tr-tc.running { color: var(--live); }
+.tr-sub { font-size: var(--fs-ui); line-height: 16px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-barpos.running { color: var(--live); }
+.tr-section { color: var(--text); }
+.tr-ltc { flex: 0 0 160px; padding: 14px 16px 0; }
+.tr-ltc-status {
+  height: 16px; display: flex; align-items: center; gap: 7px; white-space: nowrap;
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim);
 }
-.tc-badges .chip { height: 18px; font-size: var(--fs-meta); }
-.tc-badges .chip.section { background: transparent; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.tr-ltc-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--text-faint); }
+.tr-ltc-dot.ring { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-dim); }
+.tr-ltc.ok .tr-ltc-status { color: var(--live); }
+.tr-ltc.ok .tr-ltc-dot { background: var(--live); }
+.tr-ltc.outside .tr-ltc-status { color: var(--live); }
+.tr-ltc.outside .tr-ltc-dot { background: var(--loop); }
+.tr-ltc.int .tr-ltc-dot { background: var(--text-dim); border-radius: 0; }
+/* Izguba med predvajanjem: rdeča je samo ta celica (+ število v Health), nikoli cela vrstica */
+.tr-setup > .tr-ltc.lost { background: var(--danger-fill); }
+.tr-ltc.lost .tr-ltc-status { color: var(--text-hi); }
+.tr-ltc.lost .tr-ltc-dot { background: var(--text-hi); }
+.tr-ltc-row { height: 26px; margin-top: 2px; display: flex; align-items: center; }
+.tr-follow {
+  height: 22px; padding: 0 8px; border: none; border-radius: var(--radius-chip); cursor: pointer;
+  background: var(--bg-control); color: var(--text-dim);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; white-space: nowrap;
+}
+.tr-follow:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.tr-follow.on { color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
+.tr-ltc.lost .tr-follow { background: rgba(0, 0, 0, 0.28); }
+.tr-follow:disabled { cursor: default; opacity: 0.5; }
+.tr-keys { flex: 0 1 236px; min-width: 208px; display: flex; align-items: center; justify-content: center; padding: 12px 0; }
+.tr-keyblock { height: 48px; display: flex; gap: 2px; background: var(--bg-gutter); flex-shrink: 0; }
+.tr-key {
+  height: 48px; flex: none; display: flex; align-items: center; justify-content: center; border: none; cursor: pointer;
+  background: var(--bg-control); color: var(--text);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em;
+}
+.tr-key:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.tr-key.start { width: 52px; }
+.tr-key.stop { width: 64px; }
+.tr-key.play { width: 84px; }
+.tr-key.stop.stopped { background: #4f4f4e; color: var(--text-hi); }
+.tr-key.stop.armed { background: var(--danger-fill); color: var(--text-hi); animation: stop-pulse 0.5s ease-in-out infinite alternate; }
+.tr-key.play.on-live, .tr-key.play.on-live:hover { background: var(--live); color: var(--text-on-live); }
+.tr-key:disabled { opacity: 0.4; cursor: default; }
+.tr-remain { flex: 0 1 180px; min-width: 142px; padding: 14px 16px 0; display: flex; flex-direction: column; container-type: inline-size; }
+@container (max-width: 131px) { .tr-remain .tr-value { font-size: 17px; } }
+@container (max-width: 115px) { .tr-remain .tr-value { font-size: 16px; } }
+.tr-remain.idle .tr-value { color: var(--text-faint); }
+.tr-remain.warn .tr-label, .tr-remain.warn .tr-value { color: var(--loop); }
+.tr-remain.danger .tr-label, .tr-remain.danger .tr-value { color: var(--danger); }
+.tr-bpm { flex: 0 1 150px; min-width: 138px; padding: 14px 16px 0; display: flex; flex-direction: column; }
+.tr-bpm-head { height: 16px; display: flex; align-items: center; gap: 8px; }
+.tr-bpm-row { height: 26px; margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+.tr-bpm .bpm-value { width: 76px; height: 26px; font-size: var(--fs-title); font-weight: 600; }
+.tr-bpm .bpm-input { width: 60px; height: 26px; font-size: var(--fs-title); font-weight: 600; }
+.tr-bpm.none .bpm-value { color: var(--text-faint); }
+.tr-bpm .bpm-link { height: 16px; padding: 0 5px; min-width: 0; border-radius: var(--radius-chip); font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; }
+.tr-bpm .bpm-link.on { box-shadow: inset 0 0 0 1px var(--live-fill); }
+.tr-rec {
+  flex: 1 1 140px; min-width: 46px; padding: 8px 12px; display: flex; flex-direction: column; gap: 4px;
+  container-type: inline-size;
+}
+.tr-recbtn {
+  height: 26px; width: 100%; max-width: 116px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: none; border-radius: var(--radius-chip);
+  cursor: pointer; background: var(--bg-control); color: var(--text);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden;
+}
+.tr-recbtn svg { flex: none; color: var(--text-faint); }
+.tr-recbtn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.tr-recbtn:disabled { opacity: 0.4; cursor: default; }
+.tr-recbtn.autokey.on { color: var(--text-hi); box-shadow: inset 0 0 0 1.5px var(--select); }
+.tr-recbtn.autokey.on svg { color: var(--select); }
+.tr-recbtn.arena.armed { color: var(--text-hi); box-shadow: inset 0 0 0 1.5px var(--danger); }
+.tr-recbtn.arena.armed svg { color: var(--danger); }
+.tr-recbtn.arena.recording, .tr-recbtn.arena.recording:hover { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
+.tr-recbtn.arena.recording svg { color: var(--text-hi); }
+/* Ozka celica: najprej manjši napis (gumb brez napisa je bil videti prazen), šele čisto ozka
+   samo ikoni (besedilo ostane v namigu) */
+@container (max-width: 110px) {
+  .tr-recbtn { gap: 5px; padding: 0 6px; font-size: var(--fs-meta); letter-spacing: 0.02em; }
+}
+/* Ozka celica (1272, F6): kratki napisi KEYS / REC v 12 px namesto golih ikon; ikone šele čisto ozko */
+.tr-recbtn-short { display: none; }
+@container (max-width: 78px) {
+  .tr-recbtn { justify-content: center; gap: 0; padding: 0 3px; font-size: var(--fs-ui); letter-spacing: 0; }
+  .tr-recbtn svg, .tr-recbtn-label { display: none; }
+  .tr-recbtn-short { display: inline; }
+}
+@container (max-width: 35px) {
+  .tr-recbtn svg { display: block; }
+  .tr-recbtn-short { display: none; }
+}
+/* Ozka ura: fps se umakne pred imenom odseka (to šteje med showom) */
+@container (max-width: 240px) {
+  .tr-sub:has(.tr-barpos):has(.tr-section) :is(.tr-fps, .tr-fps-sep) { display: none; }
+}
+.tr-health { flex: 0 0 auto; display: flex; align-items: stretch; }
+.tr-unlink {
+  width: 112px; height: 48px; flex: none; margin: 12px 16px 12px 24px; border: none; cursor: pointer;
+  background: var(--bg-header); color: var(--loop); box-shadow: inset 0 0 0 2px var(--loop);
+  font-size: var(--fs-label); font-weight: 700; letter-spacing: 0.06em;
+}
+.tr-unlink:hover { background: color-mix(in srgb, var(--loop) 20%, var(--bg-header)); }
+.tr-unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; animation: stop-pulse 0.9s ease-in-out infinite alternate; }
+/* UNLINKED sme obarvati okvir transporta (edina izjema): jantarno, kot gumb */
+.tr-setup.unlinked::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 2px var(--loop); z-index: 1;
+}
 
-.transport-buttons { display: flex; gap: 1px; background: var(--bg-gutter) !important; }
-.tbtn {
-  width: 56px; border: none; background: var(--bg-control); color: var(--text-hi);
-  font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;
+/* Health (HealthCell.tsx): celica in okno s seznamom */
+.hc { flex: 1; min-width: 0; display: flex; }
+.hc-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; padding: 14px 16px 0;
+  border: none; background: transparent; cursor: pointer; text-align: left; color: var(--text);
 }
-.tbtn:hover { background: var(--bg-hover); }
-.tbtn.stopped { color: var(--text-dim); }
-.tbtn.play { width: 96px; }
-.tbtn.on-live { background: var(--live); color: var(--text-on-live); }
-.tbtn-label { font-size: var(--fs-ui); font-weight: 800; letter-spacing: 0.08em; }
+.hc-main:hover { background: color-mix(in srgb, var(--text-hi) 4%, transparent); }
+.hc-label { display: flex; align-items: center; gap: 6px; position: relative; }
+.hc-caret { font-size: var(--fs-meta); letter-spacing: 0; }
+.hc-note-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--next); }
+.hc-status {
+  height: 26px; margin-top: 2px; display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-size: 14px; font-weight: 600; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hc-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--live-fill); }
+.hc.warn .hc-status { color: var(--loop); font-weight: 700; }
+.hc.warn .hc-dot { background: var(--loop); }
+.hc.rec .hc-status { color: var(--danger); }
+.hc.rec .hc-dot { background: var(--danger); }
+.hc.unlinked .hc-status { color: var(--loop); font-weight: 700; }
+.hc.unlinked .hc-dot { background: var(--loop); }
+/* Alarm v SETUP (F2c, mirno): rdeča pika in rdeče besedilo na običajni celici, nikoli polna rdeča
+   celica; rdeča celica je samo LTC med predvajanjem brez signala. SHOW ima svoj HealthBar. */
+.hc.danger .hc-status { color: var(--danger); font-weight: 700; }
+.hc.danger .hc-dot { background: var(--danger); }
+.hc-pop {
+  position: fixed; z-index: 200; max-height: calc(100vh - 140px); overflow-y: auto; padding: 2px 0 4px;
+  background: var(--bg-menu); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-field);
+}
+.hc-head {
+  height: 22px; display: flex; align-items: center; padding: 0 16px; box-shadow: inset 0 -1px 0 var(--bg-splitter);
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #d0d0d0;
+}
+.hc-item { display: flex; align-items: center; gap: 10px; padding: 5px 12px 5px 16px; box-shadow: inset 0 -1px 0 var(--bg-splitter); }
+.hc-item.sub { padding-left: 46px; }
+.hc-icon {
+  width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-chip);
+  font-size: var(--fs-ui); font-weight: 800;
+}
+.hc-icon.danger { background: var(--danger-fill); color: var(--text-hi); }
+.hc-icon.warn, .hc-icon.unlinked { background: var(--loop); color: var(--text-on-live); }
+.hc-icon.rec { background: transparent; color: var(--danger); font-size: var(--fs-body); }
+.hc-icon.note { background: var(--next); color: var(--text-on-live); }
+.hc-text { flex: 1; min-width: 0; }
+.hc-title { font-size: var(--fs-label); font-weight: 600; line-height: 18px; color: var(--text-hi); overflow-wrap: anywhere; }
+.hc-item.sub .hc-title { font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-sub { font-size: var(--fs-ui); line-height: 16px; color: #d0d0d0; overflow-wrap: anywhere; }
+.hc-actions { display: flex; gap: 4px; flex: none; }
+.hc-actions.stack { margin-top: 6px; margin-bottom: 2px; }
+.hc-item:has(.hc-actions.stack) { align-items: flex-start; }
+.hc-item:has(.hc-actions.stack) .hc-icon { margin-top: 1px; }
+.hc-btn {
+  height: 28px; padding: 0 10px; border: none; cursor: pointer; white-space: nowrap;
+  background: var(--bg-control); color: var(--text); font-size: var(--fs-label); font-weight: 600;
+}
+.hc-btn:hover { background: var(--bg-hover); color: var(--text-hi); }
+.hc-btn.strong { background: #5a5a59; color: var(--text-hi); }
+.hc-btn.strong:hover { background: #6a6a69; }
+.hc-empty { padding: 10px 16px; font-size: var(--fs-ui); color: var(--text-dim); }
 
-.remain, .bpm-block { display: flex; flex-direction: column; justify-content: center; padding: 0 16px; gap: 3px; }
 .remain-label {
   font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
 }
-.remain-value { font-size: var(--fs-title); font-weight: 700; color: var(--text); }
-.remain { min-width: 184px; }   /* fixed: the BPM block next to it must not move between songs */
-.remain.idle .remain-value { color: var(--text-faint); }
-.remain.warn .remain-label, .remain.warn .remain-value { color: var(--loop); }
-.remain.danger .remain-label, .remain.danger .remain-value { color: var(--danger); }
-.bpm-block { min-width: 132px; }
 .bpm-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .bpm-sig { font-size: var(--fs-meta); font-weight: 700; color: var(--text-dim); }
 .bpm-row { display: flex; align-items: center; gap: 6px; height: 24px; }
@@ -260,45 +454,12 @@
 .bpm-tap:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
 .bpm-tap:active:not(:disabled), .bpm-tap.on { color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
 .bpm-tap:disabled { color: var(--text-disabled); background: var(--bg-track); cursor: default; }
-/* Snap to grid: fixed width, so neither it nor its neighbours move when the label changes */
-.snap-block {
-  position: relative; width: 184px; flex-shrink: 0;
-  display: flex; flex-direction: column; justify-content: center; padding: 0 12px; gap: 3px;
-}
-.snap-key {
-  height: 14px; min-width: 14px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center;
-  box-shadow: inset 0 0 0 1px var(--border-field); font-size: var(--fs-micro); font-weight: 700; color: var(--text-dim);
-}
-.snap-toggle, .snap-grid {
-  height: 22px; padding: 0 6px; flex-shrink: 0; border: none; cursor: pointer; background: var(--bg-control);
-  color: var(--text-dim); font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.08em; white-space: nowrap;
-}
-.snap-toggle { width: 40px; }
-.snap-toggle.lock-env { width: 44px; letter-spacing: 0.04em; }
-.snap-toggle.on { background: var(--select); color: var(--text-on-live); }   /* filled: readable at a glance */
-.snap-block.off .remain-label { color: var(--text-faint); }
-.snap-grid-auto { color: var(--text-dim); }
-.snap-grid {
-  width: 70px; display: inline-flex; align-items: center; justify-content: space-between; gap: 4px;
-  text-transform: uppercase; color: var(--text);
-}
-.snap-grid-label { overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.02em; }
-.snap-grid-caret { font-size: var(--fs-micro); color: var(--text-dim); }
-.snap-block.off .snap-grid { color: var(--text-dim); }
-.snap-toggle:hover:not(:disabled), .snap-grid:hover:not(:disabled), .snap-grid.open { background: var(--bg-hover); color: var(--text-hi); }
-.snap-toggle:disabled, .snap-grid:disabled { color: var(--text-disabled); background: var(--bg-track); box-shadow: none; cursor: default; }
-.snap-toggle.on:disabled { background: var(--select-dim); color: var(--text-on-live); }
-.ctx-menu.snap-menu { top: calc(100% - 6px); left: 62px; min-width: 156px; }
+.ctx-menu.snap-menu { top: calc(100% + 4px); left: 0; min-width: 156px; }
 .snap-item { gap: 6px; }
 .snap-item.on { color: var(--text-hi); }
 .snap-check { width: 10px; color: var(--select); }
 .snap-item-label { flex: 1; }
 .snap-item-hint { font-size: var(--fs-meta); color: var(--text-dim); }
-.bar-pos {
-  height: 18px; min-width: 64px; padding: 0 2px; display: inline-flex; align-items: center;
-  font-size: var(--fs-body); font-weight: 700; color: var(--text); white-space: nowrap;
-}
-.bar-pos.running { color: var(--live); }
 
 /* ── Lane headers (left column) ───────────────────────────────────────── */
 
@@ -306,39 +467,33 @@
   width: var(--headers-w); flex-shrink: 0; display: flex; flex-direction: column;
   background: var(--bg-gutter); overflow: hidden;
 }
-/* Heights must match layout.ts: RULER_H = 32, AUDIO_LANE_H = 64 */
-.ruler-corner {
-  height: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
-  padding: 0 10px; background: var(--bg-header); box-shadow: inset 0 -1px 0 var(--bg-gutter);
-  font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim);
+/* Heights must match layout.ts: RULER_H = 42 (22 + 20), AUDIO_LANE_H = 56 (AUDIO_LANE_EMPTY_H = 40 without a file) */
+/* Kot nad ravnilom (F2d): vrstica 22 kot časovni pas (Start + dolžina), vrstica 20 kot trak
+   markerjev (Markers n + Marker) */
+.ruler-corner { height: 42px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--bg-header); box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.rc-row { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; min-width: 0; white-space: nowrap; }
+.rc-time { height: 22px; }
+.rc-markers { height: 19px; background: var(--bg-track); }
+.rc-label { color: var(--text-faint); font-size: var(--fs-ui); }
+.rc-val { color: var(--text); font-size: var(--fs-ui); overflow: hidden; text-overflow: ellipsis; }
+.rc-end { margin-left: auto; color: var(--text-dim); font-size: var(--fs-ui); }
+.rc-add {
+  margin-left: auto; height: 17px; padding: 0 6px; border: none; background: transparent; cursor: pointer;
+  color: var(--text-dim); font-size: var(--fs-ui);
 }
-.ruler-corner-count { color: var(--text-faint); }
-.corner-expand {
-  margin-left: auto; margin-right: 8px; height: 20px; padding: 0 5px; border: none; cursor: pointer;
-  background: transparent; color: var(--text-dim); font-size: var(--fs-meta); font-weight: 600;
-  letter-spacing: 0.02em; text-transform: none;
-}
-.corner-expand:hover { background: var(--bg-hover); color: var(--text-hi); }
-/* TC | BARS ruler switch: compact segmented pair; current mode = yellow underline like .btn.toggle.on
-   (no fill: fills are reserved for states) */
-.ruler-mode { display: inline-flex; gap: 1px; background: var(--bg-gutter); }
-.ruler-mode-btn {
-  height: 20px; padding: 0 6px; border: none; cursor: pointer; background: var(--bg-control); color: var(--text-dim);
-  font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.06em;
-}
-.ruler-mode-btn:hover:not(:disabled):not(.on) { background: var(--bg-hover); color: var(--text-hi); }
-.ruler-mode-btn.on { background: var(--bg-hover); color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); cursor: default; }
-.ruler-mode-btn:disabled { background: var(--bg-track); color: var(--text-disabled); cursor: default; }
-
+.rc-add:hover { color: var(--text-hi); background: var(--bg-hover); }
 .audio-head {
-  height: 64px; flex-shrink: 0; display: flex; background: var(--bg-monitor);
+  height: 56px; flex-shrink: 0; display: flex; background: var(--bg-monitor);
   box-shadow: inset 0 -1px 0 var(--bg-gutter); position: relative;
 }
-/* Steza tempa: višina = TEMPO_LANE_H (layout.ts); vklop je čip v kotu glave zvoka */
+.audio-head.empty { height: 40px; align-items: center; }
+.audio-head.empty .tempo-toggle { margin-right: 8px; }
+/* Steza tempa: višina = TEMPO_LANE_H (layout.ts); vklop je čip na koncu druge vrstice glave zvoka
+   (F2d: v toku, ne več čez ime) */
 .tempo-toggle {
-  position: absolute; right: 30px; top: 6px; height: 20px; padding: 0 6px; border: none; cursor: pointer;
+  flex: none; margin-left: auto; height: 20px; padding: 0 6px; border: none; cursor: pointer;
   background: transparent; box-shadow: inset 0 0 0 1px var(--bg-splitter); color: var(--text-dim);
-  font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.08em;
+  font-size: var(--fs-ui); font-weight: 800; letter-spacing: 0.06em;   /* F6: gumbi najmanj 12 px */
 }
 .tempo-toggle:hover { color: var(--text-hi); }
 .tempo-toggle.on { color: var(--loop); box-shadow: inset 0 0 0 1px var(--loop); }
@@ -347,16 +502,18 @@
 .tempo-head-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .tempo-head-name { font-size: var(--fs-ui); font-weight: 700; color: var(--text-hi); }
 .tempo-head-val { font-size: var(--fs-label); font-weight: 700; color: var(--loop); }
-.audio-head-body { flex: 1; min-width: 0; padding: 7px 8px 7px 10px; display: flex; flex-direction: column; justify-content: space-between; }
+.audio-head-body { flex: 1; min-width: 0; padding: 6px 8px 6px 10px; display: flex; flex-direction: column; justify-content: space-between; }
 .audio-head-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .audio-head-icon { color: var(--live-fill); font-size: var(--fs-label); }
 .audio-head-name {
-  flex: 1; min-width: 0; font-size: var(--fs-ui); font-weight: 700; color: var(--text-hi);
+  flex: 1; min-width: 0; font-size: var(--fs-label); font-weight: 700; color: var(--text-hi);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.audio-head-gain { display: flex; align-items: center; gap: 6px; }
-.audio-head-gain input[type=range] { flex: 1; min-width: 0; }
-.audio-head-val { width: 36px; text-align: right; font-size: var(--fs-meta); color: var(--text-dim); }
+.audio-head-gain { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.audio-head-gain input[type=range] { flex: 0 1 80px; min-width: 28px; }
+.audio-head-gain > .lane-meta { flex: none; }
+.audio-head-val { flex: none; min-width: 36px; text-align: right; font-size: var(--fs-ui); color: var(--text-dim); white-space: nowrap; }
+.audio-head-gain .auto-off { flex: none; }
 .audio-load {
   margin: 10px; flex: 1; border: 1px dashed var(--border-field); background: transparent;
   color: var(--text-dim); font-size: var(--fs-ui); cursor: pointer;
@@ -404,7 +561,7 @@
 .lane-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .lane-num {
   min-width: 18px; height: 18px; padding: 0 3px; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--bg-gutter); color: var(--text-dim); font-family: var(--font-tc); font-size: var(--fs-meta); font-weight: 700;
+  background: var(--bg-gutter); color: var(--text-dim); font-family: var(--font-tc); font-size: var(--fs-ui); font-weight: 700;
 }
 .lane-num.offline { color: var(--danger); }
 .lane-name {
@@ -412,7 +569,7 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .auto-row .lane-name { font-size: var(--fs-ui); font-weight: 600; color: var(--text); }
-.lane-meta { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane-meta { font-size: var(--fs-ui); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lane-warn { color: var(--danger); }
 .lane-path { cursor: text; }
 .lane-path-edit {
@@ -425,8 +582,8 @@
    active toggle keeps its colour on hover */
 .lane-toggles { display: flex; align-items: center; gap: 1px; padding-right: 8px; }
 .lane-toggle {
-  width: 22px; height: 22px; border: none; background: var(--bg-control); cursor: pointer;
-  color: var(--text-dim); font-size: var(--fs-meta); font-weight: 800;
+  width: 24px; height: 24px; border: none; background: var(--bg-control); cursor: pointer;
+  color: var(--text-dim); font-size: var(--fs-ui); font-weight: 800;
 }
 .lane-toggle:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
 .lane-toggle:disabled { cursor: default; opacity: 0.6; }
@@ -437,15 +594,14 @@
 
 .lane-tool {
   align-self: center; margin-right: 8px; height: 20px; min-width: 20px; padding: 0 4px;
-  border: none; background: transparent; color: var(--text-dim); font-size: var(--fs-meta); cursor: pointer;
+  border: none; background: transparent; color: var(--text-dim); font-size: var(--fs-label); cursor: pointer;
 }
 .lane-tool:hover { background: var(--bg-hover); color: var(--text-hi); }
-/* Hit areas of at least 24 px (WCAG 2.5.8) around the dense 20–22 px controls, layout unchanged */
+/* Hit areas of at least 24 px (WCAG 2.5.8) around the dense 20-22 px controls, layout unchanged */
 .lane-tool, .lane-toggle { position: relative; }
 .lane-tool::after, .lane-toggle::after { content: ''; position: absolute; inset: -2px -1px; }
 .lane-tool.danger:hover { color: var(--danger); }
 .lane-tool.armed { background: var(--danger-fill); color: var(--text-hi); font-weight: 700; }
-
 
 /* Layer header: line 1 = identity + toggles, line 2 = live strip (what Resolume plays) */
 .layer-head { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
@@ -580,17 +736,6 @@
 .pp-group.scope-layer .pp-group-name { color: var(--scope-layer); }
 .pp-group.scope-clip .pp-group-name { color: var(--scope-clip); }
 
-/* REC in the transport group; re-enable on the right */
-/* UNLINK (emergency): amber outline, away from ■ / ▶; unlinked = amber fill (RELINK) */
-.tbtn.unlink { min-width: 84px; margin-left: 10px; color: var(--loop); box-shadow: inset 0 0 0 2px var(--loop); }
-.tbtn.unlink:hover { background: color-mix(in srgb, var(--loop) 20%, var(--bg-control)); }
-.tbtn.unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; animation: stop-pulse 0.9s ease-in-out infinite alternate; }
-.tbtn.rec { width: 72px; color: var(--text-dim); }
-.tbtn.rec .rec-dot { color: var(--danger); font-size: 14px; }
-.tbtn.rec:hover:not(:disabled) .tbtn-label { color: var(--text-hi); }
-.tbtn.rec.armed { background: var(--danger-fill); color: var(--text-hi); animation: rec-pulse 1.2s ease-in-out infinite; }
-.tbtn.rec.armed .rec-dot { color: var(--text-hi); }
-.tbtn.rec:disabled { opacity: 0.4; cursor: default; }
 @keyframes rec-pulse { 50% { background: #8e1e18; } }
 .transport-bar > .btn.reenable-btn { height: auto; padding: 0 14px; }
 .btn.reenable-btn { color: var(--loop); box-shadow: inset 0 0 0 1px var(--loop); }
@@ -643,6 +788,9 @@
 /* The selected layer: a selection edge beside the spine, down its row and lanes */
 .layer-block.selected .layer-head { box-shadow: inset 2px 0 0 var(--select); }
 .layer-block.selected .auto-row { box-shadow: inset 2px 0 0 var(--select), inset 0 -1px 0 var(--bg-gutter); }
+/* Izbrana steza (F2e): rumen levi rob 4 px in svetlejše ozadje, kot njena vrstica v panelu parametrov */
+/* !important: pravila skupin in zadnje steze v bloku imajo višjo specifičnost */
+.lane-row.auto-row.lane-selected { background: #2a2a26 !important; box-shadow: inset 4px 0 0 var(--select), inset 0 -1px 0 var(--bg-gutter) !important; }
 .auto-block > .auto-row.broken:last-child { box-shadow: inset 3px 0 0 var(--danger), inset 0 -4px 0 var(--bg-gutter); }
 .layer-block.selected .auto-block > .auto-row:last-child { box-shadow: inset 2px 0 0 var(--select), inset 0 -4px 0 var(--bg-gutter); }
 .layer-block.selected .lane-row.auto-row { background: color-mix(in srgb, var(--parent-color) 7%, var(--bg-lane)); }
@@ -673,46 +821,9 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .lane-toggle.hidden-chip { width: auto; padding: 0 4px; display: inline-flex; align-items: center; gap: 2px; color: var(--text-dim); font-size: var(--fs-meta); }
 .lane-toggle.hidden-chip:hover { color: var(--text-hi); }
 
-/* ── Decks (Resolume tabs) ────────────────────────────────────────────── */
-.chip.deck-chip { background: transparent; box-shadow: inset 3px 0 0 var(--deck-color), inset 0 0 0 1px var(--bg-splitter); color: var(--text); height: 24px; padding-left: 9px; }
-
 /* ── Show safety ─────────────────────────────────────────────────────── */
-.health-bar { display: flex; flex-direction: column; gap: 1px; background: var(--bg-gutter); flex-shrink: 0; }
-.health-item {
-  height: 28px; padding: 0 12px; display: flex; align-items: center; gap: 10px;
-  font-size: var(--fs-ui); color: var(--text-hi);
-}
-.health-item b { font-family: var(--font-cond); letter-spacing: 0.06em; }
-.health-item.danger { background: var(--danger-fill); }
-.health-item.warn { background: color-mix(in srgb, var(--loop) 22%, var(--bg-lane)); }
-.health-item .btn-sm { margin-left: auto; }
-.health-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-hi); animation: health-blink 1s steps(2, start) infinite; }
-@keyframes health-blink { to { visibility: hidden; } }
-.tbtn.stop-armed { background: var(--danger-fill); color: var(--text-hi); animation: stop-pulse 0.5s ease-in-out infinite alternate; }
-/* Armed: glyph over a short label, both inside the button (56 px ■, 96 px ▶) */
-.tbtn.stop-armed { flex-direction: column; gap: 2px; }
-.tbtn.stop-armed .tbtn-label { font-size: var(--fs-meta); line-height: 1.15; text-align: center; padding: 0 4px; }
-/* ■ grows to carry its label: the second press must not need a search */
-.tbtn.stop-armed:not(.play) { min-width: 96px; }
+/* Oborožen ■ in RELINK v transportu SETUP utripata */
 @keyframes stop-pulse { to { opacity: 0.6; } }
-.chip.follow-chip { cursor: pointer; border: none; background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 1px var(--bg-splitter); }
-.chip.follow-chip.on { color: var(--live); box-shadow: inset 0 0 0 1px var(--live); }
-
-/* Manual takeover (live VJing): amber, with one-click return per parameter and for all */
-.health-item.manual { background: color-mix(in srgb, var(--loop) 26%, var(--bg-lane)); }
-.health-item.manual b { color: var(--loop); }
-.health-manual-list { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
-.health-manual-param {
-  height: 20px; padding: 0 6px; border: none; cursor: pointer; white-space: nowrap;
-  background: color-mix(in srgb, var(--loop) 18%, var(--bg-control)); color: var(--text-hi); font-size: var(--fs-meta);
-}
-.health-manual-param:hover { background: var(--loop); color: var(--text-on-live); }
-.health-more { color: var(--text-dim); font-size: var(--fs-meta); white-space: nowrap; }
-/* UNLINKED: amber like a takeover (the operator has Arena), first in the list, RELINK on the right */
-.health-item.danger.unlinked { background: color-mix(in srgb, var(--loop) 40%, var(--bg-lane)); }
-.health-item.unlinked b { color: var(--text-hi); }
-.health-item .btn-sm.health-relink { background: var(--live); color: var(--text-on-live); font-weight: 800; border: none; }
-.health-item .btn-sm.health-back { background: var(--loop); color: var(--text-on-live); font-weight: 800; border: none; }
 
 /* BPM ↔ Resolume tempo link */
 .bpm-link {
@@ -724,29 +835,7 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .bpm-link.off { color: var(--text-on-live); background: var(--loop); box-shadow: none; }
 .bpm-link:disabled { cursor: default; }
 
-/* Arena recording */
-.tbtn.arena-rec { width: 128px; padding: 0 10px; gap: 6px; }   /* fixed: the label changes */
-.tbtn.arena-rec .arena-rec-icon { color: var(--text-faint); font-size: var(--fs-body); }
-.tbtn.arena-rec.armed { box-shadow: inset 0 0 0 2px var(--danger); }
-.tbtn.arena-rec.armed .arena-rec-icon { color: var(--danger); }
-.tbtn.arena-rec.recording { background: var(--danger-fill); color: var(--text-hi); box-shadow: none; }
-.tbtn.arena-rec.recording .arena-rec-icon { color: var(--text-hi); }
-.health-item.rec-armed { background: color-mix(in srgb, var(--danger) 18%, var(--bg-lane)); }
-.health-item.rec-armed b { color: var(--danger); }
-.health-file { color: var(--text); font-size: var(--fs-meta); }
-.health-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Recording is a normal state for a whole set: dark red tint + solid dot, no blink
-   (full red + blinking stays reserved for alarms like RESOLUME OFFLINE) */
-.health-item.recording { background: color-mix(in srgb, var(--danger) 28%, var(--bg-lane)); color: var(--text-hi); }
-.health-item.recording b { color: var(--text-hi); }
-.health-rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent); }
-
 /* ── Tablet access (top bar) ─────────────────────────────────────────── */
-.chip.tablet-chip { cursor: pointer; border: none; height: 24px; background: transparent; color: var(--text-dim); box-shadow: inset 0 0 0 1px var(--bg-splitter); }
-.chip.tablet-chip:hover { color: var(--text-hi); }
-.chip.tablet-chip.on { color: var(--next); box-shadow: inset 0 0 0 1px var(--next); }
-.chip.tablet-chip.remote { cursor: default; color: var(--next); box-shadow: inset 0 0 0 1px var(--next); }
-.dropdown.tablet-pop { left: auto; right: 0; width: 300px; padding: 10px 12px; gap: 8px; }
 .tablet-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-label); color: var(--text-hi); }
 .tablet-switch { width: 52px; height: 24px; border: none; cursor: pointer; font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.06em;
   background: var(--bg-control); color: var(--text-dim); }
@@ -766,50 +855,23 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .tablet-others:hover { color: var(--text-hi); }
 .tablet-url.other { color: var(--text-dim); }
 .tablet-if { display: block; margin-top: 2px; font-family: var(--font-ui); color: var(--text-faint); }
-.chip.follow-chip:disabled { cursor: default; opacity: 0.5; }
-.tbtn:disabled { opacity: 0.4; cursor: default; }
 
 /* Right-click menu of a layer / group / lane header */
-.dropdown.header-menu { position: fixed; min-width: 240px; max-width: 360px; }
+.dropdown.header-menu { position: fixed; min-width: 240px; max-width: 360px; max-height: calc(100vh - 16px); overflow-y: auto; }
 .dropdown.header-menu .dropdown-item { overflow: hidden; text-overflow: ellipsis; }
 
 .btn.clips-toggle { flex-shrink: 0; }   /* never squeezed into "CLI" on narrow windows */
 
 /* VIEW menu: show view, touch mode, size, scale */
-.view-menu { min-width: 300px; }
+/* F2d: širši (UI size ima 6 gumbov, Layout ne gre več v dve vrstici) */
+.view-menu { min-width: 410px; }
 .view-menu-row { display: flex; align-items: center; gap: 1px; padding: 4px 14px; }
-.view-menu-row > span { width: 72px; color: var(--text-dim); font-size: var(--fs-ui); }
+.view-menu-row > span { width: 72px; flex: none; color: var(--text-dim); font-size: var(--fs-ui); }
+.view-menu-row > .dropdown-key { width: auto; }
 .view-menu-note { padding: 0 14px 6px 86px; color: var(--text-faint); font-size: var(--fs-meta); }
-
-/* ── SHOW mode, Desktop style: the transport bar in the show view's language ── */
-.transport-bar.show-bar { height: 96px; }
-.show-bar > .sb-pos, .show-bar > .sb-remain, .show-bar > .sb-bpm { background: var(--bg-monitor); }
-.show-bar > .sb-rec { display: flex; }
-.show-bar .sb-rec .tbtn.arena-rec { height: auto; width: 128px; font-size: var(--fs-ui); }
-.show-bar .tbtn { width: 72px; font-size: 24px; }
-.show-bar .tbtn.play { width: 120px; }
-.sb-pos { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 var(--sp-5); }
-.sb-pos-row { display: flex; align-items: baseline; gap: var(--sp-3); white-space: nowrap; min-width: 0; overflow: hidden; }
-.sb-pos-row .tc-badges { align-self: center; }
-.sb-bar { font-size: 34px; font-weight: 800; line-height: 1; color: var(--text-hi); }
-.sb-bar.running { color: var(--live); }
-.sb-tc { font-size: var(--fs-body); color: var(--text-dim); }
-.sb-sect { font-size: var(--fs-cue-live); font-weight: 700; color: var(--loop); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-sect-next { color: var(--text-dim); font-weight: 600; }
-.sb-remain { min-width: 220px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; padding: 0 var(--sp-4); }
-.sb-remain-value { font-size: 44px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; color: var(--text-hi); }
-.sb-remain.warn .sb-remain-value { color: var(--loop); }
-.sb-remain.danger .sb-remain-value { color: var(--danger); }
-.sb-remain.idle .sb-remain-value { color: var(--text-faint); }
-.sb-remain-label { font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; color: var(--text-faint); }
-.sb-prog { width: 100%; height: 6px; background: var(--bg-well); }
-.sb-prog > i { display: block; height: 100%; background: var(--live-fill); }
-.sb-bpm { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 var(--sp-4); }
-.sb-bpm .mono { font-size: var(--fs-title); font-weight: 700; color: var(--text-hi); }
-.sb-bpm span:last-child { font-size: var(--fs-meta); font-weight: 800; letter-spacing: 0.1em; color: var(--text-faint); }
-
-/* SHOW mode, Desktop style: the COMING column beside the radar */
-.show-column { width: 360px; flex-shrink: 0; display: flex; flex-direction: column; gap: 1px; min-height: 0; background: var(--bg-gutter); font-family: var(--font-ui); }
+.view-menu-note.ui-size-note { display: flex; align-items: center; gap: 6px; }
+.ui-size-note > span:first-child { flex: 1; white-space: nowrap; }
+.ui-size-note .dropdown-key { margin-left: 0; padding-left: 0; font-family: var(--font-tc); }
 
 /* A panel that failed to draw (PanelBoundary): the rest of the app keeps running */
 .panel-error {
@@ -826,13 +888,9 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .sticky-name { font-family: var(--font-cond); font-size: var(--fs-ui); font-weight: 700; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sticky-meta { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; }
 
-/* SETUP: NOW · NEXT · GO is for running the show (SHOW mode); here the rundown cards say what is
-   on and Enter is still GO, so the editor gets the row's height back for the timeline */
-.app:not(.show-mode) .now-next { display: none; }
-.health-fold { width: 100%; border: none; cursor: pointer; text-align: left; font: inherit; }
-/* Focus (F) in the ruler corner: which layer is open alone; a click shows all again */
+/* Focus (F) v orodni vrstici namesto LAYERS n: kateri layer je odprt sam; klik pokaže vse */
 .focus-crumb {
-  min-width: 0; max-width: 120px; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; height: 22px; border: none; cursor: pointer;
+  min-width: 0; max-width: 160px; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; height: 22px; border: none; cursor: pointer;
   background: var(--select); color: var(--text-on-live); font-size: var(--fs-meta); font-weight: 800;
 }
 .focus-crumb:hover { filter: brightness(1.1); }
@@ -893,10 +951,286 @@ html:not(.touch) .lane-row:not(:hover):not(:focus-within) .transition-chip:not(.
 .clip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 
 /* SETUP: nižja vrstica timelineov (več višine za časovnico); SHOW ostane, kot je */
-.app:not(.show-mode) { --rundown-h: 52px; }
-.app:not(.show-mode) .rd-body { padding: 3px 8px 4px; }
-/* Mreža snapa se bere: "Auto · 5 fr", "1/2 beat" (prej A·5F v 70 px) */
-.snap-grid { width: auto; min-width: 70px; max-width: 132px; text-transform: none; letter-spacing: 0; }
+.app:not(.show-mode) { --rundown-h: 48px; }
 /* Vrednost ob playheadu se nikoli ne skrči (orodja na hover so skrčila "0.376" v "0.…") */
 .auto-value { flex-shrink: 0; }
 .auto-range { flex: 0 1 auto; }
+
+/* ── Setlist (⌘L, Setlist.tsx) ───────────────────────────────────────── */
+.setlist {
+  position: fixed; top: calc(var(--tabs-h) + 4px); left: 50%; transform: translateX(-50%); z-index: 300;
+  width: min(980px, calc(100vw - 32px)); max-height: 72vh; display: flex; flex-direction: column;
+  background: var(--bg-menu); box-shadow: 0 0 0 1px var(--bg-gutter), 0 12px 40px rgba(0, 0, 0, 0.55);
+}
+.setlist-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.setlist-title { font-size: var(--fs-label); font-weight: 700; color: var(--text-hi); }
+.setlist-count { font-size: var(--fs-meta); color: var(--text-faint); }
+.setlist-filter {
+  margin-left: auto; width: 260px; height: 26px; padding: 0 8px; border: none; outline: none;
+  background: var(--bg-well); color: var(--text-hi); font-size: var(--fs-ui); box-shadow: inset 0 0 0 1px var(--border-field);
+}
+.setlist-filter:focus { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+.setlist-cols, .setlist-row {
+  display: grid; grid-template-columns: 44px minmax(160px, 2.2fr) 64px 104px 40px 56px 104px minmax(80px, 2fr);
+  gap: 10px; align-items: center; padding: 0 12px;
+}
+.setlist-cols { height: 26px; font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+.setlist-body { overflow-y: auto; min-height: 0; }
+.setlist-row {
+  height: 32px; cursor: pointer; font-size: var(--fs-ui); color: var(--text); position: relative;
+  box-shadow: inset 3px 0 0 var(--entry-color), inset 0 -1px 0 var(--bg-gutter);
+}
+.setlist-row:hover { background: var(--bg-hover); }
+.setlist-row.active { background: var(--bg-hover); color: var(--text-hi); font-weight: 700; }
+.setlist-row.next { box-shadow: inset 3px 0 0 var(--entry-color), inset 0 0 0 1px color-mix(in srgb, var(--next, #5b8def) 60%, transparent); }
+.setlist-row.played { color: var(--text-faint); }
+.setlist-row.break { font-style: italic; color: var(--text-dim); }
+.setlist-row.over { box-shadow: inset 3px 0 0 var(--entry-color), inset 0 2px 0 var(--select); }
+.setlist-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.setlist-num { color: var(--text-faint); }
+.setlist-name { display: flex; align-items: center; gap: 8px; }
+.setlist-name .chip { height: 18px; font-size: var(--fs-micro); }
+.setlist-notes { color: var(--text-dim); }
+.setlist-empty { padding: 16px 12px; color: var(--text-faint); font-style: italic; }
+.setlist-foot { padding: 6px 12px; font-size: var(--fs-meta); color: var(--text-faint); box-shadow: inset 0 1px 0 var(--bg-gutter); }
+
+/* ── Dok (F6): paneli v doku imajo širino doka, delilnika med paneli ───── */
+.dock-panel { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.dock-panel > * { flex: 1; width: auto !important; min-width: 0; }
+.splitter {
+  width: 5px; flex-shrink: 0; cursor: col-resize; touch-action: none; background: var(--bg-gutter);
+  position: relative; z-index: 5;
+}
+.splitter:hover, .splitter:active { background: var(--select); }
+.bottom-panel.docked { height: auto; align-self: stretch; }
+.bottom-panel.docked .bp-header { flex-wrap: wrap; height: auto; min-height: 32px; row-gap: 2px; }
+.bottom-panel.docked.empty { height: auto; align-items: flex-start; padding: 12px; border-top: none; background: var(--bg-lane); }
+.bottom-panel.hint-bar { height: 24px; }
+/* Inšpektor v doku: ožji stolpec oznak, vrstice se lahko prelomijo (polje za čas, gumbi) */
+.bottom-panel.docked .bp-label { width: 92px; }
+.bottom-panel.docked .bp-row { height: auto; min-height: var(--row-h); flex-wrap: wrap; row-gap: 2px; padding-top: 1px; padding-bottom: 1px; }
+.bottom-panel.docked .bp-row-action { height: auto; padding: 4px 8px 4px 100px; }
+.bottom-panel.docked .bp-clip { max-width: 160px; }
+
+/* ── Povečaj (F7, tipka `): steze skoraj čez cel zaslon, samo v SETUP ───── */
+.app.maximized .rundown, .app.maximized .overview-bar,
+.app.maximized .dock-rail, .app.maximized .dock-col, .app.maximized .main-area > .splitter { display: none; }
+/* Povečano: transport 30 px, samo ura, tipke, LTC in Health v eni vrstici */
+html:not(.touch) .app.maximized .transport-bar.tr-setup { height: 30px; }
+.app.maximized .tr-setup .tr-sub, .app.maximized .tr-setup .tr-ltc-row, .app.maximized .tr-setup .tr-remain,
+.app.maximized .tr-setup .tr-bpm, .app.maximized .tr-setup .tr-rec > * { display: none; }
+.app.maximized .tr-setup .tr-clock { padding-top: 0; justify-content: center; }
+.app.maximized .tr-setup .tr-tc { font-size: 18px; line-height: 22px; }
+.app.maximized .tr-setup .tr-ltc, .app.maximized .tr-setup .hc-main { padding-top: 0; justify-content: center; }
+.app.maximized .tr-setup .tr-keys { padding: 2px 16px; }
+.app.maximized .tr-setup .tr-keyblock, .app.maximized .tr-setup .tr-key { height: 26px; }
+.app.maximized .tr-setup .hc-main { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
+.app.maximized .tr-setup .hc-status { height: auto; margin-top: 0; }
+.app.maximized .tr-setup .tr-unlink { height: 26px; margin: 2px 16px 2px 24px; }
+/* Spodaj desno, v vrstici Info View: zgoraj desno je bil na mestu čipa Arena (klik bi ponovno povezal) */
+.max-exit {
+  position: fixed; bottom: 2px; right: 8px; z-index: 60; height: 22px; padding: 0 10px; border: none; cursor: pointer;
+  background: var(--bg-control); color: var(--text-dim); font-size: var(--fs-meta); font-weight: 700; letter-spacing: 0.04em;
+}
+.max-exit:hover { background: var(--bg-hover); color: var(--text-hi); }
+.max-exit kbd { margin-left: 6px; color: var(--text-faint); font-family: var(--font-tc); }
+.view-menu-row.layouts { flex-wrap: wrap; }
+/* M in L vedno vidna (F8, kot v Live in Areni), izklopljena zatemnjena; + ostane na hoverju */
+.lane-toggle.dim { opacity: 0.5; }
+.lane-row:hover .lane-toggle.dim, .lane-toggle.dim:focus-visible { opacity: 1; }
+/* Prazna glava zvoka: napis in čip TEMPO drug ob drugem (F2d) */
+.audio-head.empty .audio-load { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 6px 10px; align-self: stretch; }
+
+/* ── Orodna vrstica časovnice (F2c, TimelineToolbar.tsx): 32 px, levi del = stolpec glav, desni nad
+   platnom. Segmentirane skupine s 1 px črnimi režami, gumbi 24 px, 12 px med skupinami, robovi
+   16 px. Ožje okno najprej skrajša napise (data-level 1-4, izmeri TimelineToolbar), nato še Lanes,
+   Rows in razmike; SNAP in LOCK ostaneta vedno. ── */
+.tl-toolbar { height: 32px; flex-shrink: 0; display: flex; gap: 1px; background: var(--bg-gutter); }
+.tt-head {
+  width: var(--headers-w); flex-shrink: 0; min-width: 0; display: flex; align-items: center; gap: 12px;
+  padding: 0 16px; background: var(--bg-tab-active);
+}
+.tt-split { width: 5px; flex-shrink: 0; }   /* širina delilnika glav (.splitter) */
+.tt-main { flex: 1; min-width: 0; background: var(--bg-tab-active); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tt-main::-webkit-scrollbar { display: none; }
+/* Vrstica vsaj čez celo celico (razmik tt-flex), sicer široka kot vsebina: ko ne paše niti pri
+   stopnji 6, se celica pomika (F2d), nič ne gre čez dok */
+.tt-row { height: 100%; width: max-content; min-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+.tt-flex { flex: 1 1 0; min-width: 0; }
+.tt-cap {
+  font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.tt-group { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.tt-lbl { font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; }
+.tt-seg { display: flex; gap: 1px; background: var(--bg-gutter); flex-shrink: 0; position: relative; }
+.tt-btn {
+  height: 24px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 9px; border: none; cursor: pointer; background: var(--bg-control); color: var(--text);
+  font-size: var(--fs-label); font-weight: 600; white-space: nowrap;
+}
+.tt-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.tt-btn.on, .tt-btn.on:hover:not(:disabled) { background: var(--bg-pressed); color: var(--text-hi); }
+.tt-btn:disabled { background: var(--bg-track); color: var(--text-disabled); cursor: default; }
+.tt-opt:not(.on) { color: var(--text-dim); }
+.tt-capbtn { font-size: var(--fs-ui); font-weight: 700; letter-spacing: 0.06em; }
+.tt-lock:not(.on) { color: var(--text-dim); }
+.tt-capbtn.on, .tt-capbtn.on:hover:not(:disabled) { background: var(--select); color: var(--text-on-live); }
+.tt-sq { width: 24px; padding: 0; }
+.tt-auto { padding: 0 8px 0 10px; color: var(--text-dim); }
+.tt-auto.on, .tt-auto.on:hover:not(:disabled) { background: var(--select); color: var(--text-on-live); }
+.tt-glyph { font-size: 14px; }
+.tt-key { margin-left: 2px; font-family: var(--font-tc); font-size: var(--fs-ui); color: var(--text-faint); }
+.tt-auto.on .tt-key { color: #4a3d10; }
+.tt-grid { padding: 0 8px; }
+.tt-caret { font-size: var(--fs-meta); color: var(--text-dim); }
+.tt-dim { color: var(--text-dim); }
+.tt-snap.off .tt-grid { color: var(--text-dim); }
+.tt-short, .tt-short2 { display: none; }
+.tt-main:not([data-level="0"]) .tt-griddetail { display: none; }
+.tt-main:is([data-level="2"], [data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) .tt-long { display: none; }
+.tt-main:is([data-level="2"], [data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) .tt-short { display: inline; }
+.tt-main:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) .tt-row { gap: 8px; }
+.tt-main:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) :is(.tt-lanes-lbl, .tt-long2) { display: none; }
+.tt-main:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) .tt-short2 { display: inline; }
+.tt-main:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) .tt-btn:not(.tt-sq) { padding: 0 6px; }
+.tt-main:is([data-level="4"], [data-level="5"], [data-level="6"]) .tt-row { gap: 6px; }
+.tt-main:is([data-level="4"], [data-level="5"], [data-level="6"]) .tt-rows-lbl { display: none; }
+/* F2d: najprej brez - Fit + (tipke + / -, Z, dvojni klik na ravnilo), nato brez TC | BARS */
+.tt-main:is([data-level="5"], [data-level="6"]) .tt-zoom { display: none; }
+.tt-main[data-level="6"] .tt-ruler { display: none; }
+
+/* ── Desni dok (F2c, DockRail.tsx): vrstica zavihkov 32 px na vrhu (v vrsti orodne vrstice), panel
+   pod njo; zaprt dok = trak 28 px z ikonami ── */
+.dock-col { flex-shrink: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg-monitor); }
+.dock-tabbar { height: 32px; flex-shrink: 0; display: flex; background: var(--bg-lane); box-shadow: inset 0 -1px 0 var(--bg-gutter); }
+.dock-tab {
+  padding: 0 16px; border: none; cursor: pointer; background: transparent; color: var(--text-dim);
+  display: flex; align-items: center; gap: 6px; font-size: var(--fs-label); font-weight: 600; white-space: nowrap;
+}
+.dock-tab:hover { background: var(--bg-track); color: var(--text-hi); }
+.dock-tab.on, .dock-tab.on:hover { background: var(--bg-header); color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
+.dock-flex { flex: 1; }
+.dock-close { width: 32px; flex-shrink: 0; border: none; cursor: pointer; background: transparent; color: var(--text-dim); font-size: var(--fs-label); }
+.dock-close:hover { background: var(--bg-track); color: var(--text-hi); }
+.dock-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--select); }
+.dock-dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-faint); }
+.dock-rail { width: 28px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--bg-lane); }
+.dock-railbtn {
+  height: 32px; flex-shrink: 0; position: relative; display: flex; align-items: center; justify-content: center;
+  border: none; cursor: pointer; background: transparent; color: var(--text-dim); box-shadow: inset 0 -1px 0 var(--bg-gutter);
+}
+.dock-railbtn:hover { background: var(--bg-hover); color: var(--text-hi); }
+.dock-railbtn .dock-dot { position: absolute; top: 5px; right: 4px; }
+/* Paneli v doku: ✕ je v vrstici zavihkov (✕ inšpektorja ostane: odznači izbiro) */
+.dock-panel .browser-header > [title="Close"] { display: none; }
+
+/* ── F3b: glave stez V3 (črta = lastnik, škatla = vezava) ──────────────────────────────────
+   Vrstica 1: ime parametra 14 + vrednost na playheadu 15 mono v barvi lastnika (--own).
+   Vrstica 2: značka CLIP / LAYER / GROUP, vezava, OFF / MANUAL, ↺ Back, orodja ob lebdenju. */
+.lane-row.ah-row { background: #171615; }
+.lane-row.ah-row:hover { background: #232221; }
+.ah-row .lane-body.ah-body { padding: 0 8px 0 22px; gap: 4px; justify-content: center; }
+.ah-l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; height: 20px; }
+.ah-name {
+  flex: 1; min-width: 0; font-size: 14px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ah-val { flex-shrink: 0; font-size: 15px; font-weight: 600; color: var(--own, var(--text)); white-space: nowrap; }
+.ah-val.outside { color: var(--text-faint); }
+.ah-val.manual { color: var(--loop); }
+.ah-l2 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 20px; }
+.ah-badge {
+  flex: none; height: 18px; padding: 0 5px; display: inline-flex; align-items: center; border-radius: 2px;
+  font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--own); box-shadow: inset 0 0 0 1px var(--own);
+}
+.ah-meta { font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ah-bind {
+  height: 20px; padding: 0 4px; border: none; background: transparent; cursor: pointer; min-width: 0;
+  font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ah-bind:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.ah-bind:disabled { cursor: default; }
+.ah-chip { flex: none; height: 18px; padding: 0 5px; display: inline-flex; align-items: center; border-radius: 2px; font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.ah-chip.off { background: var(--bg-control); color: var(--text); }
+.ah-chip.manual { background: var(--loop); color: var(--text-on-live); }
+.ah-back {
+  flex: none; height: 20px; padding: 0 7px; border: none; cursor: pointer; background: var(--bg-control);
+  color: var(--loop); box-shadow: inset 0 0 0 1px var(--loop); font-size: var(--fs-ui);
+}
+.ah-back:hover { background: var(--loop); color: var(--text-on-live); }
+.ah-row .hover-tools { gap: 1px; }
+.ah-row .hover-tools .lane-tool { width: 24px; height: 20px; margin: 0; padding: 0; background: var(--bg-control); color: var(--text); font-size: 13px; }
+.ah-row .hover-tools .lane-tool:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+.ah-row .hover-tools .lane-tool.on-off { color: var(--loop); }
+.ah-row .hover-tools .lane-tool:disabled { background: transparent; }
+.ah-row.disabled .ah-name { color: var(--text-faint); }
+.ah-row.broken .ah-name { color: var(--danger); }
+.ah-row.short .ah-l2 .ah-meta, .ah-row.short .ah-l2 .ah-bind { display: none; }
+/* Ob lebdenju dobijo orodja prostor: OFF / MANUAL se umakneta (⏻ in ↺ Back povesta isto), nič desno
+   od orodij se ne premakne */
+html:not(.touch) .ah-row:hover .ah-l2 .ah-chip { display: none; }
+.ah-row .ah-back { margin-left: 2px; }
+.lane-row.auto-row.ah-row.lane-selected { background: #2a2a26 !important; }
+
+/* Prazna vrstica odprtega layerja brez stez */
+.lane-row.ah-empty { align-items: center; gap: 10px; padding-left: 22px; background: var(--bg-lane-child); cursor: default; }
+.ah-add {
+  height: 24px; padding: 0 10px; border: none; cursor: pointer; background: var(--bg-control);
+  color: var(--text); font-size: var(--fs-label); font-weight: 600;
+}
+.ah-add:hover, .ah-add.open { background: var(--bg-hover); color: var(--text-hi); }
+
+/* Vrstica 2 glave layerja / skupine: "▸ 3 lanes", skrite steze, "+"; v načinu A izbira krivulje */
+.ah-layer-l2 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; padding: 0 8px 0 0; }
+.ah-lanes {
+  height: 20px; display: inline-flex; align-items: center; gap: 6px; padding: 0 6px 0 2px; border: none;
+  background: transparent; cursor: pointer; font-size: var(--fs-label); color: var(--text); white-space: nowrap;
+}
+.ah-lanes:hover { background: var(--bg-hover); color: var(--text-hi); }
+.ah-tri { width: 12px; color: var(--text-dim); font-size: var(--fs-label); }
+.ah-plus { width: 20px; height: 20px; border: none; background: transparent; cursor: pointer; color: var(--text-dim); font-size: 15px; line-height: 20px; }
+.ah-plus:hover, .ah-plus.open { background: var(--bg-hover); color: var(--text-hi); }
+.ah-layer-l2 .lane-toggle.hidden-chip { height: 20px; padding: 0 7px; background: #222; box-shadow: inset 0 0 0 1px var(--border-field); border-radius: 2px; font-size: var(--fs-ui); gap: 5px; }
+.ah-layer-l2 .lane-expand { width: 14px; height: 20px; }
+.lane-expand-gap.narrow { width: 0; }
+.ah-chooser {
+  min-width: 0; height: 22px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: none; cursor: pointer;
+  background: var(--bg-control); color: var(--text-hi); font-size: var(--fs-label); font-weight: 600;
+}
+.ah-chooser:hover, .ah-chooser.open { background: var(--bg-hover); }
+.ah-chooser.none { background: transparent; box-shadow: inset 0 0 0 1px var(--border-field); color: var(--text-dim); }
+.ah-chooser-glyph { color: var(--own, var(--text-dim)); font-size: 11px; }
+.ah-chooser-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ah-chooser-caret { color: var(--text-dim); font-size: 11px; }
+.ah-layer-l2 .ah-val { margin-left: auto; }
+.ah-layer-l2 .ah-val.outside { color: var(--text-faint); }
+.group-count { flex: none; }
+
+/* Meni glave steze: Delete automation v dveh klikih */
+.ah-menu .dropdown-item.danger.armed { background: var(--danger-fill); color: var(--text-hi); }
+/* Meni izbire krivulje (način A) */
+.dropdown.header-menu.ah-choose { min-width: 440px; max-width: 480px; padding: 4px 0; }
+.dropdown.header-menu.ah-menu { min-width: 260px; }
+.ah-choose-head { padding: 8px 14px 4px; font-size: var(--fs-ui); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); }
+.ah-choose-empty { padding: 4px 14px 8px; color: var(--text-faint); font-size: var(--fs-ui); }
+.ah-choose-row, .ah-choose-add { display: flex; align-items: center; gap: 10px; }
+.ah-choose-row.on { background: var(--bg-control); }
+.ah-check { width: 12px; flex: none; color: var(--text-hi); text-align: center; }
+.ah-swatch { flex: none; }
+.ah-choose-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.ah-choose-bind { flex: none; width: 96px; font-size: var(--fs-ui); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.ah-choose-add .ah-choose-bind { width: auto; }
+.ah-choose-val { flex: none; width: 64px; text-align: right; color: var(--text); font-size: var(--fs-ui); }
+
+/* F3b: izbirnik parametra z značkami lastnika, All / Automated in vezavo nove steze layerja */
+.pp-searchrow { display: flex; align-items: center; gap: 6px; padding-right: 8px; }
+.pp-searchrow .pp-search { flex: 1; min-width: 0; }
+.pp-seg { display: inline-flex; gap: 1px; background: var(--bg-gutter); flex: none; }
+.pp-seg button { height: 24px; padding: 0 8px; border: none; cursor: pointer; background: var(--bg-control); color: var(--text-dim); font-size: var(--fs-ui); font-weight: 600; }
+.pp-seg button.on { background: var(--bg-hover); color: var(--text-hi); }
+.pp-seg button:hover { color: var(--text-hi); }
+.pp-group .pp-owner { height: 16px; font-size: 10px; padding: 0 4px; }
+.pp-group.scope-layer .pp-group-name, .pp-group.scope-clip .pp-group-name { color: var(--text); }
+.pp-foot { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--bg-gutter); background: var(--bg-track); }
+.pp-foot-label { font-size: var(--fs-ui); color: var(--text-dim); white-space: nowrap; }

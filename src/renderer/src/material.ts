@@ -1,4 +1,4 @@
-// Ableton Live style editing: what a selection holds ("material") and the edits on it — cut,
+// Ableton Live style editing: what a selection holds ("material") and the edits on it: cut,
 // copy, paste, duplicate, delete, move, split. Pure functions on the show's tracks; App
 // applies each edit as one (undoable) change.
 //
@@ -8,9 +8,14 @@
 //   its edges so the curve outside keeps its shape.
 // - selected clips (clicked): edits take the whole clips.
 // Lock Envelopes off (Live's default): a clip-row selection or a selected clip also takes the
-// layer's automation under it. Lanes bound to a clip always go with their clip.
+// layer's automation under it.
+// F3a: steze, ki sledijo clipom (parameter clipa, parameter layerja s followsClips), so ena steza
+// na parameter; točke pod clipom gredo s clipom ne glede na LOCK, po isti poti kot steze layerja
+// (razponi clipov, cutKeys, keepJumps). Rez clipa steze ne spremeni. Robne točke so natančne
+// (cutSegmentAt: okno odseka, Keyframe.seg), zato rez ukrivljenega odseka ohrani obliko.
 import type { Track, LayerTrack, GroupTrack, ClipCue, AutomationSubTrack, Keyframe, LaneKind } from '../../shared/show'
-import { curveOf, frameKeyframes, sampleLane } from '../../shared/automation'
+import { curveOf, frameKeyframes, sampleLane, cutSegmentAt, joinedSeg, type FKey } from '../../shared/automation'
+import { followsClips, followsCue } from '../../shared/clipLanes'
 import { smpteToFrames, framesToSmpte } from './components/timeUtils'
 
 // Clips in 'edit' trim mode keep their picture where it is: a part that now starts later in
@@ -29,18 +34,15 @@ export interface EditCtx {
   newId: (prefix: string) => string
 }
 
-/** A keyframe at a frame (relative to the material's start inside a Material). */
-interface FKey { f: number; kf: Keyframe }
-
 interface CueMat {
   cue: ClipCue                 // id is the source cue's (new ids are made on paste)
   f: number; dur: number       // start (relative) and length in frames
-  bound: { lane: AutomationSubTrack; keys: FKey[] }[]   // lanes that move with the cue
 }
 interface LaneMat {
   trackId: string; laneId: string; kind: LaneKind
   keys: FKey[]
   spans: [number, number][]    // relative spans this lane material covers (overwritten on paste)
+  lane?: AutomationSubTrack    // stanje steze ob kopiranju: lepljenje jo naredi znova, ko je ni več
 }
 export interface Material {
   kind: 'time' | 'cues'        // from a time selection, or whole clips
@@ -58,9 +60,10 @@ export const isEmptyMaterial = (m: Material) => !m.clips.some(c => c.cues.length
 const kindOf = (a: AutomationSubTrack): LaneKind => a.kind ?? 'range'
 const isLayer = (t: Track): t is LayerTrack => t.type === 'layer'
 const hasLanes = (t: Track): t is LayerTrack | GroupTrack => t.type === 'layer' || t.type === 'group'
-/** Lanes that belong to the timeline, not to a clip (Live's track automation). */
-const isTrackLane = (a: AutomationSubTrack) => !!a.layerBound || !a.clipId
-const boundTo = (a: AutomationSubTrack, cueId: string) => !a.layerBound && a.clipId === cueId
+/** Gre steza s tem cueom (premik, kopija, brisanje)? Steza, ki sledi clipom, vedno s svojimi
+ *  clipi; ostale steze layerja (Live-ova avtomatizacija steze, tudi fiksne) samo brez LOCK. */
+export const movesWith = (a: AutomationSubTrack, cue: ClipCue, lock: boolean) =>
+  followsClips(a) ? followsCue(a, cue) : !lock
 
 function framesOf(lane: AutomationSubTrack, fps: number): FKey[] {
   return lane.keyframes.map(kf => ({ f: smpteToFrames(kf.time, fps), kf }))
@@ -71,6 +74,7 @@ function toKeyframes(keys: FKey[], fps: number): Keyframe[] {
 }
 // Marks the breakpoints an edit adds at its edges (not saved: JSON drops symbol keys)
 const EDGE = Symbol('edge')
+const markEdge = (kf: Keyframe) => ({ ...kf, [EDGE]: true }) as Keyframe
 
 /** The lane's value at a frame, as a keyframe whose segment keeps `ease`. */
 function keyAt(lane: AutomationSubTrack, f: number, fps: number, ease: string): Keyframe | null {
@@ -80,41 +84,46 @@ function keyAt(lane: AutomationSubTrack, f: number, fps: number, ease: string): 
 }
 /** Ease of the segment a frame falls in (the last keyframe before it). */
 const easeAt = (keys: FKey[], f: number) => [...keys].reverse().find(k => k.f < f)?.kf.ease ?? 'linear'
-/** Is f strictly inside the lane's keyframe span (so an edge breakpoint keeps the shape)? */
 /** Does the curve run through [lo, hi] (keys at or after lo and at or before hi)? Before the
  *  first / after the last key the edge value holds, so that counts too. */
 const touches = (keys: FKey[], lo: number, hi: number) => keys.some(k => k.f >= lo) && keys.some(k => k.f <= hi)
+/** Točka brez krivulje proti naslednji (ravna črta oz. stopnica), brez okna in upogiba. */
+function plain(kf: Keyframe, ease: string): Keyframe {
+  const { bend: _b, seg: _s, ...rest } = kf
+  return { ...rest, ease } as Keyframe
+}
+
+/** Natančna točka na sličici f (cutSegmentAt); pred prvo / za zadnjo točko zadržana vrednost. */
+function withKeyAt(lane: AutomationSubTrack, keys: FKey[], f: number, fps: number, ease: string): FKey[] {
+  if (!keys.length || keys.some(k => k.f === f)) return keys
+  const cut = cutSegmentAt(keys, f, kindOf(lane), markEdge)
+  if (cut !== keys) return cut
+  const k = keyAt(lane, f, fps, ease)
+  return k ? [...keys, { f, kf: k }].sort((x, y) => x.f - y.f) : keys
+}
 
 /** The keys of [lo, hi], with breakpoints at lo / hi carrying the curve's value there. */
 function sliceKeys(lane: AutomationSubTrack, lo: number, hi: number, fps: number): FKey[] {
-  const keys = framesOf(lane, fps)
-  const out = keys.filter(k => k.f >= lo && k.f <= hi)
-  if (!touches(keys, lo, hi)) return out
-  if (!out.some(k => k.f === lo)) { const k = keyAt(lane, lo, fps, easeAt(keys, lo)); if (k) out.unshift({ f: lo, kf: k }) }
-  if (!out.some(k => k.f === hi)) { const k = keyAt(lane, hi, fps, 'linear'); if (k) out.push({ f: hi, kf: k }) }
-  return out
+  let keys = framesOf(lane, fps)
+  if (!touches(keys, lo, hi)) return keys.filter(k => k.f >= lo && k.f <= hi)
+  keys = withKeyAt(lane, keys, lo, fps, 'linear')
+  keys = withKeyAt(lane, keys, hi, fps, 'linear')
+  return keys.filter(k => k.f >= lo && k.f <= hi)
 }
 
 /** The lane without its keys in [lo, hi]; breakpoints at the edges keep the curve outside
- *  (also the value held before the first / after the last key). */
+ *  (also the value held before the first / after the last key). Točka na hi ohrani odsek
+ *  naprej (natančno okno), čez izpraznjen razpon pa gre ravna črta. */
 function cutKeys(lane: AutomationSubTrack, lo: number, hi: number, fps: number): AutomationSubTrack {
-  const keys = framesOf(lane, fps)
+  let keys = framesOf(lane, fps)
   if (!touches(keys, lo, hi)) return lane
-  const out = keys.filter(k => k.f < lo || k.f > hi)
-  // Across the cleared span the curve runs straight from the value at lo to the value at hi
   const discrete = kindOf(lane) !== 'range'
-  const kLo = keyAt(lane, lo, fps, discrete ? easeAt(keys, lo) : 'linear'), kHi = keyAt(lane, hi, fps, easeAt(keys, hi))
-  if (kLo) out.push({ f: lo, kf: kLo })
-  if (kHi && hi !== lo) out.push({ f: hi, kf: kHi })
+  const userAtLo = keys.some(k => k.f === lo)   // uporabnikova točka na lo ni robna (prune je ne sme izbrisati)
+  keys = withKeyAt(lane, keys, lo, fps, discrete ? easeAt(keys, lo) : 'linear')
+  keys = withKeyAt(lane, keys, hi, fps, easeAt(keys, hi))
+  const out = keys.filter(k => k.f < lo || k.f > hi || k.f === lo || k.f === hi).map(k =>
+    k.f === lo && hi !== lo && !discrete ? { f: k.f, kf: userAtLo ? plain(k.kf, 'linear') : markEdge(plain(k.kf, 'linear')) } : k)
   return { ...lane, keyframes: toKeyframes(out, fps) }
-}
-
-/** Keys merged into a lane at an offset; pasted keys replace keys on the same frames. */
-function mergeKeys(lane: AutomationSubTrack, keys: FKey[], at: number, fps: number): AutomationSubTrack {
-  if (!keys.length) return lane
-  const add = keys.map(k => ({ f: at + k.f, kf: k.kf })).filter(k => k.f >= 0)
-  const taken = new Set(add.map(k => k.f))
-  return { ...lane, keyframes: toKeyframes([...framesOf(lane, fps).filter(k => !taken.has(k.f)), ...add], fps) }
 }
 
 const shiftKeys = (keys: FKey[], d: number): FKey[] => keys.map(k => ({ f: k.f + d, kf: k.kf }))
@@ -132,6 +141,27 @@ function cueSpans(lt: LayerTrack, fps: number): Map<string, { sf: number; dur: n
   return out
 }
 
+/** Razpon točk steze, ki gredo s cueom: [začetek, viden konec]. Točka na koncu pripada clipu,
+ *  ki se tam začne (sosednji kos istega clipa; za steze layerja katerikoli clip), zato se
+ *  razpon takrat konča sličico prej. null = cue nima vidne dolžine. */
+function laneSpan(lt: LayerTrack, spans: Map<string, { sf: number; shown: number }>, cue: ClipCue, lane: AutomationSubTrack, fps: number): [number, number] | null {
+  const s = spans.get(cue.id)
+  if (!s || s.shown <= 0) return null
+  let hi = s.sf + s.shown
+  const ownClip = followsClips(lane) && lane.ref?.scope === 'clip'
+  if (lt.clips.some(c => c.id !== cue.id && smpteToFrames(c.time, fps) === hi && (!ownClip || c.clipId === cue.clipId))) hi -= 1
+  return [s.sf, Math.max(s.sf, hi)]
+}
+/** Razponi, ki se stikajo, združeni (rez med sosednjima kosoma ostane natančen). */
+function joinSpans(spans: [number, number][]): [number, number][] {
+  const out: [number, number][] = []
+  for (const [lo, hi] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1]
+    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi); else out.push([lo, hi])
+  }
+  return out
+}
+
 const sortCues = (clips: ClipCue[], fps: number) =>
   [...clips].sort((x, y) => smpteToFrames(x.time, fps) - smpteToFrames(y.time, fps))
 
@@ -145,13 +175,31 @@ function rowsByTrack(rows: Row[]): Map<string, { clipRow: boolean; lanes: Set<st
   return m
 }
 
-/** Lanes a selection of the track covers: its lane rows, plus its track automation when the
- *  clip row is selected and envelopes are not locked. */
-function lanesCovered(t: LayerTrack | GroupTrack, sel: { clipRow: boolean; lanes: Set<string> }, ctx: EditCtx): AutomationSubTrack[] {
-  // A clip's lanes go with the clip when its row is selected (not a second time as lane rows)
-  return t.automations.filter(a => sel.clipRow
-    ? isTrackLane(a) && (sel.lanes.has(a.id) || !ctx.lockEnvelopes)
-    : sel.lanes.has(a.id))
+/** Lanes a selection of the track covers: its lane rows; with the clip row also its track
+ *  automation (envelopes not locked) and the lanes that follow a clip in [a, b]. */
+function lanesCovered(t: LayerTrack | GroupTrack, sel: { clipRow: boolean; lanes: Set<string> }, ctx: EditCtx, a: number, b: number): AutomationSubTrack[] {
+  const clips = isLayer(t) ? t.clips : []
+  const inSel = (c: ClipCue) => {
+    const sf = smpteToFrames(c.time, ctx.fps), d = smpteToFrames(c.duration, ctx.fps)
+    return d === 0 ? sf >= a && sf < b : sf < b && sf + d > a
+  }
+  return t.automations.filter(l => sel.lanes.has(l.id) || (sel.clipRow && (followsClips(l)
+    ? clips.some(c => followsCue(l, c) && inSel(c))
+    : !ctx.lockEnvelopes)))
+}
+
+/** Steze parametrov clipov, katerih clip je bil na layerju pred urejanjem in ga po njem ni več
+ *  (izbrisan zadnji kos): brez clipa ne morejo igrati, zato odpadejo. */
+function dropOrphanLanes(before: Track[], after: Track[]): Track[] {
+  return after.map(t => {
+    if (!isLayer(t)) return t
+    const was = before.find(x => x.id === t.id)
+    if (!was || !isLayer(was) || was.clips === t.clips) return t
+    const had = new Set(was.clips.map(c => c.clipId)), has = new Set(t.clips.map(c => c.clipId))
+    const gone = (a: AutomationSubTrack) => followsClips(a) && a.ref?.scope === 'clip' && a.ref.clipId != null &&
+      had.has(a.ref.clipId) && !has.has(a.ref.clipId)
+    return t.automations.some(gone) ? { ...t, automations: t.automations.filter(a => !gone(a)) } : t
+  })
 }
 
 // ── Time selection ────────────────────────────────────────────────────────────
@@ -172,116 +220,101 @@ export function extractTime(tracks: Track[], sel: TimeSel, ctx: EditCtx): Materi
         const ef = sf + dur
         if (dur === 0 ? sf < a || sf >= b : ef <= a || sf >= b) continue
         const lo = Math.max(sf, a), hi = dur === 0 ? lo : Math.min(ef, b)
-        const whole = sf >= a && (dur === 0 || ef <= b)
-        const bound = t.automations.filter(l => boundTo(l, cue.id)).map(lane => ({
-          lane, keys: shiftKeys(whole ? framesOf(lane, ctx.fps) : sliceKeys(lane, lo, hi, ctx.fps), -a),
-        }))
-        cues.push({ cue: shiftMedia(cue, lo - sf), f: lo - a, dur: dur === 0 ? 0 : hi - lo, bound })
+        cues.push({ cue: shiftMedia(cue, lo - sf), f: lo - a, dur: dur === 0 ? 0 : hi - lo })
       }
       if (cues.length) mat.clips.push({ trackId, cues })
     }
-    for (const lane of lanesCovered(t, rs, ctx)) {
+    for (const lane of lanesCovered(t, rs, ctx, a, b)) {
       const keys = shiftKeys(sliceKeys(lane, a, b, ctx.fps), -a)
-      mat.lanes.push({ trackId, laneId: lane.id, kind: kindOf(lane), keys, spans: [[0, b - a]] })
+      mat.lanes.push({ trackId, laneId: lane.id, kind: kindOf(lane), keys, spans: [[0, b - a]], lane })
     }
   }
   return mat
 }
 
-/** Everything in a time selection removed: clips split at its edges, lanes cleared. */
-export function deleteTime(tracks: Track[], sel: TimeSel, ctx: EditCtx): Track[] {
+/** Everything in a time selection removed: clips split at its edges, lanes cleared.
+ *  keepLanes: premik (steze clipov ostanejo, tudi ko je bil to zadnji kos clipa). */
+export function deleteTime(tracks: Track[], sel: TimeSel, ctx: EditCtx, opts: { keepLanes?: boolean } = {}): Track[] {
   const { a, b } = sel
   const { fps } = ctx
   const byTrack = rowsByTrack(sel.rows)
-  return tracks.map(t => {
+  const next = tracks.map(t => {
     const rs = byTrack.get(t.id)
     if (!rs || !hasLanes(t)) return t
     let clips = isLayer(t) ? t.clips : []
-    let automations = t.automations
+    const cover = new Set(lanesCovered(t, rs, ctx, a, b).map(l => l.id))
     if (rs.clipRow && isLayer(t)) {
       const spans = cueSpans(t, fps)
       const out: ClipCue[] = []
-      const extraLanes: AutomationSubTrack[] = []
-      const goneLanes = new Set<string>()
-      const laneEdits = new Map<string, AutomationSubTrack>()
       for (const cue of t.clips) {
         const { sf, dur } = spans.get(cue.id)!
         const ef = sf + dur
-        const bound = automations.filter(l => boundTo(l, cue.id))
         if (dur === 0) {
-          if (sf >= a && sf < b) bound.forEach(l => goneLanes.add(l.id)); else out.push(cue)
+          if (!(sf >= a && sf < b)) out.push(cue)
           continue
         }
         if (ef <= a || sf >= b) { out.push(cue); continue }
-        if (sf >= a && ef <= b) { bound.forEach(l => goneLanes.add(l.id)); continue }
+        if (sf >= a && ef <= b) continue
         if (sf < a && ef > b) {
-          // Split around the selection: the right part is a new cue with its own copies of the lanes
+          // Split around the selection: the right part is a new cue (its lanes are shared)
           const right: ClipCue = { ...shiftMedia(cue, b - sf), id: ctx.newId('c'), time: framesToSmpte(b, fps), duration: framesToSmpte(ef - b, fps) }
           out.push({ ...cue, duration: framesToSmpte(a - sf, fps) }, right)
-          for (const l of bound) {
-            const keys = framesOf(l, fps)
-            laneEdits.set(l.id, { ...l, keyframes: toKeyframes(sliceKeysOpen(l, keys, a, 'left', fps), fps) })
-            extraLanes.push({ ...l, id: ctx.newId('auto-'), clipId: right.id, keyframes: toKeyframes(sliceKeysOpen(l, keys, b, 'right', fps), fps) })
-          }
           continue
         }
         if (sf < a) out.push({ ...cue, duration: framesToSmpte(a - sf, fps) })
         else out.push({ ...shiftMedia(cue, b - sf), time: framesToSmpte(b, fps), duration: framesToSmpte(ef - b, fps) })
-        for (const l of bound) laneEdits.set(l.id, cutKeys(l, a, b, fps))
       }
       clips = sortCues(out, fps)
-      automations = [...automations.filter(l => !goneLanes.has(l.id)).map(l => laneEdits.get(l.id) ?? l), ...extraLanes]
     }
-    const cover = new Set(lanesCovered({ ...t, automations }, rs, ctx).map(l => l.id))
-    automations = automations.map(l => cover.has(l.id) ? cutKeys(l, a, b, fps) : l)
+    const automations = cover.size ? t.automations.map(l => cover.has(l.id) ? cutKeys(l, a, b, fps) : l) : t.automations
     return isLayer(t) ? { ...t, clips, automations } : { ...t, automations }
   })
+  return opts.keepLanes ? next : dropOrphanLanes(tracks, next)
 }
 
-/** Keys of one side of a split, with a breakpoint on the split frame. */
-function sliceKeysOpen(lane: AutomationSubTrack, keys: FKey[], at: number, side: 'left' | 'right', fps: number): FKey[] {
-  const out = keys.filter(k => side === 'left' ? k.f <= at : k.f >= at)
-  // Each piece keeps the value at the split, also when all keys are on the other side
-  if (keys.length && !out.some(k => k.f === at)) {
-    const k = keyAt(lane, at, fps, side === 'left' ? 'linear' : easeAt(keys, at))
-    if (k) side === 'left' ? out.push({ f: at, kf: k }) : out.unshift({ f: at, kf: k })
-  }
-  return out
-}
-
-/** Clips split at a frame on the given layers (Live's Split, ⌘E). Returns the new cue ids. */
+/** Clips split at a frame on the given layers (Live's Split, ⌘E). Returns the new cue ids.
+ *  Steze ostanejo nespremenjene (F3a): kosi si delijo stezo, krivulja ostane točna. */
 export function splitAt(tracks: Track[], trackIds: string[], f: number, ctx: EditCtx): { tracks: Track[]; ids: string[] } {
   const ids: string[] = []
   const next = tracks.map(t => {
     if (!isLayer(t) || !trackIds.includes(t.id)) return t
     const spans = cueSpans(t, ctx.fps)
-    let automations = t.automations
+    let hit = false
     const clips = t.clips.flatMap(cue => {
       const { sf, dur } = spans.get(cue.id)!
       if (dur === 0 || f <= sf || f >= sf + dur) return [cue]
+      hit = true
       const right: ClipCue = { ...shiftMedia(cue, f - sf), id: ctx.newId('c'), time: framesToSmpte(f, ctx.fps), duration: framesToSmpte(sf + dur - f, ctx.fps) }
       ids.push(right.id)
-      automations = automations.flatMap(l => {
-        if (!boundTo(l, cue.id)) return [l]
-        const keys = framesOf(l, ctx.fps)
-        return [
-          { ...l, keyframes: toKeyframes(sliceKeysOpen(l, keys, f, 'left', ctx.fps), ctx.fps) },
-          { ...l, id: ctx.newId('auto-'), clipId: right.id, keyframes: toKeyframes(sliceKeysOpen(l, keys, f, 'right', ctx.fps), ctx.fps) },
-        ]
-      })
       return [{ ...cue, duration: framesToSmpte(f - sf, ctx.fps) }, right]
     })
-    return { ...t, clips: sortCues(clips, ctx.fps), automations }
+    return hit ? { ...t, clips: sortCues(clips, ctx.fps) } : t
   })
   return { tracks: next, ids }
 }
 
 // ── Selected clips ────────────────────────────────────────────────────────────
 
-/** Whole clips with their lanes (and, envelopes not locked, the layer automation under them),
- *  relative to the earliest start. */
+/** Razponi stez, ki gredo z izbranimi cuei layerja (po stezi, sosednji združeni). */
+function cueLaneSpans(t: LayerTrack, cueIds: Set<string>, ctx: EditCtx): Map<AutomationSubTrack, [number, number][]> {
+  const spans = cueSpans(t, ctx.fps)
+  const out = new Map<AutomationSubTrack, [number, number][]>()
+  for (const cue of t.clips) {
+    if (!cueIds.has(cue.id)) continue
+    for (const lane of t.automations) {
+      if (!movesWith(lane, cue, ctx.lockEnvelopes)) continue
+      const sp = laneSpan(t, spans, cue, lane, ctx.fps)
+      if (sp) out.set(lane, [...(out.get(lane) ?? []), sp])
+    }
+  }
+  for (const [lane, sp] of out) out.set(lane, joinSpans(sp))
+  return out
+}
+
+/** Whole clips with the lanes that go with them (those that follow them and, envelopes not
+ *  locked, the layer automation under them), relative to the earliest start. */
 export function extractCues(tracks: Track[], cueIds: string[], ctx: EditCtx): Material {
-  const found: { t: LayerTrack; cue: ClipCue; sf: number; dur: number; shown: number }[] = []
+  const found: { t: LayerTrack; cue: ClipCue; sf: number; dur: number }[] = []
   for (const t of tracks) {
     if (!isLayer(t)) continue
     const spans = cueSpans(t, ctx.fps)
@@ -291,47 +324,56 @@ export function extractCues(tracks: Track[], cueIds: string[], ctx: EditCtx): Ma
   const f0 = Math.min(...found.map(x => x.sf))
   const end = Math.max(...found.map(x => x.sf + Math.max(1, x.dur)))
   const mat: Material = { kind: 'cues', rows: [], len: end - f0, clips: [], lanes: [] }
-  for (const { t, cue, sf, dur, shown } of found) {
+  const ids = new Set(cueIds)
+  for (const { t, cue, sf, dur } of found) {
     let entry = mat.clips.find(c => c.trackId === t.id)
     if (!entry) { entry = { trackId: t.id, cues: [] }; mat.clips.push(entry) }
-    entry.cues.push({
-      cue, f: sf - f0, dur,
-      bound: t.automations.filter(l => boundTo(l, cue.id)).map(lane => ({ lane, keys: shiftKeys(framesOf(lane, ctx.fps), -f0) })),
-    })
-    if (ctx.lockEnvelopes || shown <= 0) continue
-    for (const lane of t.automations.filter(isTrackLane)) {
-      const keys = shiftKeys(sliceKeys(lane, sf, sf + shown, ctx.fps), -f0)
-      let lm = mat.lanes.find(l => l.laneId === lane.id)
-      if (!lm) { lm = { trackId: t.id, laneId: lane.id, kind: kindOf(lane), keys: [], spans: [] }; mat.lanes.push(lm) }
-      lm.keys.push(...keys)
-      lm.spans.push([sf - f0, sf + shown - f0])
+    entry.cues.push({ cue, f: sf - f0, dur })
+  }
+  for (const t of new Set(found.map(x => x.t))) {
+    for (const [lane, spans] of cueLaneSpans(t, ids, ctx)) {
+      const keys = spans.flatMap(([lo, hi]) => shiftKeys(sliceKeys(lane, lo, hi, ctx.fps), -f0))
+      mat.lanes.push({ trackId: t.id, laneId: lane.id, kind: kindOf(lane), keys, spans: spans.map(([lo, hi]) => [lo - f0, hi - f0]), lane })
     }
   }
   return mat
 }
 
-/** Selected clips removed with their lanes (and the layer automation under them, unlocked). */
-export function deleteCues(tracks: Track[], cueIds: string[], ctx: EditCtx): Track[] {
+/** Selected clips removed with the automation that goes with them (cut out of the lanes).
+ *  keepLanes: premik (steza clipa ostane, tudi ko je bil to zadnji kos clipa). */
+export function deleteCues(tracks: Track[], cueIds: string[], ctx: EditCtx, opts: { keepLanes?: boolean } = {}): Track[] {
   const gone = new Set(cueIds)
-  return tracks.map(t => {
+  const next = tracks.map(t => {
     if (!isLayer(t) || !t.clips.some(c => gone.has(c.id))) return t
-    const spans = cueSpans(t, ctx.fps)
-    let automations = t.automations.filter(l => !(l.clipId && gone.has(l.clipId) && !l.layerBound))
-    if (!ctx.lockEnvelopes) {
-      for (const id of gone) {
-        const s = spans.get(id)
-        if (!s || s.shown <= 0) continue
-        automations = automations.map(l => isTrackLane(l) ? cutKeys(l, s.sf, s.sf + s.shown, ctx.fps) : l)
-      }
-    }
+    const cut = cueLaneSpans(t, gone, ctx)
+    const automations = cut.size ? t.automations.map(l => {
+      const sp = cut.get(l)
+      if (!sp) return l
+      let lane = l
+      for (const [lo, hi] of sp) lane = cutKeys(lane, lo, hi, ctx.fps)
+      return lane
+    }) : t.automations
     return { ...t, clips: t.clips.filter(c => !gone.has(c.id)), automations }
+  })
+  return opts.keepLanes ? next : dropOrphanLanes(tracks, next)
+}
+
+/** Točke steze, ki jih rabi App (kopija avtomatizacije clipa): steze, ki sledijo cueu, z
+ *  natančnimi točkami v njegovem razponu. */
+export function cueLaneKeys(lt: LayerTrack, cue: ClipCue, fps: number): { lane: AutomationSubTrack; keys: FKey[] }[] {
+  const spans = cueSpans(lt, fps)
+  return lt.automations.flatMap(lane => {
+    if (!followsCue(lane, cue)) return []
+    const sp = laneSpan(lt, spans, cue, lane, fps)
+    const keys = sp ? sliceKeys(lane, sp[0], sp[1], fps) : []
+    return keys.length ? [{ lane, keys }] : []
   })
 }
 
 // ── Paste ─────────────────────────────────────────────────────────────────────
 
 export interface PasteOpts {
-  keepIds?: boolean          // a move: the cues and their lanes keep their ids
+  keepIds?: boolean          // a move: the cues keep their ids
   moveFrom?: number          // a move: where the material was (its old place is not kept as a jump)
   // One lane of material onto another lane (any parameter): values converted to its kind
   laneTarget?: { trackId: string; laneId: string; kind: LaneKind; options: string[] }
@@ -341,19 +383,15 @@ export interface PasteOpts {
 export function pasteMaterial(tracks: Track[], mat: Material, at: number, ctx: EditCtx, opts: PasteOpts = {}): { tracks: Track[]; ids: string[] } {
   const { fps } = ctx
   const ids: string[] = []
+  const input = tracks
   const singleLane = opts.laneTarget && !mat.clips.length && mat.lanes.length === 1
   const lanes = singleLane
-    ? [{ ...mat.lanes[0], trackId: opts.laneTarget!.trackId, laneId: opts.laneTarget!.laneId }]
+    ? [{ ...mat.lanes[0], trackId: opts.laneTarget!.trackId, laneId: opts.laneTarget!.laneId, lane: undefined }]
     : mat.lanes
-  const before = tracks
   // A time selection pasted replaces the span it lands on (clips there are split, as in Live)
   if (mat.kind === 'time') {
     const rows: Row[] = [...mat.clips.map(c => ({ trackId: c.trackId })), ...lanes.map(l => ({ trackId: l.trackId, laneId: l.laneId }))]
-    tracks = deleteTime(tracks, { a: at, b: at + mat.len, rows }, { ...ctx, lockEnvelopes: true })
-  }
-  const laneBefore = (id: string) => {
-    for (const t of before) if (hasLanes(t)) { const l = t.automations.find(x => x.id === id); if (l) return l }
-    return undefined
+    tracks = deleteTime(tracks, { a: at, b: at + mat.len, rows }, { ...ctx, lockEnvelopes: true }, { keepLanes: true })
   }
   const next = tracks.map(t => {
     if (!hasLanes(t)) return t
@@ -372,7 +410,8 @@ export function pasteMaterial(tracks: Track[], mat: Material, at: number, ctx: E
           if (!s) continue
           if (s.dur === 0 ? s.sf >= lo && s.sf < hi : s.sf >= lo && s.sf + s.dur <= hi) {
             clips = clips.filter(x => x.id !== cue.id)
-            automations = automations.filter(l => !boundTo(l, cue.id))
+            // Točke stez, ki so sledile prekritemu clipu, gredo z njim
+            if (s.dur > 0) automations = automations.map(l => followsCue(l, cue) ? cutKeys(l, s.sf, s.sf + s.dur, fps) : l)
           }
         }
       }
@@ -381,80 +420,125 @@ export function pasteMaterial(tracks: Track[], mat: Material, at: number, ctx: E
         ids.push(id)
         const cue: ClipCue = { ...c.cue, id, time: framesToSmpte(Math.max(0, at + c.f), fps), duration: framesToSmpte(c.dur, fps) }
         clips = [...clips.filter(x => x.id !== id), cue]
-        for (const { lane, keys } of c.bound) {
-          const copy: AutomationSubTrack = {
-            ...lane, id: opts.keepIds ? lane.id : ctx.newId('auto-'), clipId: id,
-            keyframes: toKeyframes(shiftKeys(keys, at), fps),
-          }
-          automations = [...automations.filter(l => l.id !== copy.id), copy]
-        }
       }
       clips = sortCues(clips, fps)
     }
-    for (const lm of lanes.filter(l => l.trackId === t.id)) {
+    const pasted = new Set(ids)
+    const mine = lanes.filter(l => l.trackId === t.id).map(lm => {
+      const lane = automations.find(l => l.id === lm.laneId) ?? lm.lane
+      return mat.kind === 'cues' && isLayer(t) && lane ? trimAtCues(lm, lane, clips, pasted, at, fps) : lm
+    })
+    // Steza, ki je ni več (izrezan zadnji kos clipa, izbrisana steza): narejena znova
+    for (const lm of mine) {
+      if (lm.lane && lm.keys.length && !automations.some(l => l.id === lm.laneId)) automations = [...automations, { ...lm.lane, keyframes: [] }]
+    }
+    for (const lm of mine) {
       automations = automations.map(l => {
         if (l.id !== lm.laneId) return l
-        let lane = l
-        for (const [lo, hi] of lm.spans) lane = cutKeys(lane, at + lo, at + hi, fps)
         const keys = singleLane ? convertKeys(lm.keys, lm.kind, opts.laneTarget!.kind, opts.laneTarget!.options) : lm.keys
         const vacated = opts.moveFrom != null ? lm.spans.map(([lo, hi]) => [opts.moveFrom! + lo, opts.moveFrom! + hi] as [number, number]) : []
-        return keepJumps(mergeKeys(lane, keys, at, fps), laneBefore(l.id) ?? l, keys, lm.spans, at, fps, vacated)
+        return putKeys(l, keys, lm.spans, at, fps, vacated)
       })
     }
     return isLayer(t) ? { ...t, clips, automations } : { ...t, automations }
   })
-  return { tracks: next, ids }
+  return { tracks: dropOrphanLanes(input, next), ids }
 }
 
-/** Where pasted keys start or end on another value than the curve they replace, the frame
- *  next to them keeps the old curve: a jump, as Live does with two breakpoints on one time
- *  (here a key is one per frame). */
-function keepJumps(lane: AutomationSubTrack, before: AutomationSubTrack, keys: FKey[], spans: [number, number][], at: number, fps: number,
+/** Clip, prilepljen tik pred drug clip, ki mu steza sledi: sličica, kjer se ta začne, je
+ *  njegova (njegova začetna točka ostane), zato se razpon kopije konča sličico prej, z natančno
+ *  točko tam. Brez tega bi zadnja točka kopije zamenjala prvo točko sosednjega kosa. */
+function trimAtCues(lm: LaneMat, lane: AutomationSubTrack, clips: ClipCue[], pasted: Set<string>, at: number, fps: number): LaneMat {
+  const ownClip = followsClips(lane) && lane.ref?.scope === 'clip'
+  let keys = lm.keys, changed = false
+  const spans = lm.spans.map(([lo, hi]): [number, number] => {
+    const hit = hi > lo && clips.some(c => !pasted.has(c.id) && smpteToFrames(c.time, fps) === at + hi && (!ownClip || c.clipId === lane.ref!.clipId))
+    if (!hit) return [lo, hi]
+    changed = true
+    keys = cutSegmentAt(keys, hi - 1, lm.kind, markEdge).filter(k => k.f !== hi)
+    return [lo, hi - 1]
+  })
+  return changed ? { ...lm, keys, spans } : lm
+}
+
+/** Točke (relativno na `at`) zapisane v stezo čez razpone, kot lepljenje (Live): kar je bilo v
+ *  razponih, odpade (natančni robovi); kjer se prilepljena krivulja začne ali konča na drugi
+ *  vrednosti, sosednja sličica obdrži staro (skok, keepJumps); zadnja točka razpona nadaljuje
+ *  stari odsek naprej (ease, upogib, okno). Uporablja tudi App (prelivi, avtomatizacija clipa). */
+export function putKeys(lane: AutomationSubTrack, keys: FKey[], spans: [number, number][], at: number, fps: number,
   vacated: [number, number][] = []): AutomationSubTrack {
-  // Where a move came from there is no old curve to keep, only the gap it left
+  let cur = lane
+  for (const [lo, hi] of spans) cur = cutKeys(cur, at + lo, at + hi, fps)
+  let ks = framesOf(cur, fps)
+  const inSpan = (f: number) => spans.some(([lo, hi]) => f >= at + lo && f <= at + hi)
   const left = (f: number) => vacated.some(([lo, hi]) => f >= lo && f <= hi)
-  if (kindOf(lane) !== 'range') return lane   // stepped lanes jump anyway
-  const old = framesOf(before, fps)
-  if (!old.length) return lane
-  const now = () => new Set(framesOf(lane, fps).map(k => k.f))
-  const span = () => { const f = framesOf(lane, fps); return [f[0]?.f ?? 0, f[f.length - 1]?.f ?? 0] }
-  for (const [lo, hi] of spans) {
-    const LO = at + lo, HI = at + hi
-    const first = keys.find(k => k.f === lo), last = keys.find(k => k.f === hi)
-    if (first && LO > 0 && span()[0] < LO - 1 && !now().has(LO - 1) && !left(LO - 1)) {
-      const k = keyAt(before, LO - 1, fps, easeAt(old, LO - 1))
-      if (k && Math.abs(k.value - first.kf.value) > 1e-6) lane = mergeKeys(lane, [{ f: LO - 1, kf: k }], 0, fps)
-    }
-    if (last && span()[1] > HI + 1 && !now().has(HI + 1) && !left(HI + 1)) {
-      const k = keyAt(before, HI + 1, fps, easeAt(old, HI + 1))
-      if (k && Math.abs(k.value - last.kf.value) > 1e-6) lane = mergeKeys(lane, [{ f: HI + 1, kf: k }], 0, fps)
+  if (kindOf(lane) === 'range' && ks.length) {
+    // Skoki: stara krivulja ob prilepljenem kosu ostane (natančna točka na sosednji sličici)
+    for (const [lo, hi] of spans) {
+      const LO = at + lo, HI = at + hi
+      const first = keys.find(k => k.f === lo), last = keys.find(k => k.f === hi)
+      if (first && LO > 0 && !inSpan(LO - 1) && !left(LO - 1) && ks[0].f < LO - 1 && !ks.some(k => k.f === LO - 1)) {
+        const k = keyAt(cur, LO - 1, fps, 'linear')
+        if (k && Math.abs(k.value - first.kf.value) > 1e-6) ks = withKeyAt(cur, ks, LO - 1, fps, easeAt(ks, LO - 1))
+      }
+      if (last && !inSpan(HI + 1) && !left(HI + 1) && ks[ks.length - 1].f > HI + 1 && !ks.some(k => k.f === HI + 1)) {
+        const k = keyAt(cur, HI + 1, fps, 'linear')
+        if (k && Math.abs(k.value - last.kf.value) > 1e-6) ks = withKeyAt(cur, ks, HI + 1, fps, easeAt(ks, HI + 1))
+      }
     }
   }
-  return lane
+  if (!keys.length) return cur   // brez točk ni skokov
+  // Zadnja točka razpona nadaljuje odsek, ki je bil tam (njen lastni odsek je šel do točke,
+  // ki je ni v kopiji); brez točke tam ravna črta / stopnica
+  const ends = new Set(spans.map(([, hi]) => at + hi))
+  const discrete = kindOf(lane) !== 'range'
+  const add = keys.map(k => ({ f: at + k.f, kf: k.kf })).filter(k => k.f >= 0).map(k => {
+    if (!ends.has(k.f)) return k
+    const old = ks.find(x => x.f === k.f)?.kf
+    const { bend: _b, seg: _s, ...rest } = k.kf
+    const kf: Keyframe = old
+      ? { ...rest, ease: old.ease, ...(old.bend ? { bend: old.bend } : {}), ...(old.seg ? { seg: old.seg } : {}) }
+      : { ...rest, ease: discrete ? k.kf.ease : 'linear' }
+    return { f: k.f, kf }
+  })
+  const taken = new Set(add.map(k => k.f))
+  return { ...cur, keyframes: toKeyframes([...ks.filter(k => !taken.has(k.f)), ...add], fps) }
 }
 
 /** Edge breakpoints edits added (this one or earlier ones in the session) that change nothing
- *  (on the straight line between their neighbours, or the same step value) are removed, so
- *  repeated edits don't pile them up. The user's own breakpoints are never touched. */
+ *  (on the straight line between their neighbours, the same step value, or a cut of a curved
+ *  segment that is whole again) are removed, so repeated edits don't pile them up. The user's
+ *  own breakpoints are never removed. */
 export function pruneAddedKeys(after: Track[], fps: number): Track[] {
   return after.map(t => {
     if (!hasLanes(t)) return t
     let changed = false
     const automations = t.automations.map(l => {
       if (!l.keyframes.some(k => (k as any)[EDGE])) return l
-      const keys = framesOf(l, fps)
+      let keys = framesOf(l, fps)
       const step = kindOf(l) !== 'range'
+      let any = false
+      // Rez ukrivljenega odseka, ki je spet cel (premik in nazaj): okni se združita
+      if (!step) {
+        for (let i = 1; i < keys.length - 1; i++) {
+          if (!(keys[i].kf as any)[EDGE]) continue
+          const j = joinedSeg(keys[i - 1], keys[i], keys[i + 1])
+          if (!j) continue
+          keys = [...keys.slice(0, i - 1), { f: keys[i - 1].f, kf: j }, ...keys.slice(i + 1)]
+          any = true; i--
+        }
+      }
       const keep = keys.filter((k, i) => {
         if (!(k.kf as any)[EDGE] || i === 0 || i === keys.length - 1) return true
         const p = keys[i - 1], n = keys[i + 1]
         const same = (x: Keyframe, y: Keyframe) => Math.abs(x.value - y.value) < 1e-4 && (x.option ?? '') === (y.option ?? '')
         if (step || curveOf(p.kf.ease) === 'hold') return !(same(p.kf, k.kf) && (step || curveOf(k.kf.ease) === 'hold'))
-        const straight = (kf: Keyframe) => curveOf(kf.ease) === 'linear' && !kf.bend
+        const straight = (kf: Keyframe) => curveOf(kf.ease) === 'linear' && !kf.bend && !kf.seg
         if (!straight(p.kf) || !straight(k.kf)) return true
         const v = p.kf.value + (n.kf.value - p.kf.value) * (k.f - p.f) / Math.max(1, n.f - p.f)
         return Math.abs(v - k.kf.value) > 1e-3
       })
-      if (keep.length === keys.length) return l
+      if (keep.length === keys.length && !any) return l
       changed = true
       return { ...l, keyframes: toKeyframes(keep, fps) }
     })

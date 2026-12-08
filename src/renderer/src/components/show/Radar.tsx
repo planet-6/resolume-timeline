@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef } from 'react'
 import { frameStore } from '../../frameStore'
 import { T } from '../../theme'
 import { barFrames, beatsToFrame, frameToBeats, type Tempo } from '../../grid'
-import { clipAtFrame, inSpan, sampleAt, type ShowModel } from '../../showModel'
+import { clipAtFrame, clockText, countdown, inSpan, moveAt, sampleAt, type ShowModel } from '../../showModel'
 import { MissingCues } from '../../missing'
 
 // The next bars (or seconds) of the timeline, per layer, sliding towards the playhead: clips as
@@ -22,9 +22,10 @@ interface Props {
   labels: boolean       // layer names inside the rows (no LAYER · NOW column beside it)
   fixedFrame?: number   // a preview at a fixed position (the next timeline during a break)
   title?: string        // over the preview
+  weights?: number[]    // višine vrstic po vsebini (iste kot LAYER · NOW ob njem); brez: enake
 }
 
-export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title }: Props) {
+export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title, weights }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   // Okno v taktih pri začetnem tempu (z avtomatizacijo tempa so oznake +BARS približne, črte taktov pa točne)
   const span = tempo ? bars * barFrames(tempo.bpm, fps, tempo.beatsPerBar) : secs * fps
@@ -36,8 +37,8 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
     return { label, pct: (BEHIND + (k / steps) * (1 - BEHIND)) * 100 }
   })
   const gone = useContext(MissingCues)
-  const view = useRef({ model, tempo, fps, span, labels, fixedFrame, title, gone, dirty: true })
-  view.current = { model, tempo, fps, span: span / (1 - BEHIND), labels, fixedFrame, title, gone, dirty: true }
+  const view = useRef({ model, tempo, fps, span, labels, fixedFrame, title, gone, weights, dirty: true })
+  view.current = { model, tempo, fps, span: span / (1 - BEHIND), labels, fixedFrame, title, gone, weights, dirty: true }
 
   useEffect(() => {
     const canvas = canvasRef.current!
@@ -77,7 +78,7 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
   )
 }
 
-type View = { model: ShowModel; tempo: Tempo | null; fps: number; span: number; labels: boolean; title?: string; gone: ReadonlySet<string> }
+type View = { model: ShowModel; tempo: Tempo | null; fps: number; span: number; labels: boolean; title?: string; gone: ReadonlySet<string>; weights?: number[] }
 
 function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number, v: View) {
   const { model, tempo, fps, span } = v
@@ -94,10 +95,14 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
     ctx.textAlign = 'left'
     return
   }
-  const rowH = (H - (n - 1)) / n
-  const rowY = (i: number) => i * (rowH + 1)
+  // Vrstice po teži (kot flex-grow celic LAYER · NOW: prostor brez rež 1 px razdeljen po teži)
+  const ws = v.weights && v.weights.length === n ? v.weights : model.layers.map(() => 1)
+  const wSum = ws.reduce((a, b) => a + b, 0)
+  const ys: number[] = [], hs: number[] = []
+  for (let i = 0, y = 0; i < n; i++) { const hh = (H - (n - 1)) * ws[i] / wSum; ys.push(y); hs.push(hh); y += hh + 1 }
+  const rowY = (i: number) => ys[i]
 
-  for (let i = 0; i < n; i++) { ctx.fillStyle = T.lane; ctx.fillRect(0, rowY(i), W, rowH) }
+  for (let i = 0; i < n; i++) { ctx.fillStyle = T.lane; ctx.fillRect(0, rowY(i), W, hs[i]) }
 
   // Grid: bar lines (stronger every 4 bars), or every 5 seconds
   ctx.lineWidth = 1
@@ -117,7 +122,7 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
   // Lane names are drawn after the section lines, on their own background, so a line never crosses one
   const laneLabels: { text: string; x: number; y: number; color: string }[] = []
   model.layers.forEach((layer, i) => {
-    const y0 = rowY(i)
+    const y0 = rowY(i), rowH = hs[i]
     ctx.save()
     ctx.beginPath(); ctx.rect(0, y0, W, rowH); ctx.clip()
     // Clips: a strip along the bottom of the row
@@ -149,6 +154,7 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
     if (bottom - top >= 10) {
       // Names on two lines: a second curve starting where another one does still gets its name
       const levels: number[][] = [[], []]
+      const rowLabels: { name: string; run: boolean; x: number; n: number; label: { text: string } }[] = []
       for (const lane of layer.lanes) {
         // On the lane's own span: a move is as tall as the room, whatever the parameter's range
         const yv = (val: number) => bottom - inSpan(lane, val) * (bottom - top)
@@ -181,10 +187,17 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
           // A strobe is named once, at its first step in the window
           if (run) { if (named.has(run)) return; named.add(run) }
           const lx = running ? xNow + 6 : x(m.from) + 4
+          if (!(running || ahead) || lx >= W - 60) return
+          // Isto ime na istem mestu (dve stezi "Opacity" istega layerja, F6 N16): ena oznaka "Opacity (2)",
+          // ne dve ena nad drugo, ki se bereta kot podvojena beseda
+          const same = !run && rowLabels.find(l => l.name === lane.name && !l.run && Math.abs(l.x - lx) < 70)
+          if (same) { same.n++; same.label.text = `${lane.name} (${same.n})`; return }
           const level = levels.findIndex(xs => xs.every(x0 => Math.abs(lx - x0) >= 70))
           const ly = top - 11 + level * 16
-          if ((running || ahead) && lx < W - 60 && level >= 0 && ly + 8 < bottom) {
-            laneLabels.push({ text: run ? `${lane.name} ×${run.last - run.first + 1}` : lane.name, x: lx, y: ly, color })
+          if (level >= 0 && ly + 8 < bottom) {
+            const label = { text: run ? `${lane.name} ×${run.last - run.first + 1}` : lane.name, x: lx, y: ly, color }
+            laneLabels.push(label)
+            rowLabels.push({ name: lane.name, run: !!run, x: lx, n: 1, label })
             levels[level].push(lx)
           }
         })
@@ -203,7 +216,7 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
   for (const sc of secs) { ctx.strokeStyle = sc.marker.color; ctx.lineWidth = 2; line(ctx, Math.round(x(sc.start)), 0, H) }
 
   // Lane names on their own background: no line runs through one
-  ctx.font = `700 11px ${T.fontUi}`
+  ctx.font = `700 12px ${T.fontUi}`
   for (const l of laneLabels) {
     ctx.fillStyle = T.lane; ctx.fillRect(l.x - 3, l.y - 8, ctx.measureText(l.text).width + 6, 16)
     ctx.fillStyle = l.color; ctx.fillText(l.text, l.x, l.y)
@@ -222,20 +235,36 @@ function draw(ctx: CanvasRenderingContext2D, W: number, H: number, frame: number
     ctx.fillStyle = sc.marker.color; ctx.fillText(label, lx + 4, 9)
   }
 
-  // Portrait: each layer's name and its clip on air, over everything (the playhead runs under it)
+  // Portrait: each layer's name and what it does, on a dark plate over everything (the playhead
+  // runs under it; F4b: 14 px, the clip on air or what moves in mint, else what it waits for)
+  // Za oknom radarja ura namesto taktov ("in 7:43", ne "in 234 BARS"), kot LAYER · NOW (F6, N9)
+  const when = (d: number) => d <= span * (1 - BEHIND) ? countdown(d, v.tempo, v.fps, frame) : clockText(d, v.fps)
   if (v.labels) model.layers.forEach((layer, i) => {
     const y0 = rowY(i)
     const clip = clipAtFrame(layer, frame)
-    ctx.font = `800 12px ${T.fontUi}`
-    const name = `${layer.tag} ${layer.name}`
-    const w1 = ctx.measureText(name).width
-    ctx.font = `600 12px ${T.fontUi}`
-    const w2 = clip ? ctx.measureText(`▶ ${clip.name}`).width + 10 : 0
+    const moving = layer.lanes.find(l => moveAt(l, frame))
+    const nextClip = clip ? undefined : layer.clips.find(c => c.start > frame)
+    const nextMove = clip || moving ? undefined : layer.lanes
+      .flatMap(l => l.moves.filter(m => m.from > frame).slice(0, 1).map(m => ({ l, m }))).sort((a, b) => a.m.from - b.m.from)[0]
+    const sub = clip ? { text: `▶ ${clip.name}`, color: T.live }
+      : moving ? { text: moving.name, color: T.live }
+      : nextClip && (!nextMove || nextClip.start <= nextMove.m.from) ? { text: `▶ ${nextClip.name} in ${when(nextClip.start - frame)}`, color: T.textFaint }
+      : nextMove ? { text: `${nextMove.l.name} in ${when(nextMove.m.from - frame)}`, color: T.textFaint }
+      : { text: 'nothing more in this song', color: T.textFaint }
+    ctx.font = `700 13px ${T.fontTc}`
+    const wTag = ctx.measureText(layer.tag).width
+    ctx.font = `600 14px ${T.fontUi}`
+    const wName = ctx.measureText(layer.name).width
+    ctx.font = `13px ${T.fontUi}`
+    const wSub = Math.min(ctx.measureText(sub.text).width, W - wTag - wName - 60)
     // Under the section names (they run across the top of the canvas)
-    const ly = y0 + 20
-    ctx.fillStyle = T.lane; ctx.fillRect(4, ly, w1 + w2 + 14, 20)
-    ctx.fillStyle = T.textHi; ctx.font = `800 12px ${T.fontUi}`; ctx.fillText(name, 10, ly + 10)
-    if (clip) { ctx.fillStyle = T.live; ctx.font = `600 12px ${T.fontUi}`; ctx.fillText(`▶ ${clip.name}`, 10 + w1 + 10, ly + 10) }
+    const ly = y0 + 20, x0 = 8
+    ctx.fillStyle = 'rgba(10, 9, 9, 0.92)'; ctx.fillRect(x0, ly, wTag + wName + wSub + 32, 22)
+    ctx.fillStyle = T.textFaint; ctx.font = `700 13px ${T.fontTc}`; ctx.fillText(layer.tag, x0 + 8, ly + 11)
+    ctx.fillStyle = T.textHi; ctx.font = `600 14px ${T.fontUi}`; ctx.fillText(layer.name, x0 + 16 + wTag, ly + 11)
+    ctx.save(); ctx.beginPath(); ctx.rect(x0 + 24 + wTag + wName, ly, wSub, 22); ctx.clip()
+    ctx.fillStyle = sub.color; ctx.font = `13px ${T.fontUi}`; ctx.fillText(sub.text, x0 + 24 + wTag + wName, ly + 11)
+    ctx.restore()
   })
 
   if (v.title) {

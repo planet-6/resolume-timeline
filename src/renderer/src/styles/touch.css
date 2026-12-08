@@ -9,7 +9,7 @@ html.touch {
 }
 html.touch-large {
   --target-min: 34px;
-  --headers-w: 272px;
+  --headers-w: 280px;
 }
 html.touch body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
 html.touch input, html.touch textarea { -webkit-user-select: text; user-select: text; }
@@ -32,7 +32,7 @@ html.touch-large .ctx-btn { height: 38px; }
 html.touch-large .ctx-seg-btn { height: 32px; min-width: 40px; }
 html.touch-large .ccp-swatch { width: 30px; height: 30px; }
 html.touch-large .kf-fam-btn { height: 30px; min-width: 34px; }
-html.touch-large .snap-toggle, html.touch-large .snap-grid, html.touch-large .bpm-tap { height: 32px; }
+html.touch-large .bpm-tap { height: 32px; }
 
 /* Lane headers: toggles and tools a finger can hit, resize handles you can grab */
 html.touch-large .lane-toggle { width: 30px; height: 30px; }
@@ -52,11 +52,9 @@ html.touch-large input[type="range"]::-webkit-slider-thumb { width: 22px; height
 html.touch-large input[type="checkbox"] { width: 22px; height: 22px; }
 
 /* Rundown: the card tools are always there (no hover on a touch screen) */
-html.touch .rd-controls { display: flex; }
-html.touch-large .rd-ctl { width: 30px; height: 30px; }
 /* …so the name stops before them */
-html.touch .rd-name { margin-right: 46px; }
-html.touch-large .rd-name { margin-right: 66px; }
+/* SETUP kartice (F2a): ✎ je vedno viden */
+html.touch .card-edit { display: inline-flex; }
 
 /* Clip browser: the picked clips and the button that places them */
 html.touch-large .browser-clip-row { min-height: 48px; }
@@ -91,15 +89,10 @@ html.touch-large .ctx-row { height: auto; min-height: 38px; padding-top: 2px; pa
    instead of pushing CLIPS / SNAP off screen */
 html.touch .transport-bar { overflow-x: auto; scrollbar-width: none; }
 html.touch .transport-bar > * { flex-shrink: 0; }
-html.touch-large .tc-block { min-width: 0; padding: 0 10px; }
-/* The section chip needs the room the frame rate badge took (the timeline's settings show it) */
-html.touch-large .tc-badges .fps-badge { display: none; }
-html.touch-large .tc-badges .chip.section { max-width: 84px; }
-html.touch-large .tc-display { font-size: calc(var(--fs-tc) * 0.82); }
-html.touch-large .remain { min-width: 124px; }
-html.touch-large .remain-value { font-size: var(--fs-cue-live); }
-html.touch-large .bpm-block { min-width: 110px; }
-html.touch-large .tbtn.arena-rec { width: 96px; }
+html.touch-large .tr-clock { min-width: 0; padding-left: 10px; padding-right: 10px; }
+html.touch-large .tr-tc { font-size: 26px; }
+html.touch-large .tr-remain { flex-basis: 140px; }
+html.touch-large .tr-bpm { flex-basis: 124px; }
 
 /* Narrow tablets (portrait iPad): a denser toolbar */
 @media (max-width: 900px) {

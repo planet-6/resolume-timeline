@@ -8,7 +8,9 @@ import { listParams, sameRef, formatValue, normalize, type ParamInfo } from '../
 // Rendered through a portal: the lane headers sit inside a transformed container, which would
 // otherwise turn position: fixed into "fixed to that container".
 
-export type PickBinding = 'layer' | { cueId: string }
+// 'layer' = fiksna steza layerja, 'follow' = steza layerja, ki sledi clipom (⛓, F3b), 'group' =
+// parameter skupine, ki ji layer pripada (doda se na vrstico skupine), { cueId } = parameter clipa
+export type PickBinding = 'layer' | 'follow' | 'group' | { cueId: string }
 
 export interface PickerClip { cueId: string; clipId: number; name: string; json: any | null }
 
@@ -18,6 +20,11 @@ interface Props {
   layerJson: any | null
   clips: PickerClip[]
   automated: ParamRef[]
+  // F3b: skupina layerja (njeni parametri v istem izbirniku, značka GROUP)
+  groupJson?: any | null
+  groupName?: string
+  groupAutomated?: ParamRef[]
+  layerName?: string
   mode: 'add' | 'retarget'
   title?: string
   onPick: (info: ParamInfo, binding: PickBinding) => void
@@ -26,16 +33,23 @@ interface Props {
 
 export const KIND_GLYPH: Record<LaneKind, string> = { range: '∿', choice: '▤', boolean: '⏻' }
 
-const W = 340
+const W = 400
 const MAX_H = 480
 const FIXED_ORDER = ['Layer', 'Transform']
 const LATE_ORDER = ['Audio', 'Dashboard', 'Transition']
 
 interface Row { info: ParamInfo; binding: PickBinding; label: string; hay: string; auto: boolean; key: string }
-interface Group { key: string; title: string; rows: Row[]; clip: boolean }
+interface Group { key: string; title: string; rows: Row[]; clip: boolean; owner: 'LAYER' | 'CLIP' | 'GROUP' }
+const OWNER_C = { LAYER: 'var(--scope-layer)', CLIP: 'var(--scope-clip)', GROUP: 'var(--scope-group)' } as const
+// Nova steza parametra layerja: fiksna na časovnici ali ⛓ sledi clipom (zapomni se v seji)
+let followDefault = false
 
-export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, onPick, onClose, scope = 'layer' }: Props) {
+export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, onPick, onClose, scope = 'layer', groupJson, groupName, groupAutomated, layerName }: Props) {
   const [query, setQuery] = useState('')
+  const [onlyAuto, setOnlyAuto] = useState(false)
+  const [follow, setFollowState] = useState(followDefault)
+  const setFollow = (v: boolean) => { followDefault = v; setFollowState(v) }
+  const canFollow = scope === 'layer' && mode === 'add' && clips.length > 0
   // Clip groups start closed (a layer can carry many clips); layer groups start open
   const [toggled, setToggled] = useState<Set<string>>(new Set())
   const [hi, setHi] = useState(0)
@@ -62,8 +76,9 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
       if (l >= 0) return 1000 + l
       return 10 + names.indexOf(g)
     }
+    const owner = scope === 'group' ? 'GROUP' as const : 'LAYER' as const
     const out: Group[] = names.sort((a, b) => rank(a) - rank(b))
-      .map(g => ({ key: `L:${g}`, title: g, rows: byGroup.get(g)!, clip: false }))
+      .map(g => ({ key: `L:${g}`, title: g, rows: byGroup.get(g)!, clip: false, owner }))
 
     for (const c of clips) {
       if (!c.json) continue
@@ -72,15 +87,25 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
         info, binding: { cueId: c.cueId }, label: info.ref.label, key: `C:${c.cueId}:${info.id}`,
         hay: `${gTitle} ${info.group} ${info.name}`.toLowerCase(), auto: isAuto(info.ref),
       }))
-      if (rows.length) out.push({ key: `C:${c.cueId}`, title: gTitle, rows, clip: true })
+      if (rows.length) out.push({ key: `C:${c.cueId}`, title: gTitle, rows, clip: true, owner: 'CLIP' })
+    }
+    // Skupina layerja: njeni parametri gredo na vrstico skupine
+    if (groupJson && mode === 'add') {
+      const isG = (ref: ParamRef) => (groupAutomated ?? []).some(a => sameRef(a, ref))
+      const byG = new Map<string, Row[]>()
+      for (const info of listParams(groupJson, 'group')) {
+        const row: Row = { info, binding: 'group', label: info.name, key: `G:${info.id}`, hay: `group ${groupName ?? ''} ${info.group} ${info.name}`.toLowerCase(), auto: isG(info.ref) }
+        byG.set(info.group, [...(byG.get(info.group) ?? []), row])
+      }
+      for (const [g, rows] of byG) out.push({ key: `G:${g}`, title: `${groupName ?? 'Group'} · ${g}`, rows, clip: true, owner: 'GROUP' })
     }
     return out
-  }, [layerJson, clips, automated, scope])
+  }, [layerJson, clips, automated, scope, groupJson, groupName, groupAutomated, mode])
 
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
   const searching = tokens.length > 0
   const visible = groups
-    .map(g => ({ ...g, rows: searching ? g.rows.filter(r => tokens.every(t => r.hay.includes(t))) : g.rows }))
+    .map(g => ({ ...g, rows: g.rows.filter(r => (!onlyAuto || r.auto) && (!searching || tokens.every(t => r.hay.includes(t)))) }))
     .filter(g => g.rows.length > 0)
   const isOpen = (g: Group) => searching || (g.clip ? toggled.has(g.key) : !toggled.has(g.key))
   const flat = visible.flatMap(g => (isOpen(g) ? g.rows : []))
@@ -115,7 +140,7 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
     setPos({ left, top })
   }, [anchor, visible.length, flat.length])
 
-  const pick = (r: Row) => { onPick(r.info, r.binding); onClose() }
+  const pick = (r: Row) => { onPick(r.info, r.binding === 'layer' && canFollow && follow ? 'follow' : r.binding); onClose() }
 
   const onKey = (e: React.KeyboardEvent) => {
     e.stopPropagation()
@@ -142,13 +167,19 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
         <span className="pp-title">{title ?? (mode === 'add' ? 'Add automation' : 'Retarget lane')}</span>
         <button className="pp-close" title="Close (Esc)" aria-label="Close" onMouseDown={e => e.preventDefault()} onClick={onClose}>✕</button>
       </div>
-      <input
-        className="pp-search" autoFocus placeholder="Search parameters… (e.g. blur x)"
-        value={query} onChange={e => setQuery(e.target.value)} spellCheck={false}
-      />
+      <div className="pp-searchrow">
+        <input
+          className="pp-search" autoFocus placeholder="Search parameters… (e.g. blur x)"
+          value={query} onChange={e => setQuery(e.target.value)} spellCheck={false}
+        />
+        <span className="pp-seg">
+          <button className={onlyAuto ? '' : 'on'} onMouseDown={e => e.preventDefault()} onClick={() => setOnlyAuto(false)}>All</button>
+          <button className={onlyAuto ? 'on' : ''} onMouseDown={e => e.preventDefault()} onClick={() => setOnlyAuto(true)}>Automated</button>
+        </span>
+      </div>
       <div className="pp-list" ref={listRef}>
         {!layerJson ? (
-          <div className="pp-empty">Resolume not connected — parameters cannot be read</div>
+          <div className="pp-empty">Resolume not connected: parameters cannot be read</div>
         ) : visible.length === 0 ? (
           <div className="pp-empty">{searching ? 'No matches' : 'This layer has no parameters to automate'}</div>
         ) : visible.map(g => {
@@ -157,7 +188,8 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
             <div key={g.key}>
               <div className={`pp-group ${g.clip ? 'scope-clip' : 'scope-layer'}`} onMouseDown={e => e.preventDefault()} onClick={() => !searching && toggle(g.key)}>
                 <span className="pp-arrow">{open ? '▾' : '▸'}</span>
-                <span className="pp-group-name">{g.title}</span>
+                <span className="ah-badge pp-owner" style={{ ['--own' as any]: OWNER_C[g.owner] }}>{g.owner}</span>
+                <span className="pp-group-name">{g.owner === 'LAYER' && layerName && g.title === 'Layer' ? `${layerName}` : g.title}</span>
                 <span className="pp-group-count">{g.rows.length}</span>
               </div>
               {open && g.rows.map(r => {
@@ -168,7 +200,7 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
                   <div
                     key={r.key}
                     className={`pp-row ${my === hi ? 'hi' : ''}`}
-                    title={`${r.info.ref.label}${r.auto ? '\n● already automated' + (mode === 'add' ? ' — picking it focuses the existing lane' : '') : ''}`}
+                    title={`${r.info.ref.label}${r.auto ? '\n● already automated' + (mode === 'add' ? ': picking it focuses the existing lane' : '') : ''}`}
                     onMouseDown={e => e.preventDefault()}
                     onMouseEnter={() => setHi(my)}
                     onClick={() => pick(r)}
@@ -176,7 +208,7 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
                     <span className="pp-glyph">{KIND_GLYPH[r.info.kind]}</span>
                     <span className="pp-name">{r.label}</span>
                     <span className="pp-val mono">{val}</span>
-                    <span className={`pp-dot ${r.auto ? 'on' : ''}`}>{r.auto ? '●' : ''}</span>
+                    <span className={`pp-dot ${r.auto ? 'on' : ''}`} style={r.auto ? { color: OWNER_C[g.owner] } : undefined}>{r.auto ? '◆' : ''}</span>
                   </div>
                 )
               })}
@@ -184,6 +216,15 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
           )
         })}
       </div>
+      {canFollow && (
+        <div className="pp-foot" title="A new lane for a layer parameter: fixed on the timeline, or ⛓ following this layer's clips (its keys move, copy and delete with them)">
+          <span className="pp-foot-label">New layer lane</span>
+          <span className="pp-seg">
+            <button className={follow ? '' : 'on'} onMouseDown={e => e.preventDefault()} onClick={() => setFollow(false)}>Fixed on timeline</button>
+            <button className={follow ? 'on' : ''} onMouseDown={e => e.preventDefault()} onClick={() => setFollow(true)}>⛓ Follows clips</button>
+          </span>
+        </div>
+      )}
     </div>,
     document.body,
   )
