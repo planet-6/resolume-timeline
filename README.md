@@ -13,6 +13,45 @@ smooth as they draw. A tablet on a USB cable (or on the network) follows and run
 
 *The screenshots show a demo showfile (five songs, three breaks) against a stand-in for Arena.*
 
+## Get the app
+
+There is no signed download: you build the app on your own Mac in one step. An app built on your
+Mac opens without the Gatekeeper warning that a downloaded, unsigned app would get.
+
+**You need** macOS 13 (Ventura) or newer and about 3 GB of free disk space, plus:
+
+- the Xcode Command Line Tools (Swift compiler, codesign): `xcode-select --install`
+- Node.js 22.12 or newer: the LTS installer from [nodejs.org](https://nodejs.org), or `brew install node`
+
+The build script checks all of this and says what is missing.
+
+**Build and install:**
+
+1. Download the source: `git clone https://github.com/planet-6/resolume-timeline.git`, or on GitHub
+   *Code › Download ZIP* and unzip it.
+2. Double-click **`Build Resolume Timeline.command`** in that folder. A Terminal window shows the
+   build (about 2 to 5 minutes, the first time longer: npm downloads the packages and Electron).
+   - The first time macOS may refuse to open the file, because it came from the internet. Click
+     *Done*, open System Settings › Privacy & Security, scroll down, click **Open Anyway** next to
+     the file's name and confirm. (On macOS 14 and older, right-click › **Open** › Open also works.)
+   - No warning at all: run it in Terminal from the folder instead: `bash scripts/build-app.sh`
+3. The app is copied to `/Applications` (or `~/Applications` if `/Applications` is not writable).
+   Start it from there, with Spotlight, or with `open -a "Resolume Timeline"`.
+
+`scripts/build-app.sh --help` lists the options (another install folder, build only, replace
+without asking).
+
+**Microphone (LTC input):** the first time the app opens an audio input for LTC, macOS asks
+*"Resolume Timeline" would like to access the microphone*. Click **Allow**. If you clicked Don't
+Allow, or LTC stays silent: System Settings › Privacy & Security › Microphone, turn on
+Resolume Timeline and restart the app. After an update macOS may ask again; if the switch is on but
+LTC is still silent, reset it with `tccutil reset Microphone com.gregorkunc.resolume-timeline` and
+restart the app.
+
+**Update:** in the source folder run `git pull` (or download a new ZIP), then double-click
+`Build Resolume Timeline.command` again. It asks before it replaces the installed app and moves the
+old one to the Trash. Your showfiles and session are not touched.
+
 ## Views
 
 ### Editor (SETUP)
@@ -150,8 +189,9 @@ input channel of an audio interface.
 ## Build
 
 Requirements:
-- macOS on Apple silicon
-- Node.js 20 or newer
+- macOS 13 or newer, Apple silicon (an Intel Mac should build too, untested)
+- Node.js 22.12 or newer (`.nvmrc`: `nvm install` picks the tested version)
+- Xcode Command Line Tools (`xcode-select --install`) for the Swift LTC helper
 - Resolume Arena 7 on the same Mac
 - For a tablet on USB: Android platform tools (`brew install android-platform-tools`)
 
@@ -161,6 +201,7 @@ npm run dist        # → dist/mac-arm64/Resolume Timeline.app (and a .dmg / .zi
 ```
 
 The app is signed ad hoc. On another Mac, open it the first time with right-click › Open.
+`scripts/build-app.sh` (see [Get the app](#get-the-app)) builds only the `.app` for this Mac and installs it.
 
 Development:
 

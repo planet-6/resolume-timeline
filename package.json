@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Standalone timeline/cue sequencer for Resolume Arena",
   "main": "out/main/index.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
