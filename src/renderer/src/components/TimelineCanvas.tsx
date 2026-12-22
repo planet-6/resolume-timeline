@@ -8,7 +8,7 @@ import { BASIC_CURVES, FAMILY_CURVES, curveLabel, curveOf, frameKeyframes, lower
 import {
   type Material, type Row, type TimeSel, type EditCtx, type KeyMove,
   extractTime, deleteTime, extractCues, deleteCues, pasteMaterial, splitAt, moveKeys, keysIn, isEmptyMaterial, pruneAddedKeys,
-  snapValue, optionAt, crossfadePartners, crossfadeFade, trimStart,
+  snapValue, optionAt, crossfadePartners, crossfadeFade, trimStart, resizeCue,
 } from '../material'
 import type { CurveName, FrameKeyframe } from '../../../shared/automation'
 import type { WaveformInfo } from '../audio-engine'
@@ -16,7 +16,7 @@ import type { DragClipData } from '../App'
 import type { LaneStatus, LaneStatusMap } from '../laneStatus'
 import { formatValue, type ParamInfo } from '../../../shared/paramTree'
 import { TOUCH, LONG_PRESS_MS, DOUBLE_TAP_MS, DOUBLE_TAP_PX } from '../touch'
-import { continuesFrom, mediaStartOf, trimModeFields } from '../../../shared/cues'
+import { continuesFrom, mediaStartOf, trimModeFields, cutBefore, XFADE_MAX_S } from '../../../shared/cues'
 import { displayOrder, displayPositions } from '../trackOrder'
 import { cleanClipName } from '../clipName'
 import { markerCode } from '../showModel'
@@ -27,6 +27,7 @@ import { deckOfCue, type DeckInfo } from '../decks'
 import { RULER_H, ADD_MARKER_EVENT, audioLaneH, TEMPO_LANE_H, DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_AUTO_H, PPF_MIN, PPF_MAX, EMPTY_AUTO_ROW_H, hasEmptyAutoRow } from '../layout'
 import type { TempoPoint } from '../../../shared/show'
 import { laneLeaders } from '../laneMerge'
+import { clipSpans, ghostLens, dragResult, copySpans } from '../dragPreview'
 import { followsClips, followsCue } from '../../../shared/clipLanes'
 import { infoStore } from '../infoStore'
 import { TEMPO_BPM_MAX, TEMPO_BPM_MIN, copyTempo, pasteTempo, type TempoClip } from '../../../shared/tempo'
@@ -124,11 +125,12 @@ function realToNorm(text: string, r: LaneRange): number | null {
 // A lane's keyframes as drawn (frame, normalized value, curve), sorted by time then index.
 // Cached per keyframes array (never changed in place): parsing every time on every frame is
 // what made long, dense lanes slow.
-interface LaneKey { ki: number; kf: Keyframe; f: number; v: number; c: CurveName; dragging: boolean; primary: boolean }
+// o: vrstni red vlečene točke na sličici druge točke (par): z leve je pred njo (-1), z desne za njo (1)
+interface LaneKey { ki: number; kf: Keyframe; f: number; v: number; c: CurveName; dragging: boolean; primary: boolean; o?: number }
 interface LaneKeys { keys: LaneKey[]; fks: FrameKeyframe[] }
 const laneKeyCache = new WeakMap<Keyframe[], { fps: number; kind: LaneKind; optsKey: string; lk: LaneKeys }>()
 function sortLaneKeys(keys: LaneKey[]): LaneKeys {
-  keys.sort((a, b) => a.f - b.f || a.ki - b.ki)
+  keys.sort((a, b) => a.f - b.f || (a.o ?? 0) - (b.o ?? 0) || a.ki - b.ki)
   return { keys, fks: keys.map(k => ({ frame: k.f, value: k.v, curve: k.c, ...(k.kf.bend && k.c !== 'hold' ? { bend: k.kf.bend } : {}),
     ...(k.kf.seg && k.c !== 'hold' ? { seg: k.kf.seg } : {}) })) }
 }
@@ -467,7 +469,7 @@ interface Props {
   onSelectCue: (trackIdx: number, cueIdx: number) => void
   // F2e: klik na stezo jo izbere (panel parametrov označi njeno vrstico); klik na prazno platno,
   // ravnilo ali Esc odznači (dok pokaže splošni Inspector)
-  onSelectLane?: (trackIdx: number, autoId: string) => void
+  onSelectLane?: (trackIdx: number, autoId: string, atFrame?: number) => void   // atFrame: kliknjen kos
   onClearSelection?: () => void
   selectedLaneId?: string | null
   onDropClip: (trackIdx: number, frame: number, clips: DragClipData[]) => void   // several: one after another
@@ -483,7 +485,8 @@ interface Props {
   onEditTracks: (edit: (tracks: Track[]) => Track[]) => void
   historyTick: number   // changes on undo / redo: the selection may point at what is gone
   // option: choice lanes, the option name of the snapped value
-  onAddKeyframe: (trackIdx: number, autoIdx: number, frame: number, value: number, option?: string) => void
+  // pair: na sličici z eno točko nova postane druga točka para (skok), ne zamenja je
+  onAddKeyframe: (trackIdx: number, autoIdx: number, frame: number, value: number, option?: string, pair?: boolean) => void
   // updates may carry time, value, ease (Curve) and option (choice lanes)
   onUpdateKeyframe: (trackIdx: number, autoIdx: number, kfIdx: number, updates: Partial<Keyframe>) => void
   onDeleteKeyframe: (trackIdx: number, autoIdx: number, kfIdx: number) => void
@@ -553,8 +556,12 @@ function TimelineCanvasImpl({
   const [kfFamOpen, setKfFamOpen] = useState(false)
   // The keyframe menu's curves as it opened (Cancel puts them back)
   const kfMenuOrig = useRef<{ menu: unknown; keys: { h: KfHit; ease: Keyframe['ease'] }[] } | null>(null)
-  const closeMenus = useCallback(() => { setContextMenu(null); setClipColorPicker(null); setRulerMenu(null); setMarkerMenu(null) }, [])
-  useDismiss(!!(contextMenu || clipColorPicker || rulerMenu || markerMenu), menusRef, closeMenus)
+  // Desni klik na stezo (21. 12., kot "Set value" v Ableton Live): vrednost vpišeš na roko. Steza
+  // tempa: točka tempoIdx ali nova točka na sličici f; steza avtomatizacije: nov key na sličici f
+  const [valueMenu, setValueMenu] = useState<{ x: number; y: number; f: number; tempoIdx?: number; lane?: { trackIdx: number; autoIdx: number } } | null>(null)
+  const [valueText, setValueText] = useState('')
+  const closeMenus = useCallback(() => { setContextMenu(null); setClipColorPicker(null); setRulerMenu(null); setMarkerMenu(null); setValueMenu(null) }, [])
+  useDismiss(!!(contextMenu || clipColorPicker || rulerMenu || markerMenu || valueMenu), menusRef, closeMenus)
   const markerDragRef = useRef<{ id: string; moved: boolean } | null>(null)
   const [fadeSeconds, setFadeSeconds] = useState(1)   // clip menu fade length, kept for the session
   const [hoverKf, setHoverKf] = useState<KfHit | null>(null)
@@ -659,18 +666,26 @@ function TimelineCanvasImpl({
 
   const frameToX = (f: number) => (f - scrollFrame) * pxPerFrame
 
-  /** A layer's clip spans as a drag in progress shows them (moved starts, a dragged edge: the
-   *  left edge changes start and length, its end stays). The timeline and the overlay (playing
-   *  clip outline) both draw from this, so they agree while dragging. */
   /** Vidni konec clipa (naslednji clip na stezi ga lahko odreže). */
   const shownEnd = (lt: LayerTrack, ci: number) => { const sp = clipSpans(lt, fps, null, null)[ci]; return sp.sf + sp.shownF }
+  /** A layer's clip spans as a drag in progress shows them (moved starts, a dragged edge: the
+   *  left edge changes start and length, its end stays). The overlay (playing clip outline), the
+   *  lane boxes and, without a drop preview (dragResult: too big a selection), the clip row draw
+   *  from this; with one, the clip row draws the drop's result (dragPreview.ts).
+   *  lens: lengths of the moved clips as the drop takes them; a moved clip missing there is not
+   *  pasted and not drawn. */
   const dragSpans = (lt: LayerTrack, trackIdx: number) => {
     const gc = ghostClipRef.current
-    const ghostMove = gc && !gc.copy
-      ? new Map(gc.items.filter(g => g.trackIdx === trackIdx).map(g => [g.cueIdx, g.frame])) : null
-    const ghostDur = ghostDurRef.current?.trackIdx === trackIdx ? ghostDurRef.current : null
-    const starts = ghostDur?.sf != null ? new Map([...(ghostMove ?? []), [ghostDur.cueIdx, ghostDur.sf]]) : ghostMove
-    return { spans: clipSpans(lt, fps, starts, ghostDur), ghostMove }
+    // Indeks, ki ga na layerju ni več (⌘Z ali posodobitev seje sredi vlečenja): izpuščen do naslednjega
+    // premika miške, ki indekse zgradi znova iz id-jev (pregled 22. 12.)
+    const mine = gc && !gc.copy ? gc.items.filter(g => g.trackIdx === trackIdx && lt.clips[g.cueIdx]) : []
+    // Na starem mestu (premik za 0) se nič ne premika: layer, kot je
+    const still = mine.every(g => g.frame === smpteToFrames(lt.clips[g.cueIdx].time, fps))
+    const ghostMove = mine.length && !still ? new Map(mine.map(g => [g.cueIdx, g.frame])) : null
+    const gdr = ghostDurRef.current
+    const ghostDur = gdr?.trackIdx === trackIdx && lt.clips[gdr.cueIdx] ? gdr : null
+    const lens = ghostMove?.size ? ghostLens(lt, [...ghostMove.keys()], fps) : null
+    return { spans: clipSpans(lt, fps, ghostMove, ghostDur, lens), ghostMove, lens }
   }
   const xToFrame = (x: number) => Math.max(0, Math.round(x / pxPerFrame + scrollFrame))
 
@@ -701,12 +716,15 @@ function TimelineCanvasImpl({
     setRulerMenu(null); setMarkerMenu({ x, y, id })
   }
 
-  /** Where a dragged clip edge / dropped clip / new key lands. Snap on: the nearest grid line, or a
-   *  marker / the playhead within SNAP_PX when that is nearer. Clip drags (`clips`) also stick to
-   *  the start and end of every other clip within SNAP_PX, with snap on or off, so clips go one
-   *  after another without a gap; a dragged block `len` frames long sticks with its end too.
+  /** Where a dragged clip edge / dropped clip / new key / the playhead lands. Like DaVinci Resolve:
+   *  magnetic targets within SNAP_PX win first (the nearest one), the grid only beyond them.
+   *  Targets with snap on: markers and the playhead (not for the playhead itself: `noPlayhead`).
+   *  Clip drags (`clips`) also stick to the start and end of every other clip, with snap on or
+   *  off, so clips go one after another without a gap; a dragged block `len` frames long sticks
+   *  with its end too. Before, the grid line was taken first and a target only when nearer than
+   *  it: with a fine grid (Frame) clips practically never stuck together with snap on.
    *  Free (⌘): the whole frame under the cursor. guide = the frame to draw the snap line at. */
-  const snapDrag = (rawF: number, free: boolean, clips?: { skip?: Set<string>; len?: number }): { f: number; guide: number | null } => {
+  const snapDrag = (rawF: number, free: boolean, clips?: { skip?: Set<string>; len?: number }, noPlayhead = false): { f: number; guide: number | null } => {
     if (free) return { f: Math.max(0, Math.round(rawF)), guide: null }
     const near = SNAP_PX / pxPerFrame
     let best: number | null = null, bestD = Infinity, guide: number | null = null
@@ -715,16 +733,22 @@ function TimelineCanvasImpl({
       if (d <= near && d < bestD) { best = f; bestD = d; guide = line }
     }
     if (gridSnap) {
-      best = snapToGrid(rawF, gridSnap.stepF, gridSnap.tempo); bestD = Math.abs(best - rawF); guide = best
-      for (const c of [...markers.map(m => smpteToFrames(m.time, fps)), Math.round(frameStore.get())]) consider(c, c)
+      for (const m of markers) { const c = smpteToFrames(m.time, fps); consider(c, c) }
+      if (!noPlayhead) { const c = Math.round(frameStore.get()); consider(c, c) }
     }
     if (clips) for (const e of clipEdges(clips.skip)) {
       consider(e, e)
       if (clips.len) consider(e - clips.len, e)
     }
-    if (best === null) return { f: Math.max(0, Math.round(rawF)), guide: null }
-    return { f: Math.max(0, best), guide }
+    if (best !== null) return { f: Math.max(0, best), guide }
+    if (gridSnap) { const g = Math.max(0, snapToGrid(rawF, gridSnap.stepF, gridSnap.tempo)); return { f: g, guide: g } }
+    return { f: Math.max(0, Math.round(rawF)), guide: null }
   }
+
+  /** Playhead from the ruler: with snap on it lands on clip edges, markers and the grid like a drag
+   *  (⌘ = free), never on itself; snap off = the frame under the cursor. */
+  const seekFrameAt = (x: number, free: boolean) =>
+    gridSnap && !free ? snapDrag(x / pxPerFrame + scrollFrame, false, {}, true).f : xToFrame(x)
 
   /** Start and end frames of the clips on every layer (the ones in `skip` are being dragged). */
   const clipEdges = (skip?: Set<string>): number[] => {
@@ -792,6 +816,8 @@ function TimelineCanvasImpl({
       return {
         ki, kf, f: d ? d.f : smpteToFrames(kf.time, fps), v: d ? d.v : kfValue(kind, kf, opts), c: curve(kf),
         dragging: !!d, primary: !!d && d === kd!.primary,
+        // Kot moveKeys: vlečena točka z leve je na sličici druge točke prva, z desne druga
+        ...(d && d.f !== d.f0 ? { o: d.f > d.f0 ? -1 : 1 } : {}),
       }
     }))
   }
@@ -853,7 +879,8 @@ function TimelineCanvasImpl({
 
       // Kosi, ki jim steza sledi (zaslonski x, po vrsti); med vlečenjem clipa na novem mestu
       const follows = !vt.group && followsClips(auto)
-      const boxes: { x0: number; x1: number; f0: number; f1: number }[] = []
+      // sel = kos je izbran clip (21. 12.: izbran clip pokaže, kaj na tej stezi pripada njemu)
+      const boxes: { x0: number; x1: number; f0: number; f1: number; sel: boolean }[] = []
       if (follows) {
         const { spans } = dragSpans(vt, trackIdx)
         for (const ci of partCues(vt.clips, auto)) {
@@ -862,11 +889,14 @@ function TimelineCanvasImpl({
           const f1 = sp.sf + Math.max(1, sp.shownF)
           const x0 = frameToX(sp.sf), x1 = frameToX(f1)
           if (x1 < -8 || x0 > W + 8) continue
-          boxes.push({ x0, x1, f0: sp.sf, f1 })
+          boxes.push({ x0, x1, f0: sp.sf, f1, sel: clipSel.includes(vt.clips[ci].id) })
         }
         boxes.sort((a, b) => a.x0 - b.x0)
       }
       const inPart = (f: number) => boxes.some(b => f >= b.f0 && f <= b.f1)
+      // Izbran je kos te steze: drugi kosi in njihove točke so zatemnjeni (samo v pogledu stez)
+      const selPart = !o.aMode && boxes.some(b => b.sel)
+      const inSelPart = (f: number) => boxes.some(b => b.sel && f >= b.f0 && f <= b.f1)
 
       ctx.save()
       ctx.beginPath(); ctx.rect(0, ly, W, lh); ctx.clip()
@@ -898,8 +928,17 @@ function TimelineCanvasImpl({
         for (const b of boxes) {
           const bx0 = Math.round(Math.max(b.x0, -4)) + 1.5, bx1 = Math.round(Math.min(b.x1, W + 4)) - 1.5
           if (bx1 - bx0 < 1) continue
+          if (b.sel) continue   // izbran kos spodaj, nad drugimi
           ctx.fillRect(bx0, ly + 2.5, bx1 - bx0, lh - 5)
           ctx.strokeRect(bx0, ly + 2.5, bx1 - bx0, lh - 5)
+        }
+        // Izbran clip: njegov kos rumeno obrobljen, rahlo osvetljen
+        for (const b of boxes) {
+          if (!b.sel) continue
+          const bx0 = Math.round(Math.max(b.x0, -4)) + 1.5, bx1 = Math.round(Math.min(b.x1, W + 4)) - 1.5
+          if (bx1 - bx0 < 1) continue
+          ctx.fillStyle = rgba(T.select, 0.07); ctx.fillRect(bx0, ly + 2.5, bx1 - bx0, lh - 5)
+          ctx.strokeStyle = T.select; ctx.lineWidth = 1.5; ctx.strokeRect(bx0, ly + 2.5, bx1 - bx0, lh - 5)
         }
         ctx.fillStyle = T.textDim
         for (let i = 0; i < boxes.length - 1; i++) {
@@ -921,7 +960,21 @@ function TimelineCanvasImpl({
       if (sorted.length) {
         // Krivulja: zadržki kot stopnice, zaobljeni odseki vzorčeni na 2 px; ena pot za vse poteze
         const line = new Path2D()
-        line.moveTo(sorted[0].x, sorted[0].y)
+        const first = all[0], lastK = all[all.length - 1]
+        const fx = frameToX(first.f), fy = toY(first.v), lx2 = frameToX(lastK.f), lyv = toY(lastK.v)
+        // Zadržana vrednost pred prvo in za zadnjo točko. Steza 'release' tam ne pošilja nič:
+        // tanka črta (pri vezani stezi samo do prvega / od zadnjega kosa). Steza 'hold' tam
+        // pošilja: vrednost je del krivulje v polnem slogu lastnika (parameter clipa samo v
+        // škatlah svojih kosov, parameter layerja čez ves timeline)
+        const holds = auto.outside === 'hold'
+        const boxed = follows && boxes.length > 0 && !o.aMode && !(holds && owner !== 'clip')
+        const hs = boxed ? boxes[0].x0 : 0
+        const he = boxed ? boxes[boxes.length - 1].x1 : W
+        const pre = holds && lo === 0 && fx > hs, post = holds && hi === all.length && lx2 < he
+        const lineX0 = pre ? Math.max(hs, -4) : sorted[0].x
+        const lineX1 = post ? Math.min(he, W + 4) : sorted[sorted.length - 1].x
+        line.moveTo(lineX0, sorted[0].y)
+        if (pre) line.lineTo(sorted[0].x, sorted[0].y)
         for (let i = 0; i < sorted.length - 1; i++) {
           const a = sorted[i], b = sorted[i + 1]
           if (a.c === 'hold') { line.lineTo(b.x, a.y); line.lineTo(b.x, b.y); continue }
@@ -935,20 +988,17 @@ function TimelineCanvasImpl({
           }
           line.lineTo(b.x, b.y)
         }
-        const first = all[0], lastK = all[all.length - 1]
-        const fx = frameToX(first.f), fy = toY(first.v), lx2 = frameToX(lastK.f), lyv = toY(lastK.v)
+        if (post) line.lineTo(lineX1, sorted[sorted.length - 1].y)
         let area: Path2D | null = null
         if (kind === 'range' && st.fill > 0) {
           area = new Path2D(line)
-          area.lineTo(sorted[sorted.length - 1].x, toY(0)); area.lineTo(sorted[0].x, toY(0)); area.closePath()
+          area.lineTo(lineX1, toY(0)); area.lineTo(lineX0, toY(0)); area.closePath()
         }
-        // Zadržana vrednost pred prvo in za zadnjo točko: tanka črta (pri vezani stezi samo do
-        // prvega / od zadnjega kosa)
-        const hs = follows && boxes.length && !o.aMode ? boxes[0].x0 : 0
-        const he = follows && boxes.length && !o.aMode ? boxes[boxes.length - 1].x1 : W
         const hold = new Path2D()
-        if (fx > hs) { hold.moveTo(Math.max(hs, -2), Math.round(fy) + 0.5); hold.lineTo(fx, Math.round(fy) + 0.5) }
-        if (lx2 < he) { hold.moveTo(lx2, Math.round(lyv) + 0.5); hold.lineTo(Math.min(he, W + 2), Math.round(lyv) + 0.5) }
+        if (!holds) {
+          if (fx > hs) { hold.moveTo(Math.max(hs, -2), Math.round(fy) + 0.5); hold.lineTo(fx, Math.round(fy) + 0.5) }
+          if (lx2 < he) { hold.moveTo(lx2, Math.round(lyv) + 0.5); hold.lineTo(Math.min(he, W + 2), Math.round(lyv) + 0.5) }
+        }
 
         const paint = (alpha: number) => {
           ctx.globalAlpha = alpha
@@ -959,6 +1009,9 @@ function TimelineCanvasImpl({
               const a = sorted[i], b = sorted[i + 1]
               if (a.v >= 0.5 && b.x > a.x) ctx.fillRect(a.x, toY(1), b.x - a.x, toY(0) - toY(1))
             }
+            // 'hold': zadržano stanje On pred prvo / za zadnjo točko
+            if (pre && first.v >= 0.5) ctx.fillRect(lineX0, toY(1), fx - lineX0, toY(0) - toY(1))
+            if (post && lastK.v >= 0.5) ctx.fillRect(lx2, toY(1), lineX1 - lx2, toY(0) - toY(1))
           }
           ctx.setLineDash([])
           ctx.strokeStyle = rgba(c, 0.4); ctx.lineWidth = 1; ctx.stroke(hold)
@@ -972,9 +1025,11 @@ function TimelineCanvasImpl({
         if (!follows) paint(1)
         else {
           // Znotraj kosov polno; ⛓ parameter layerja med kosi s 45 %, parameter clipa med kosi nič
-          const inside = new Path2D()
-          for (const b of boxes) inside.rect(b.x0, ly, b.x1 - b.x0, lh)
+          // Z izbranim kosom: ta poln, drugi kosi s 50 %
+          const inside = new Path2D(), others = new Path2D()
+          for (const b of boxes) (selPart && !b.sel ? others : inside).rect(b.x0, ly, b.x1 - b.x0, lh)
           ctx.save(); ctx.clip(inside); paint(1); ctx.restore()
+          if (selPart) { ctx.save(); ctx.clip(others); paint(0.5); ctx.restore() }
           if (owner !== 'clip') {
             const outside = new Path2D()
             outside.rect(-10, ly, W + 20, lh)
@@ -1043,6 +1098,9 @@ function TimelineCanvasImpl({
         const hover = !kd && sameKf(hoverKf, hit)
         const glyph: CurveName = k.c === 'linear' && k.kf.bend ? 'easeInOut' : k.c   // bent: a curve
         const stray = owner === 'clip' && follows && !inPart(k.f)
+        // Točke drugih kosov, ko je izbran kos te steze: zatemnjene (izbrane / vlečene ostanejo polne)
+        const faint = selPart && !active && !k.dragging && !inSelPart(k.f)
+        if (faint) ctx.globalAlpha = 0.45
         if (active && !broken) {
           kfGlyph(ctx, glyph, k.x, k.y, KF_R + 2.5)
           ctx.strokeStyle = T.textHi; ctx.lineWidth = 4.5; ctx.stroke()
@@ -1054,6 +1112,7 @@ function TimelineCanvasImpl({
           ctx.fillStyle = hollow ? T.laneChild : c; ctx.fill()
           ctx.strokeStyle = hollow ? rgba(c, stray ? 0.5 : 1) : T.laneChild; ctx.lineWidth = 1.5; ctx.stroke()
         }
+        if (faint) ctx.globalAlpha = 1
         if (k.primary && kd) {
           const n = kd.items.length
           // Vrednost v enotah steze in čas na uri timelinea (F9: prej pretečeni čas od 0)
@@ -1236,11 +1295,27 @@ function TimelineCanvasImpl({
       const titleH = Math.min(CLIP_TITLE_H, bh)
 
       const gc = ghostClipRef.current
-      const { spans, ghostMove } = dragSpans(lt, trackIdx)
+      // Vlečenje na tem layerju (premik, Alt-kopija, rob): platno nariše rezultat spusta, izračunan
+      // z istimi funkcijami (dragPreview.ts dragResult), vlečene clipe spredaj kot duhove in šrafuro
+      // tam, kjer drug clip odpade. Kar vidiš med vlečenjem, je to, kar ostane. Brez rezultata
+      // (prevelik izbor) duhovi kot prej, brez šrafure.
+      const pv = dragResult(lt, trackIdx, gc, ghostDurRef.current, fps)
+      const dl: LayerTrack = pv ? { ...lt, clips: pv.clips } : lt
+      const { spans, ghostMove, lens: moveLens } = pv
+        ? { spans: clipSpans(dl, fps, null, null), ghostMove: null, lens: null }
+        : dragSpans(lt, trackIdx)
       const cutOutlines: { x: number; w: number }[] = []
+      // Imena, ki jih imata na tem layerju dva različna clipa Arene (npr. "strobe" v slotu 5 in 7):
+      // ob imenu še slot, sicer sta bloka enaka, avtomatizacija pa je samo na enem
+      const idsByName = new Map<string, Set<number>>()
+      for (const c of lt.clips) { const set = idsByName.get(c.clipName) ?? new Set<number>(); set.add(c.clipId); idsByName.set(c.clipName, set) }
 
-      lt.clips.forEach((clip, cueIdx) => {
-        const isGhost = !!ghostMove?.has(cueIdx)
+      const drawClip = (clip: ClipCue, cueIdx: number) => {
+        const isGhost = pv ? pv.front.has(clip.id) : !!ghostMove?.has(cueIdx)
+        // Kopija ali desni kos v predogledu ima začasen id: prazen slot po clipu Arene
+        const slotMissing = missingCues.has(clip.id) || (!!pv && missingCues.size > 0 && !lt.clips.some(c => c.id === clip.id)
+          && lt.clips.some(c => c.clipId === clip.clipId && missingCues.has(c.id)))
+        if (!pv && isGhost && moveLens && !moveLens.has(cueIdx)) return   // ne gre zraven (takenCues)
         const { sf, durF, shownF } = spans[cueIdx]
         const x = Math.round(frameToX(sf))
         const blockW = Math.round(spanWidth(shownF, pxPerFrame))
@@ -1278,7 +1353,7 @@ function TimelineCanvasImpl({
           }
         }
         // Gone from Arena (empty slot): hatched in red and outlined, it fires nothing
-        const gone = missingCues.has(clip.id)
+        const gone = slotMissing
         if (gone) {
           hatch(ctx, x, by, blockW, bh, rgba(T.danger, 0.35), 8)
           ctx.strokeStyle = T.danger; ctx.lineWidth = 2
@@ -1292,7 +1367,7 @@ function TimelineCanvasImpl({
           ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
           ctx.fillStyle = T.textHi; ctx.font = `bold 12px ${T.fontCond}`
           // ⟳: runs free in Resolume (doesn't pause / scrub with the playhead)
-          const title = `${gone ? 'EMPTY SLOT · ' : ''}${clip.follow === false ? '⟳ ' : ''}${clip.clipName ? cleanClipName(clip.clipName) : `Clip ${clip.clipIndex}`}`
+          const title = `${gone ? 'EMPTY SLOT · ' : ''}${clip.follow === false ? '⟳ ' : ''}${clip.clipName ? cleanClipName(clip.clipName) : `Clip ${clip.clipIndex}`}${(idsByName.get(clip.clipName)?.size ?? 0) > 1 ? ` · #${clip.clipIndex}` : ''}`
           ctx.fillText(fitText(ctx, title, textW), tx, by + titleH / 2 + 0.5)
           if (bh - titleH >= 13) {
             // The body line starts at the clip's edge (the title line makes room for the deck badge)
@@ -1309,7 +1384,7 @@ function TimelineCanvasImpl({
         }
 
         // Ročaja za fade (F9) v zgornjih kotih telesa; med vlečenjem predogled naklona
-        if (fadeHandles(cueIdx, trackIdx, blockW, bh - titleH)) {
+        if (!pv && fadeHandles(cueIdx, trackIdx, blockW, bh - titleH)) {
           const hy = by + titleH
           ctx.fillStyle = 'rgba(255,255,255,0.85)'
           ctx.beginPath(); ctx.moveTo(x + 1, hy); ctx.lineTo(x + 1 + FADE_HANDLE * 0.8, hy); ctx.lineTo(x + 1, hy + FADE_HANDLE * 0.8); ctx.closePath(); ctx.fill()
@@ -1341,7 +1416,7 @@ function TimelineCanvasImpl({
         }
 
         // Trim grip (only where hitTestClip offers one)
-        if (!isGhost && !readOnly && resizeZoneW(isCut ? 0 : durF, blockW) > 0 && bh - titleH >= 10) {
+        if (!isGhost && !pv && !readOnly && resizeZoneW(isCut ? 0 : durF, blockW) > 0 && bh - titleH >= 10) {
           ctx.fillStyle = 'rgba(255,255,255,0.3)'
           const gy = by + titleH + 3, gh = bh - titleH - 6
           ctx.fillRect(x + blockW - 7, gy, 1, gh)
@@ -1350,16 +1425,32 @@ function TimelineCanvasImpl({
 
         // Resolume's layer transition: the clip blends in over this long from its start
         const trF = (transitionSecs[lt.id] ?? 0) * fps
-        const carriesOn = cueIdx > 0 && continuesFrom(lt.clips[cueIdx - 1], clip, t => smpteToFrames(t, fps))
-        if (trF > 0 && !isGhost && !carriesOn) drawTransitionRamp(ctx, x, by + titleH, Math.min(blockW, trF * pxPerFrame), bh - titleH)
+        const carriesOn = cueIdx > 0 && continuesFrom(dl.clips[cueIdx - 1], clip, t => smpteToFrames(t, fps))
+        // Rez z lastnim prehodom (ClipCue.xfade): križ čez začetek clipa namesto rampe layerja,
+        // med vlečenjem ročaja predogled. Ročaj je v spodnjem levem kotu telesa (zgornja sta za fade)
+        const xd = xfadeDragRef.current
+        const xfF = isGhost ? null
+          : !pv && xd && xd.trackIdx === trackIdx && xd.cueIdx === cueIdx ? xd.len
+          : clip.xfade !== undefined && cutPrev(dl, fps)[cueIdx] >= 0 ? Math.min(clip.xfade, XFADE_MAX_S * fps) : null
+        if (xfF !== null) drawXfade(ctx, x, by + titleH, Math.min(blockW, xfF * pxPerFrame), bh - titleH)
+        else if (trF > 0 && !isGhost && !carriesOn) drawTransitionRamp(ctx, x, by + titleH, Math.min(blockW, trF * pxPerFrame), bh - titleH)
+        if (!isGhost && !pv && xfadeHandle(cueIdx, trackIdx, blockW, bh - titleH)) {
+          const bot = by + bh - 1, s = FADE_HANDLE * 0.8
+          ctx.fillStyle = rgba(T.next, 0.95)
+          ctx.beginPath(); ctx.moveTo(x + 1, bot); ctx.lineTo(x + 1 + s, bot); ctx.lineTo(x + 1, bot - s); ctx.closePath(); ctx.fill()
+        }
 
         // State outlines: 2px inside the block, 1px black halo outside (the playing clip's
         // outline is drawn by the overlay, it changes with the playhead)
         if (isGhost) {
           ctx.globalAlpha = 1
-          ctx.strokeStyle = T.textHi; ctx.lineWidth = 1; ctx.setLineDash([4, 3])
+          ctx.strokeStyle = pv && gc?.copy ? T.select : T.textHi; ctx.lineWidth = 1; ctx.setLineDash([4, 3])
           ctx.strokeRect(x + 0.5, by + 0.5, blockW - 1, bh - 1)
           ctx.setLineDash([])
+          if (pv && gc?.copy && blockW > 14) {
+            ctx.fillStyle = T.select; ctx.font = `bold 12px ${T.fontCond}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
+            ctx.fillText('+', x + 4, by + titleH / 2 + 0.5)
+          }
         } else if (isSel) {
           ctx.globalAlpha = 1
           ctx.strokeStyle = T.gutter; ctx.lineWidth = 1
@@ -1368,13 +1459,35 @@ function TimelineCanvasImpl({
           ctx.strokeRect(x + 1, by + 1, blockW - 2, bh - 2)
         }
         ctx.globalAlpha = 1
-      })
+      }
+
+      // Najprej clipi zadaj, nato šrafura čez dele, ki ob spustu odpadejo, nato vlečeni spredaj
+      const gd = !pv && ghostDurRef.current?.trackIdx === trackIdx ? ghostDurRef.current : null
+      const isFront = (clip: ClipCue, cueIdx: number) => pv ? pv.front.has(clip.id) : !!ghostMove?.has(cueIdx) || gd?.cueIdx === cueIdx
+      dl.clips.forEach((clip, cueIdx) => { if (!isFront(clip, cueIdx)) drawClip(clip, cueIdx) })
+      if (pv && (pv.cut.length || pv.gone.length)) {
+        const erase = (x0: number, x1: number) => {
+          const a = Math.max(-2, Math.round(x0)), b = Math.min(W + 2, Math.round(x1))
+          if (b <= a) return
+          ctx.fillStyle = rgba(T.well, 0.72)
+          ctx.fillRect(a, by, b - a, bh)
+          hatch(ctx, a, by, b - a, bh, rgba(T.danger, 0.5), 6)
+        }
+        for (const [a, b] of pv.cut) erase(frameToX(a), frameToX(b))
+        for (const id of pv.gone) {
+          const c = lt.clips.find(x => x.id === id)
+          if (c) { const x = frameToX(smpteToFrames(c.time, fps)); erase(x, x + spanWidth(0, pxPerFrame)) }
+        }
+      }
+      dl.clips.forEach((clip, cueIdx) => { if (isFront(clip, cueIdx)) drawClip(clip, cueIdx) })
 
       // Alt-drag: the copies at their drop position, the originals stay
-      if (gc?.copy) gc.items.forEach(g => {
-        if (g.trackIdx !== trackIdx || !lt.clips[g.cueIdx]) return
+      const myCopies = gc?.copy && !pv ? gc.items.filter(g => g.trackIdx === trackIdx && lt.clips[g.cueIdx]) : []
+      const copyLens = copySpans(myCopies, ghostLens(lt, myCopies.map(g => g.cueIdx), fps))
+      if (gc?.copy && !pv) gc.items.forEach(g => {
+        if (g.trackIdx !== trackIdx || !lt.clips[g.cueIdx] || !copyLens.has(g.cueIdx)) return
         const c = lt.clips[g.cueIdx]
-        const gx = Math.round(frameToX(g.frame)), gw = Math.round(spanWidth(smpteToFrames(c.duration, fps), pxPerFrame))
+        const gx = Math.round(frameToX(g.frame)), gw = Math.round(spanWidth(copyLens.get(g.cueIdx)!, pxPerFrame))
         ctx.fillStyle = rgba(capLum(c.color ?? c.resolumeColor ?? trackColor, 0.18), 0.6)
         ctx.fillRect(gx, by, gw, bh)
         ctx.strokeStyle = T.select; ctx.lineWidth = 1; ctx.setLineDash([4, 3])
@@ -1563,16 +1676,26 @@ function TimelineCanvasImpl({
         // (binary search: a scan of every key of every lane on every frame was the cost)
         let j = lowerBound(fks, frame - 0.5)
         while (j < fks.length && fks[j].frame <= frame - 0.5) j++
+        // Par (dve točki na isti sličici): velja druga
+        while (j + 1 < fks.length && fks[j + 1].frame === fks[j].frame && fks[j].frame < frame + 0.5) j++
         const onKey = j < fks.length && fks[j].frame < frame + 0.5 ? fks[j] : undefined
         if (onKey) {
-          ctx.beginPath(); ctx.arc(lx, kfToY(lane)(onKey.value), KF_R + 1.5, 0, Math.PI * 2)
+          // V svoji obliki (◆ linear, ● eased, ■ hold), kot na platnu pod njim
+          const g: CurveName = kind !== 'range' ? 'hold' : onKey.curve === 'linear' && onKey.bend ? 'easeInOut' : onKey.curve
+          kfGlyph(ctx, g, lx, kfToY(lane)(onKey.value), KF_R + 1)
           ctx.fillStyle = ownC; ctx.fill()
           ctx.strokeStyle = T.gutter; ctx.lineWidth = 1.5; ctx.stroke()
         }
-        // Pika vrednosti na playheadu v barvi lastnika (OFF / MANUAL siva), črn obroč (F3b)
-        ctx.beginPath(); ctx.arc(lx, kfToY(lane)(cur), 4, 0, Math.PI * 2)
-        ctx.fillStyle = ownC; ctx.fill()
-        ctx.strokeStyle = T.gutter; ctx.lineWidth = 1.5; ctx.stroke()
+        // Vrednost na playheadu: merilni znak, ne točka (21. 12.: polna pika v barvi lastnika je bila
+        // enaka keyu ●). Vodoravna črtica v barvi lastnika (OFF / MANUAL siva) + votel bel obroč s temnim robom.
+        const vy = Math.round(kfToY(lane)(cur)) + 0.5
+        ctx.strokeStyle = T.gutter; ctx.lineWidth = 4
+        ctx.beginPath(); ctx.moveTo(lx - 8, vy); ctx.lineTo(lx + 8, vy); ctx.stroke()
+        ctx.strokeStyle = ownC; ctx.lineWidth = 2
+        ctx.beginPath(); ctx.moveTo(lx - 8, vy); ctx.lineTo(lx + 8, vy); ctx.stroke()
+        ctx.beginPath(); ctx.arc(lx, vy, 4.5, 0, Math.PI * 2)
+        ctx.strokeStyle = T.gutter; ctx.lineWidth = 3.5; ctx.stroke()
+        ctx.strokeStyle = T.textHi; ctx.lineWidth = 1.5; ctx.stroke()
         ctx.restore()
       }
     })
@@ -1682,7 +1805,12 @@ function TimelineCanvasImpl({
   const fadeHandles = (ci: number, ti: number, blockW: number, bodyH: number) =>
     !readOnly && !TOUCH && !automationMode && blockW >= 48 && bodyH >= 18 && canEdit(ti) && !clipFadeUnavailable(ti, ci)
   const fadeDragRef = useRef<{ trackIdx: number; cueIdx: number; mode: 'in' | 'out'; sf: number; ef: number; len: number } | null>(null)
-  const hitTestClip = useCallback((x: number, y: number): { trackIdx: number; cueIdx: number; part: 'title' | 'body' | 'left' | 'right' | 'fadeIn' | 'fadeOut' } | null => {
+  // Ročaj lastnega prehoda reza (ClipCue.xfade): samo na clipu, pred katerim je na layerju tik ob
+  // njem drug clip (cutPrev); iste omejitve kot ročaja za fade, opacity v Areni pa ne potrebuje
+  const xfadeHandle = (ci: number, ti: number, blockW: number, bodyH: number) =>
+    !readOnly && !TOUCH && !automationMode && blockW >= 48 && bodyH >= 26 && canEdit(ti) && cutPrev(tracks[ti] as LayerTrack, fps)[ci] >= 0
+  const xfadeDragRef = useRef<{ trackIdx: number; cueIdx: number; sf: number; max: number; len: number; moved: boolean } | null>(null)
+  const hitTestClip = useCallback((x: number, y: number): { trackIdx: number; cueIdx: number; part: 'title' | 'body' | 'left' | 'right' | 'fadeIn' | 'fadeOut' | 'xfade' } | null => {
     const layout = getLayout()
     const ti = getTrackAtY(layout, y)
     if (ti == null || tracks[ti].type !== 'layer') return null
@@ -1714,6 +1842,10 @@ function TimelineCanvasImpl({
       if (x >= cx && x < cx + FADE_HANDLE + 2) return { trackIdx: ti, cueIdx: hitIdx, part: 'fadeIn' }
       if (durF > 0 && x > cx + blockW - FADE_HANDLE - 2 && x <= cx + blockW) return { trackIdx: ti, cueIdx: hitIdx, part: 'fadeOut' }
     }
+    // Ročaj lastnega prehoda reza: spodnji levi kot telesa. Prve 3 px ostanejo levemu robu (obrezovanje
+    // začetka, ki ga prime kazalec tik ob robu), sicer je spodnji del roba vlekel prehod (review 22. 12.)
+    if (y >= by + bh - FADE_HANDLE && y <= by + bh && x >= cx + 3 && x < cx + FADE_HANDLE + 2 && xfadeHandle(hitIdx, ti, blockW, bh - titleH))
+      return { trackIdx: ti, cueIdx: hitIdx, part: 'xfade' }
     const part = right > 0 && x >= cx + blockW - right ? 'right'
       : left > 0 && x <= cx + left ? 'left'
       : TOUCH || y < by + titleH || bh - titleH < BODY_MIN_H ? 'title' : 'body'
@@ -1861,7 +1993,7 @@ function TimelineCanvasImpl({
       }
       // Klik na ravnilo (ali zvok) je "drugje": dok pokaže splošni Inspector (F2e)
       onClearSelection?.()
-      isDraggingPlayhead.current = true; onSeek(xToFrame(x)); return
+      isDraggingPlayhead.current = true; onSeek(seekFrameAt(x, e.metaKey || e.ctrlKey)); return
     }
 
     // Keyframes win over the lane-resize zone (value-0 keys sit right above the lane edge)
@@ -1878,7 +2010,7 @@ function TimelineCanvasImpl({
     const autoLane = getAutoLaneAt(layout, y, x / pxPerFrame + scrollFrame)
     const autoHere = autoLane ? autoAt(autoLane.trackIdx, autoLane.autoIdx) : undefined
     focusLaneRef.current = autoHere?.id ?? null
-    if (autoLane && autoHere) onSelectLane?.(autoLane.trackIdx, autoHere.id)
+    if (autoLane && autoHere) onSelectLane?.(autoLane.trackIdx, autoHere.id, Math.round(x / pxPerFrame + scrollFrame))
 
     // Breakpoint: a drag moves it (all selected ones when it is selected), a click deletes it
     if (kfHit && kfEditable) {
@@ -1945,6 +2077,13 @@ function TimelineCanvasImpl({
     const clip = lt.clips[hit.cueIdx]
     const sf = smpteToFrames(clip.time, fps), durF = smpteToFrames(clip.duration, fps)
     setInsertMk(null)
+    if (hit.part === 'xfade') {
+      // Največ: krajši od obeh clipov (kot sta narisana) in največji prehod Arene
+      const spans = clipSpans(lt, fps, null, null), prev = cutPrev(lt, fps)[hit.cueIdx]
+      const max = Math.floor(Math.min(XFADE_MAX_S * fps, (prev >= 0 && spans[prev].shownF) || Infinity, spans[hit.cueIdx].shownF || Infinity))
+      xfadeDragRef.current = { trackIdx: hit.trackIdx, cueIdx: hit.cueIdx, sf, max, len: Math.min(clip.xfade ?? 0, max), moved: false }
+      return
+    }
     if (hit.part === 'fadeIn' || hit.part === 'fadeOut') {
       // Konec, kot je narisan: clip, ki ga naslednji odreže, se konča ob rezu (ročaj in predogled sta tam)
       fadeDragRef.current = { trackIdx: hit.trackIdx, cueIdx: hit.cueIdx, mode: hit.part === 'fadeIn' ? 'in' : 'out', sf, ef: shownEnd(lt, hit.cueIdx), len: 0 }
@@ -2014,7 +2153,7 @@ function TimelineCanvasImpl({
     const free = e.metaKey || e.ctrlKey
     const rawF = x / pxPerFrame + scrollFrame
 
-    if (isDraggingPlayhead.current) { onSeek(xToFrame(x)); return }
+    if (isDraggingPlayhead.current) { onSeek(seekFrameAt(x, free)); return }
 
     // A marker follows the pointer on the grid (⌘: any frame)
     const md0 = markerDragRef.current
@@ -2056,9 +2195,9 @@ function TimelineCanvasImpl({
         const cands = [...kd.snapTargets, Math.round(frameStore.get())]
         let best = SNAP_PX / pxPerFrame
         if (gridSnap) {
-          snapF = snapToGrid(rawKf, gridSnap.stepF, gridSnap.tempo)
-          best = Math.min(best, Math.abs(snapF - rawKf))
-          for (const c of cands) { const d = Math.abs(c - rawKf); if (d < best) { best = d; snapF = c } }
+          // Kot snapDrag: bližnja tarča (marker, rob clipa, drug key, playhead) ima prednost, mreža šele zunaj SNAP_PX
+          for (const c of cands) { const d = Math.abs(c - rawKf); if (d <= best) { best = d; snapF = c } }
+          if (snapF == null) snapF = snapToGrid(rawKf, gridSnap.stepF, gridSnap.tempo)
         } else {
           // Beats of the visible bar grid (from the downbeat); none in TC mode, where no beat grid is drawn
           if (bars) cands.push(snapFrame(rawKf, bars))
@@ -2132,6 +2271,18 @@ function TimelineCanvasImpl({
       return
     }
 
+    if (xfadeDragRef.current) {
+      // Konec prehoda na mrežo (⌘: prosto), dolžina od začetka clipa
+      const xd = xfadeDragRef.current
+      const f = free || !gridSnap ? Math.round(rawF) : snapToGrid(rawF, gridSnap.stepF, gridSnap.tempo)
+      const len = Math.max(0, Math.min(xd.max, Math.round(f - xd.sf)))
+      if (len !== xd.len) xd.moved = true
+      xd.len = len
+      setCursor('ew-resize')
+      info(`Crossfade in: ${len >= 1 ? `${(len / fps).toFixed(2)} s` : 'layer transition'} · release to set (one undo step) · ⌘ = no snap`)
+      draw()
+      return
+    }
     if (fadeDragRef.current) {
       const fd = fadeDragRef.current, f = xToFrame(x)
       const max = fd.ef > fd.sf ? fd.ef - fd.sf : Infinity
@@ -2160,7 +2311,12 @@ function TimelineCanvasImpl({
         // start before its media does
         const cue = (tracks[rs.trackIdx] as LayerTrack).clips[rs.cueIdx]
         const { f, guide } = snapDrag(rs.startF + (x - rs.startX) / pxPerFrame, free, { skip: new Set(cue ? [cue.id] : []) })
-        const sf = Math.max(0, Math.min(end - 1, cue ? trimStart(cue, f, fps).sf : f))
+        // Stari clip, ki mu konec skriva naslednji: začetek samo do tam, kjer se še kaže, sicer bi se
+        // skriti rep pokazal čez clip, ki ga skriva, ali bi se z njim začel na isti sličici (resizeCue)
+        const lt0 = tracks[rs.trackIdx] as LayerTrack
+        const visEnd = cue ? shownEnd(lt0, rs.cueIdx) : end
+        const maxSf = Math.min(end - 1, visEnd > rs.startF ? visEnd - 1 : rs.startF)
+        const sf = Math.max(0, Math.min(maxSf, cue ? trimStart(cue, f, fps).sf : f))
         snapGuideRef.current = guide != null && sf === guide ? guide : null
         ghostDurRef.current = { trackIdx: rs.trackIdx, cueIdx: rs.cueIdx, durF: end - sf, sf }
       }
@@ -2216,6 +2372,7 @@ function TimelineCanvasImpl({
       : !canEdit(clipHit.trackIdx) ? 'Clip on a locked layer'
       : clipHit.part === 'title' ? 'Clip: drag = move · ⌥-drag = copy · ⌘ = no snap · click = inspector · right-click = fades, colour, automation'
       : clipHit.part === 'body' ? 'Clip: drag = time selection · right-click = clip menu (fades, colour, trim) · fade handles in the body\'s top corners'
+      : clipHit.part === 'xfade' ? 'Crossfade handle: drag right = how long the clip before blends into this one at this cut (Resolume layer transition for this cut only) · drag back = layer transition'
       : clipHit.part === 'fadeIn' || clipHit.part === 'fadeOut' ? `Fade ${clipHit.part === 'fadeIn' ? 'in' : 'out'} handle: drag = fade length (clip opacity, one undo step)`
       : 'Clip edge: drag = trim (Edit clips stop at the end of their media)')
     setCursor(
@@ -2261,7 +2418,11 @@ function TimelineCanvasImpl({
         }
       } else if (!kd.moved && kd.segment) {
         // A click on the line adds a breakpoint on it (Live)
-        onAddKeyframe(kd.at.trackIdx, kd.at.autoIdx, kd.segment.f, parseFloat(kd.segment.value.toFixed(4)), kd.segment.option)
+        // Na sličici, kjer točka že je, nič: nova bi bila na isti vrednosti (prej jo je zamenjala
+        // z ravno in ji zbrisala krivuljo; par brez skoka bi bil skrita dvojna točka)
+        const segLane = autoAt(kd.at.trackIdx, kd.at.autoIdx)
+        if (!segLane?.keyframes.some(k => smpteToFrames(k.time, fps) === kd.segment!.f))
+          onAddKeyframe(kd.at.trackIdx, kd.at.autoIdx, kd.segment.f, parseFloat(kd.segment.value.toFixed(4)), kd.segment.option)
       } else if (!kd.moved && kd.primary.kfIdx >= 0) {
         // A click on a breakpoint deletes it (Live); a tap only marks it (the toolbar's Del deletes it)
         if (TOUCH) { tappedKfRef.current = kd.primary; setHoverKf(kd.primary) }
@@ -2335,6 +2496,16 @@ function TimelineCanvasImpl({
       draw()
     }
 
+    const xdu = xfadeDragRef.current
+    if (xdu) {
+      xfadeDragRef.current = null
+      // Do nič povlečen ročaj = spet prehod layerja (oster rez je v meniju clipa: Off)
+      const xfade = xdu.len >= 1 ? xdu.len : undefined
+      const cur = (tracks[xdu.trackIdx] as LayerTrack | undefined)?.clips[xdu.cueIdx]
+      if (xdu.moved && cur && cur.xfade !== xfade) onUpdateCue(xdu.trackIdx, xdu.cueIdx, { xfade })
+      draw()
+      return
+    }
     const fdu = fadeDragRef.current
     if (fdu) {
       fadeDragRef.current = null
@@ -2353,13 +2524,9 @@ function TimelineCanvasImpl({
         onUpdateCue(rs.trackIdx, rs.cueIdx, { duration: framesToSmpte(gd.durF, fps) })
       } else if (rs.edge === 'left' && gd.sf != null && gd.sf !== rs.startF && trackId && cueId) {
         // Start trimmed: the clip and its lanes stay where they are on the timeline
+        // Raztegnjen čez clip pred njim: ta odstopi prostor (prepis kot v DaVinci Resolve, resizeCue)
         const sf = gd.sf, dur = gd.durF
-        edit(t => t.map(tr => tr.id !== trackId || tr.type !== 'layer' ? tr : {
-          ...tr,
-          clips: (tr as LayerTrack).clips
-            .map(c => c.id === cueId ? { ...trimStart(c, sf, fps).cue, time: framesToSmpte(sf, fps), duration: framesToSmpte(dur, fps) } : c)
-            .sort((p, q) => smpteToFrames(p.time, fps) - smpteToFrames(q.time, fps)),
-        }))
+        edit((t, c) => resizeCue(t, cueId, sf, dur, c))
       }
       draw()
     }
@@ -2372,7 +2539,7 @@ function TimelineCanvasImpl({
   const resetDrag = () => {
     isDraggingPlayhead.current = false; markerDragRef.current = null
     autoResizeRef.current = null; kfDragRef.current = null; bendDragRef.current = null
-    selDragRef.current = null; matDragRef.current = null; resizeClipRef.current = null; fadeDragRef.current = null
+    selDragRef.current = null; matDragRef.current = null; resizeClipRef.current = null; fadeDragRef.current = null; xfadeDragRef.current = null
     ghostClipRef.current = null; ghostDurRef.current = null; snapGuideRef.current = null
   }
   const abortDrag = () => { resetDrag(); draw() }
@@ -2385,7 +2552,7 @@ function TimelineCanvasImpl({
   // switching on mid-drag must not let the release commit through the gone canvas)
   const endWinDragRef = useRef<(() => void) | null>(null)
   const isDragging = () => !!(isDraggingPlayhead.current || markerDragRef.current || autoResizeRef.current || kfDragRef.current ||
-    bendDragRef.current || selDragRef.current || matDragRef.current || resizeClipRef.current || fadeDragRef.current)
+    bendDragRef.current || selDragRef.current || matDragRef.current || resizeClipRef.current || fadeDragRef.current || xfadeDragRef.current)
 
   // Touch makes its own double tap and long press (touchUp, the long-press timer); the browser's
   // native dblclick / contextmenu after a touch would run them a second time
@@ -2671,7 +2838,8 @@ function TimelineCanvasImpl({
     const at = snapDrag(rawF, e.metaKey || e.ctrlKey).f
     clearSelection()
     if (kind === 'range') {
-      onAddKeyframe(info.trackIdx, info.autoIdx, at, parseFloat(raw.toFixed(3)))
+      // Kjer točka že je, nova z njo naredi par (skok na isti sličici, kot v Live)
+      onAddKeyframe(info.trackIdx, info.autoIdx, at, parseFloat(raw.toFixed(3)), undefined, true)
     } else {
       // Choice: nearest option step (and its name); boolean: upper half = On
       const value = snapValue(kind, raw, opts.length)
@@ -2696,6 +2864,16 @@ function TimelineCanvasImpl({
       setRulerMenu({ x, y, frame: snapDrag(x / pxPerFrame + scrollFrame, false).f, raw: xToFrame(x), section: sectionMarkerAt(x)?.id })
       return
     }
+    // Steza tempa: točka (BPM na roko, prehod, brisanje) ali nova sprememba tempa z vpisanim BPM
+    if (tempoPoints && tempo && y >= TEMPO_TOP && y < TEMPO_TOP + TEMPO_LANE_H) {
+      const pts = tempoFrames(tempoPoints, fps)
+      const idx = tempoHit(pts, tempoRangeOf(pts), x, y, pxPerFrame, scrollFrame)
+      const f = idx >= 0 ? pts[idx].f : Math.max(1, snapDrag(x / pxPerFrame + scrollFrame, e.metaKey || e.ctrlKey).f)
+      setValueText(String(idx >= 0 ? pts[idx].bpm : Math.round(bpmAt(tempo, f) * 100) / 100))
+      setContextMenu(null); setClipColorPicker(null); setRulerMenu(null); setMarkerMenu(null)
+      setValueMenu({ x, y, f, tempoIdx: idx >= 0 ? idx : undefined })
+      return
+    }
     const kfHit = hitTestKeyframe(x, y, getLayout(), tracks, fps, frameToX, laneStatus)
     if (kfHit && canEditLane(kfHit.trackIdx, kfHit.autoIdx)) {
       const auto = autoAt(kfHit.trackIdx, kfHit.autoIdx)!
@@ -2714,8 +2892,22 @@ function TimelineCanvasImpl({
     if (clipHit && canEdit(clipHit.trackIdx)) {
       setClipColorPicker({ x, y, trackIdx: clipHit.trackIdx, cueIdx: clipHit.cueIdx, frame: xToFrame(x) })
       setContextMenu(null)
+      return
     }
-  }, [tracks, fps, readOnly, laneStatus, getLayout, hitTestClip, tempo, scrollFrame, pxPerFrame, markers, gridSnap?.stepF, gridSnap?.tempo])
+    // Prazno mesto steze: nov key z vpisano vrednostjo (čas kot dvojni klik: mreža, ⌘ prosto).
+    // Parameter clipa samo nad svojimi kosi (getAutoLaneAt vrzeli ne vrne).
+    const info = getAutoLaneAt(getLayout(), y, x / pxPerFrame + scrollFrame)
+    if (info && canEditLane(info.trackIdx, info.autoIdx)) {
+      const auto = autoAt(info.trackIdx, info.autoIdx)!
+      const kind = laneKind(auto), range = laneRange(auto, laneStatus[auto.id])
+      const f = snapDrag(x / pxPerFrame + scrollFrame, e.metaKey || e.ctrlKey).f
+      const cur = sampleLane(frameKeyframes(auto.keyframes, fps, t => smpteToFrames(t, fps)), f, kind)?.value
+        ?? normValue(kind, laneStatus[auto.id]?.info, range) ?? 0
+      setValueText(kind === 'range' ? realText(cur, range) : '')
+      setContextMenu(null); setClipColorPicker(null); setRulerMenu(null); setMarkerMenu(null)
+      setValueMenu({ x, y, f, lane: { trackIdx: info.trackIdx, autoIdx: info.autoIdx } })
+    }
+  }, [tracks, fps, readOnly, laneStatus, getLayout, hitTestClip, tempo, tempoPoints, scrollFrame, pxPerFrame, markers, gridSnap?.stepF, gridSnap?.tempo])
 
   // ── Keyboard: edits on the selection (Live's Edit menu) ────────────────────
   // Capture phase on window, so Delete/Backspace never also reaches the App.
@@ -2806,6 +2998,14 @@ function TimelineCanvasImpl({
     }
     const r = edit((t, c) => pasteMaterial(t, mat, at, c, { laneTarget }))
     if (mat.kind === 'time') pasteTempoAt(tempoClipboard, at)
+    // Kam je šlo: brez izbire na playhead, na layerje, s katerih je kopija; tam, kjer playhead ni
+    // na zaslonu ali je čez isti clip, je bilo videti, kot da ⌘V ne naredi nič (faza 7)
+    const names = [...new Set([...mat.clips.map(c => c.trackId), ...(laneTarget ? [laneTarget.trackId] : mat.lanes.map(l => l.trackId))])]
+      .map(id => tracks.find(t => t.id === id)?.name).filter(Boolean)
+    const x = frameToX(at), vw = containerRef.current?.clientWidth ?? 0
+    infoStore.flash(`Pasted at ${framesToSmpte(at + tcOffset, fps)} (${ts ? 'time selection' : im ? 'insert marker' : 'playhead'})`
+      + `${names.length ? ` on ${names.slice(0, 3).join(', ')}${names.length > 3 ? '\u2026' : ''}` : ''}`
+      + `${x < 0 || x > vw ? ', off screen' : ''}. \u2318Z undoes it.`)
     // What was pasted becomes the selection
     if (mat.kind === 'time') {
       setTimeSel({ a: at, b: at + mat.len, rows: laneTarget ? [{ trackId: laneTarget.trackId, laneId: laneTarget.laneId }] : mat.rows })
@@ -3315,6 +3515,92 @@ function TimelineCanvasImpl({
         )
       })()}
 
+      {valueMenu && (() => {
+        const close = () => setValueMenu(null)
+        const vm = valueMenu
+        const when = framesToSmpte(vm.f + tcOffset, fps)
+        const stop = (e: React.MouseEvent) => e.nativeEvent.stopImmediatePropagation()
+        if (!vm.lane) {
+          // Steza tempa
+          const pts = tempoPoints ? tempoFrames(tempoPoints, fps) : []
+          const idx = vm.tempoIdx != null && pts[vm.tempoIdx]?.f === vm.f ? vm.tempoIdx : undefined
+          const commit = (list: TempoPt[]) => onSetTempoMap(list.map(p => ({ time: framesToSmpte(p.f, fps), bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) })))
+          const apply = () => {
+            const bpm = parseFloat(valueText.replace(',', '.'))
+            if (!Number.isFinite(bpm)) return
+            const b = Math.round(Math.min(TEMPO_BPM_MAX, Math.max(TEMPO_BPM_MIN, bpm)) * 100) / 100
+            const same = pts.findIndex(p => p.f === vm.f)
+            if (same >= 0) pts[same] = { ...pts[same], bpm: b }
+            else {
+              const at = pts.findIndex(p => p.f > vm.f)
+              const i = at < 0 ? pts.length : at
+              pts.splice(i, 0, { f: vm.f, bpm: b, ramp: !!pts[i - 1]?.ramp && i < pts.length })
+            }
+            commit(pts); close()
+          }
+          return (
+            <div className="ctx-menu" style={clampPos(vm.x, vm.y, 240, 190)} onMouseDown={stop}>
+              <div className="ctx-title">{idx != null ? 'Tempo change' : 'New tempo change'}</div>
+              <div className="ctx-hint">{when} · {TEMPO_BPM_MIN}-{TEMPO_BPM_MAX} BPM</div>
+              <div className="ctx-row">
+                <label>BPM</label>
+                <input type="text" inputMode="decimal" value={valueText} onChange={e => setValueText(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') apply(); if (e.key === 'Escape') close() }} autoFocus={!TOUCH} />
+              </div>
+              <button className="ctx-btn" onClick={apply}>Set tempo</button>
+              {idx != null && idx < pts.length - 1 && (
+                <button className="ctx-btn" onClick={() => { pts[idx] = { ...pts[idx], ramp: !pts[idx].ramp }; commit(pts); close() }}>
+                  {pts[idx].ramp ? 'Jump to the next change (no ramp)' : 'Ramp to the next change'}</button>
+              )}
+              {idx != null && idx > 0 && (
+                <button className="ctx-btn danger" onClick={() => { pts.splice(idx, 1); commit(pts); close() }}>Delete this change</button>
+              )}
+              <div className="ctx-divider" />
+              <button className="ctx-btn dim" onClick={close}>Cancel</button>
+            </div>
+          )
+        }
+        // Steza avtomatizacije: nov key z vpisano vrednostjo
+        const { trackIdx: ti, autoIdx: ai } = vm.lane
+        const auto = autoAt(ti, ai)
+        if (!auto) return null
+        const kind = laneKind(auto)
+        const range = laneRange(auto, laneStatus[auto.id])
+        const opts = range.options ?? []
+        const add = (value: number, option?: string) => { onAddKeyframe(ti, ai, vm.f, parseFloat(value.toFixed(6)), option, true); close() }
+        const applyRange = () => { const v = realToNorm(valueText, range); if (v != null) add(v) }
+        return (
+          <div className="ctx-menu" style={clampPos(vm.x, vm.y, 260, 170)} onMouseDown={stop}>
+            <div className="ctx-title" title={laneTitle(auto)}>Add key · {laneTitle(auto)}</div>
+            <div className="ctx-hint">{when}{kind === 'range' && range.min !== undefined && range.max !== undefined
+              ? ` · ${formatValue('range', 0, range)} … ${formatValue('range', 1, range, undefined, range.suffix)}` : ''}</div>
+            <div className="ctx-row">
+              <label>Value</label>
+              {kind === 'range' && <>
+                <input type="text" inputMode="decimal" value={valueText} onChange={e => setValueText(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') applyRange(); if (e.key === 'Escape') close() }} autoFocus={!TOUCH} />
+                {range.suffix && <span className="ctx-unit">{range.suffix}</span>}
+              </>}
+              {kind === 'choice' && (opts.length ? (
+                <select defaultValue="" onChange={e => { const i = opts.indexOf(e.target.value); if (i >= 0) add(opts.length > 1 ? i / (opts.length - 1) : 0, opts[i]) }}
+                  onKeyDown={e => { if (e.key === 'Escape') close() }} autoFocus={!TOUCH}>
+                  <option value="" disabled>Choose…</option>
+                  {opts.map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : <span className="ctx-unit">options unknown</span>)}
+              {kind === 'boolean' && (
+                <div className="ctx-seg">
+                  {[0, 1].map(v => <button key={v} className="ctx-seg-btn" onClick={() => add(v)}>{v ? 'On' : 'Off'}</button>)}
+                </div>
+              )}
+            </div>
+            {kind === 'range' && <button className="ctx-btn" onClick={applyRange}>Add key</button>}
+            <div className="ctx-divider" />
+            <button className="ctx-btn dim" onClick={close}>Cancel</button>
+          </div>
+        )
+      })()}
+
       {markerMenu && (() => {
         const mk = markers.find(m => m.id === markerMenu.id)
         if (!mk) return null
@@ -3408,6 +3694,29 @@ function TimelineCanvasImpl({
                   )
                 })
               })()}
+              {(() => {
+                // Lastni prehod reza (ClipCue.xfade): samo, kjer je pred clipom na layerju tik ob njem drug clip
+                const isCut = cutPrev(lt, fps)[ci] >= 0
+                const layerS = transitionSecs[lt.id] ?? 0
+                const opts: [string, number | undefined][] = [['Off', 0], ['0.25 s', 0.25], ['0.5 s', 0.5], ['1 s', 1], ['2 s', 2], [`Layer (${+layerS.toFixed(2)} s)`, undefined]]
+                return (
+                  <div className="ctx-row wrap" title={isCut
+                    ? 'How long Resolume blends the clip before this one into it, for this cut only (the layer\'s own transition time is used for every other cut). It applies when the playhead plays over the cut; a locate connects the clip with the layer transition. The handle in the clip\'s bottom left corner sets any length.'
+                    : 'No clip right before this one on the layer: nothing to blend from'}>
+                    <label>Crossfade in</label>
+                    <div className="ctx-seg">
+                      {opts.map(([label, sec]) => {
+                        const frames = sec === undefined ? undefined : Math.round(sec * fps)
+                        return (
+                          <button key={label} className={`ctx-seg-btn${isCut && cue.xfade === frames ? ' on' : ''}`} disabled={!editable || !isCut}
+                            onClick={() => { if (cue.xfade !== frames) onUpdateCue(ti, ci, { xfade: frames }); close() }}
+                          >{label}</button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })()}
               <div className="ctx-divider" />
               <button className="ctx-btn" disabled={!editable}
                 title={cue.follow === false
@@ -3463,33 +3772,6 @@ function TimelineCanvasImpl({
 }
 
 // ── Canvas helpers ────────────────────────────────────────────────────────────
-
-// Start/length of each clip on a layer, plus how much of it is actually shown: a layer
-// plays one clip at a time, so a clip stops showing where the next one starts.
-interface ClipSpan { sf: number; durF: number; shownF: number }
-// Without a drag in progress the spans only change with the clips (never changed in place)
-const spanCache = new WeakMap<ClipCue[], { fps: number; spans: ClipSpan[] }>()
-function clipSpans(
-  lt: LayerTrack, fps: number,
-  ghostMove: Map<number, number> | null,   // cue index → start frame while dragged
-  ghostDur: { cueIdx: number; durF: number } | null,
-): ClipSpan[] {
-  const cacheable = !ghostMove?.size && !ghostDur
-  const hit = cacheable ? spanCache.get(lt.clips) : undefined
-  if (hit && hit.fps === fps) return hit.spans
-  const spans = lt.clips.map((c, i) => {
-    const sf = ghostMove?.get(i) ?? smpteToFrames(c.time, fps)
-    const durF = ghostDur?.cueIdx === i ? ghostDur.durF : smpteToFrames(c.duration, fps)
-    return { sf, durF, shownF: durF }
-  })
-  const order = spans.map((_, i) => i).sort((a, b) => spans[a].sf - spans[b].sf || a - b)
-  for (let k = 0; k < order.length - 1; k++) {
-    const cur = spans[order[k]], next = spans[order[k + 1]]
-    if (cur.durF > 0 && next.sf < cur.sf + cur.durF) cur.shownF = Math.max(0, next.sf - cur.sf)
-  }
-  if (cacheable) spanCache.set(lt.clips, { fps, spans })
-  return spans
-}
 
 // Clip automation lanes (clip-scope parameter, or legacy lanes bound to a cue)
 const isClipLane = (auto: AutomationSubTrack) =>
@@ -3566,6 +3848,38 @@ function kfGlyph(ctx: CanvasRenderingContext2D, c: CurveName, x: number, y: numb
 }
 
 // Small label box next to a point, kept inside the canvas and below the ruler
+// Clip, iz katerega vsak clip layerja reže (indeks; -1 = pred njim ni clipa tik ob njem ali pa
+// clip samo teče naprej): tam velja lastni prehod reza (ClipCue.xfade). Isto pravilo kot v engineu
+// (cutBefore, continuesFrom), po seznamu clipov (urejanje naredi novega)
+const cutCache = new WeakMap<ClipCue[], { fps: number; prev: number[] }>()
+function cutPrev(lt: LayerTrack, fps: number): number[] {
+  const hit = cutCache.get(lt.clips)
+  if (hit && hit.fps === fps) return hit.prev
+  const spans = clipSpans(lt, fps, null, null)
+  const prev = lt.clips.map((c, i) => {
+    const j = cutBefore(spans.length, k => spans[k].sf, k => spans[k].durF, i)
+    return j >= 0 && !continuesFrom(lt.clips[j], c, t => smpteToFrames(t, fps)) ? j : -1
+  })
+  cutCache.set(lt.clips, { fps, prev })
+  return prev
+}
+
+/** Lastni prehod reza čez začetek clipa: clip pred njim pada (črta od zgoraj levo), ta raste (klin
+ *  od spodaj levo). Širina 0 = oster rez: samo navpična črta ob robu. */
+function drawXfade(ctx: CanvasRenderingContext2D, x: number, top: number, w: number, h: number) {
+  const bottom = top + h
+  ctx.save()
+  ctx.lineWidth = 1.5; ctx.strokeStyle = rgba(T.next, 0.95)
+  if (w < 2) {
+    ctx.beginPath(); ctx.moveTo(x + 1, top); ctx.lineTo(x + 1, bottom); ctx.stroke()
+  } else {
+    ctx.fillStyle = rgba(T.next, 0.22)
+    ctx.beginPath(); ctx.moveTo(x, bottom); ctx.lineTo(x + w, top); ctx.lineTo(x + w, bottom); ctx.closePath(); ctx.fill()
+    ctx.beginPath(); ctx.moveTo(x, bottom); ctx.lineTo(x + w, top); ctx.moveTo(x, top); ctx.lineTo(x + w, bottom); ctx.stroke()
+  }
+  ctx.restore()
+}
+
 /** Resolume's layer transition at a clip start: a low wedge along the bottom of the body (the
  *  clip blending in), kept small so it doesn't read as an opacity curve or cover the text. */
 function drawTransitionRamp(ctx: CanvasRenderingContext2D, x: number, top: number, w: number, h: number) {

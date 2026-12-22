@@ -13,6 +13,10 @@
 // na parameter; točke pod clipom gredo s clipom ne glede na LOCK, po isti poti kot steze layerja
 // (razponi clipov, cutKeys, keepJumps). Rez clipa steze ne spremeni. Robne točke so natančne
 // (cutSegmentAt: okno odseka, Keyframe.seg), zato rez ukrivljenega odseka ohrani obliko.
+// Prepis (kot DaVinci Resolve): clip, ki pristane na drugem clipu istega layerja (premik,
+// lepljenje, ⌘D, spust iz brskalnika, vlečenje roba), ga tam odreže, razdeli ali odstrani
+// (overwriteSpan); pod njim nič ne ostane skrito. Stari prekriti clipi ostanejo, dokler jih
+// urejanje ne zadene; material vzame, kar clip kaže (hiddenCues jih našteje).
 import type { Track, LayerTrack, GroupTrack, ClipCue, AutomationSubTrack, Keyframe, LaneKind } from '../../shared/show'
 import { curveOf, frameKeyframes, sampleLane, cutSegmentAt, joinedSeg, type FKey } from '../../shared/automation'
 import { followsClips, followsCue } from '../../shared/clipLanes'
@@ -20,8 +24,14 @@ import { smpteToFrames, framesToSmpte } from './components/timeUtils'
 
 // Clips in 'edit' trim mode keep their picture where it is: a part that now starts later in
 // the clip starts that much later in its media. 'loop' clips start at their media start anyway.
-const shiftMedia = (cue: ClipCue, df: number): ClipCue =>
-  cue.trim === 'edit' && df > 0 ? { ...cue, mediaStart: (cue.mediaStart ?? 0) + df } : cue
+// Kos, ki se začne pozneje kot clip (desni kos po ⌘E, po brisanju ali prepisu; clip z odrezanim
+// začetkom), se začne z novim rezom: lastni prehod reza (xfade) je veljal za prvotni začetek
+// clipa in ostane samo kosu, ki ta začetek obdrži.
+const shiftMedia = (cue: ClipCue, df: number): ClipCue => {
+  if (!(df > 0)) return cue
+  const { xfade: _x, ...rest } = cue
+  return cue.trim === 'edit' ? { ...rest, mediaStart: (cue.mediaStart ?? 0) + df } : cue.xfade !== undefined ? rest : cue
+}
 
 /** A timeline row: a layer's clip row (no laneId; a group's own row) or one automation lane. */
 export interface Row { trackId: string; laneId?: string }
@@ -99,16 +109,33 @@ function withKeyAt(lane: AutomationSubTrack, keys: FKey[], f: number, fps: numbe
   const cut = cutSegmentAt(keys, f, kindOf(lane), markEdge)
   if (cut !== keys) return cut
   const k = keyAt(lane, f, fps, ease)
-  return k ? [...keys, { f, kf: k }].sort((x, y) => x.f - y.f) : keys
+  if (!k) return keys
+  return [...(f > keys[keys.length - 1].f ? flatEnd(keys) : keys), { f, kf: k }].sort((x, y) => x.f - y.f)
+}
+/** Zadnja točka brez okna odseka (Keyframe.seg). Okno zadnje točke je ostanek odseka, ki ga ni
+ *  več (naslednja točka je bila izbrisana): dokler je točka zadnja, nima učinka, s točko za njo pa
+ *  bi spet veljalo in ukrivilo zadržano (ravno) vrednost. Vrne isti seznam, ko okna ni. */
+function flatEnd(keys: FKey[]): FKey[] {
+  const last = keys[keys.length - 1]
+  if (!last?.kf.seg) return keys
+  const { seg: _s, ...rest } = last.kf
+  return [...keys.slice(0, -1), { f: last.f, kf: rest as Keyframe }]
 }
 
 /** The keys of [lo, hi], with breakpoints at lo / hi carrying the curve's value there. */
 function sliceKeys(lane: AutomationSubTrack, lo: number, hi: number, fps: number): FKey[] {
   let keys = framesOf(lane, fps)
-  if (!touches(keys, lo, hi)) return keys.filter(k => k.f >= lo && k.f <= hi)
+  // Razpon v celoti pred prvo / za zadnjo točko: steza 'release' tam nima ničesar (ne pošilja),
+  // pri stezi 'hold' je zadržana vrednost del krivulje in gre s kosom (robni točki)
+  if (!touches(keys, lo, hi) && !(lane.outside === 'hold' && keys.length)) return keys.filter(k => k.f >= lo && k.f <= hi)
   keys = withKeyAt(lane, keys, lo, fps, 'linear')
   keys = withKeyAt(lane, keys, hi, fps, 'linear')
-  return keys.filter(k => k.f >= lo && k.f <= hi)
+  const out = keys.filter(k => k.f >= lo && k.f <= hi)
+  // Par na lo (skok): prva točka konča odsek pred razponom in ni del njega, na lo velja druga.
+  // Par na hi gre cel (prva konča odsek v razponu, druga je vrednost na hi)
+  let n = 0
+  while (n + 1 < out.length && out[n + 1].f === lo) n++
+  return n ? out.slice(n) : out
 }
 
 /** The lane without its keys in [lo, hi]; breakpoints at the edges keep the curve outside
@@ -121,8 +148,11 @@ function cutKeys(lane: AutomationSubTrack, lo: number, hi: number, fps: number):
   const userAtLo = keys.some(k => k.f === lo)   // uporabnikova točka na lo ni robna (prune je ne sme izbrisati)
   keys = withKeyAt(lane, keys, lo, fps, discrete ? easeAt(keys, lo) : 'linear')
   keys = withKeyAt(lane, keys, hi, fps, easeAt(keys, hi))
-  const out = keys.filter(k => k.f < lo || k.f > hi || k.f === lo || k.f === hi).map(k =>
-    k.f === lo && hi !== lo && !discrete ? { f: k.f, kf: userAtLo ? plain(k.kf, 'linear') : markEdge(plain(k.kf, 'linear')) } : k)
+  // Par na lo ali hi (skok) ostane cel; ravno črto čez razpon začne zadnja točka na lo (prva
+  // konča odsek pred razponom in ostane, kot je)
+  const out = keys.filter(k => k.f < lo || k.f > hi || k.f === lo || k.f === hi).map((k, i, all) =>
+    k.f === lo && hi !== lo && !discrete && all[i + 1]?.f !== lo
+      ? { f: k.f, kf: userAtLo ? plain(k.kf, 'linear') : markEdge(plain(k.kf, 'linear')) } : k)
   return { ...lane, keyframes: toKeyframes(out, fps) }
 }
 
@@ -202,6 +232,84 @@ function dropOrphanLanes(before: Track[], after: Track[]): Track[] {
   })
 }
 
+// ── Prepis (overwrite) ────────────────────────────────────────────────────────
+
+/** Clipi layerja, ko razpon [a, b) odpade (brisanje časovnega izbora; prepis, ko tja pride drug
+ *  clip): clip čez rob je tam odrezan, clip okoli razpona razdeljen (desni kos je nov cue istega
+ *  clipa v Areni, kot ⌘E; 'edit' začne toliko dlje v mediju), clip v razponu odpade. Clip, ki se
+ *  razpona samo dotika (konec == a, začetek == b), ostane.
+ *  Šteje, kar clip kaže: konec, ki ga že skriva naslednji clip (stari prekriti clipi), ne dobi
+ *  desnega kosa, ker bi ta začel igrati, kjer prej ni igralo nič.
+ *  keep: cuei, ki ostanejo celi (clip, ki se mu vleče rob). open: razpon clipa brez dolžine (samo
+ *  sproži), ki traja do naslednjega clipa, zato za njim ni desnega kosa.
+ *  Vrne isti seznam, ko ni sprememb. */
+function carveClips(t: LayerTrack, a: number, b: number, ctx: EditCtx, keep?: ReadonlySet<string>, open = false): ClipCue[] {
+  const { fps } = ctx
+  const spans = cueSpans(t, fps)
+  const out: ClipCue[] = []
+  let changed = false
+  for (const cue of t.clips) {
+    const { sf, dur, shown } = spans.get(cue.id)!
+    const ef = sf + dur
+    if (keep?.has(cue.id) || (dur === 0 ? sf < a || sf >= b : ef <= a || sf >= b)) { out.push(cue); continue }
+    changed = true
+    if (dur === 0) continue
+    if (sf < a) out.push({ ...cue, duration: framesToSmpte(a - sf, fps) })
+    if (!open && sf + shown > b) out.push({
+      ...shiftMedia(cue, b - sf), ...(sf < a ? { id: ctx.newId('c') } : {}),
+      time: framesToSmpte(b, fps), duration: framesToSmpte(ef - b, fps),
+    })
+  }
+  return changed ? sortCues(out, fps) : t.clips
+}
+
+/** Prepis kot v DaVinci Resolve: razpon [lo, hi) layerja naredi prostor clipu, ki tja pride
+ *  (premik, lepljenje, ⌘D, spust iz brskalnika, vlečenje roba), da pod njim nič ne ostane skrito.
+ *  Clipi: carveClips. Točke stez, ki gredo s prepisanim delom clipa (movesWith: steze, ki sledijo
+ *  clipom, in brez LOCK steze layerja), odpadejo z natančnima robnima točkama, po isti poti kot
+ *  pri brisanju clipa (laneSpan, cutKeys), zato krivulja zunaj ostane enaka. Steze "on timeline"
+ *  z LOCK ostanejo. Točke pod koncem, ki ga je že prej skrival drug clip, niso njegove. */
+function overwriteSpan(t: LayerTrack, lo: number, hi: number, ctx: EditCtx, keep?: ReadonlySet<string>, open = false): LayerTrack {
+  const clips = carveClips(t, lo, hi, ctx, keep, open)
+  if (clips === t.clips) return t
+  const { fps } = ctx
+  const spans = cueSpans(t, fps)
+  const top = open ? Infinity : hi
+  const cut = new Map<AutomationSubTrack, [number, number][]>()
+  for (const cue of t.clips) {
+    // Samo clipi, ki jih razpon zadene (isti pogoj kot v carveClips)
+    const s = spans.get(cue.id)!
+    if (keep?.has(cue.id) || s.dur === 0 || s.sf + s.dur <= lo || s.sf >= hi) continue
+    for (const lane of t.automations) {
+      if (!movesWith(lane, cue, ctx.lockEnvelopes)) continue
+      const sp = laneSpan(t, spans, cue, lane, fps)
+      if (!sp) continue
+      const c0 = Math.max(sp[0], lo), c1 = Math.min(sp[1], top)
+      if (c1 > c0) cut.set(lane, [...(cut.get(lane) ?? []), [c0, c1]])
+    }
+  }
+  const automations = cut.size ? t.automations.map(l => {
+    let lane = l
+    for (const [c0, c1] of joinSpans(cut.get(l) ?? [])) lane = cutKeys(lane, c0, c1, fps)
+    return lane
+  }) : t.automations
+  return { ...t, clips, automations }
+}
+
+/** Cuei layerja, ki kažejo manj, kot je njihova shranjena dolžina, ker se poznejši clip začne,
+ *  preden se končajo (shown = vidna dolžina v sličicah; 0 = skrit v celoti, tudi natančen
+ *  dvojnik na isti sličici). Nastali so, preden je urejanje prepisovalo; engine jih igra samo do
+ *  reza. Za ukaz "Remove hidden clips": shown > 0 skrajšaj na shown, shown == 0 odstrani. */
+export function hiddenCues(t: LayerTrack, fps: number): { cue: ClipCue; shown: number }[] {
+  const spans = cueSpans(t, fps)
+  return t.clips.flatMap((cue, i) => {
+    const { sf, dur, shown } = spans.get(cue.id)!
+    // Clip brez dolžine je skrit, ko se na isti sličici začne še en clip za njim v seznamu
+    const hid = dur > 0 ? shown < dur : t.clips.some((c, j) => j > i && spans.get(c.id)!.sf === sf)
+    return hid ? [{ cue, shown }] : []
+  })
+}
+
 // ── Time selection ────────────────────────────────────────────────────────────
 
 /** What a time selection holds, relative to its start. */
@@ -216,9 +324,10 @@ export function extractTime(tracks: Track[], sel: TimeSel, ctx: EditCtx): Materi
       const spans = cueSpans(t, ctx.fps)
       const cues: CueMat[] = []
       for (const cue of t.clips) {
-        const { sf, dur } = spans.get(cue.id)!
-        const ef = sf + dur
-        if (dur === 0 ? sf < a || sf >= b : ef <= a || sf >= b) continue
+        // Kar clip kaže: del, ki ga skriva naslednji clip (stari prekriti clipi), ne gre zraven
+        const { sf, dur, shown } = spans.get(cue.id)!
+        const ef = sf + shown
+        if (dur === 0 ? sf < a || sf >= b : shown === 0 || ef <= a || sf >= b) continue
         const lo = Math.max(sf, a), hi = dur === 0 ? lo : Math.min(ef, b)
         cues.push({ cue: shiftMedia(cue, lo - sf), f: lo - a, dur: dur === 0 ? 0 : hi - lo })
       }
@@ -243,29 +352,8 @@ export function deleteTime(tracks: Track[], sel: TimeSel, ctx: EditCtx, opts: { 
     if (!rs || !hasLanes(t)) return t
     let clips = isLayer(t) ? t.clips : []
     const cover = new Set(lanesCovered(t, rs, ctx, a, b).map(l => l.id))
-    if (rs.clipRow && isLayer(t)) {
-      const spans = cueSpans(t, fps)
-      const out: ClipCue[] = []
-      for (const cue of t.clips) {
-        const { sf, dur } = spans.get(cue.id)!
-        const ef = sf + dur
-        if (dur === 0) {
-          if (!(sf >= a && sf < b)) out.push(cue)
-          continue
-        }
-        if (ef <= a || sf >= b) { out.push(cue); continue }
-        if (sf >= a && ef <= b) continue
-        if (sf < a && ef > b) {
-          // Split around the selection: the right part is a new cue (its lanes are shared)
-          const right: ClipCue = { ...shiftMedia(cue, b - sf), id: ctx.newId('c'), time: framesToSmpte(b, fps), duration: framesToSmpte(ef - b, fps) }
-          out.push({ ...cue, duration: framesToSmpte(a - sf, fps) }, right)
-          continue
-        }
-        if (sf < a) out.push({ ...cue, duration: framesToSmpte(a - sf, fps) })
-        else out.push({ ...shiftMedia(cue, b - sf), time: framesToSmpte(b, fps), duration: framesToSmpte(ef - b, fps) })
-      }
-      clips = sortCues(out, fps)
-    }
+    // Clipi čez rob so tam odrezani, clip okoli izbora razdeljen (desni kos je nov cue)
+    if (rs.clipRow && isLayer(t)) clips = carveClips(t, a, b, ctx)
     const automations = cover.size ? t.automations.map(l => cover.has(l.id) ? cutKeys(l, a, b, fps) : l) : t.automations
     return isLayer(t) ? { ...t, clips, automations } : { ...t, automations }
   })
@@ -281,8 +369,10 @@ export function splitAt(tracks: Track[], trackIds: string[], f: number, ctx: Edi
     const spans = cueSpans(t, ctx.fps)
     let hit = false
     const clips = t.clips.flatMap(cue => {
-      const { sf, dur } = spans.get(cue.id)!
-      if (dur === 0 || f <= sf || f >= sf + dur) return [cue]
+      // Šteje, kar clip kaže: rez v koncu, ki ga skriva naslednji clip (stari prekriti clipi), bi
+      // naredil kos, ki začne igrati, kjer prej ni igralo nič
+      const { sf, dur, shown } = spans.get(cue.id)!
+      if (dur === 0 || f <= sf || f >= sf + shown) return [cue]
       hit = true
       const right: ClipCue = { ...shiftMedia(cue, f - sf), id: ctx.newId('c'), time: framesToSmpte(f, ctx.fps), duration: framesToSmpte(sf + dur - f, ctx.fps) }
       ids.push(right.id)
@@ -311,21 +401,59 @@ function cueLaneSpans(t: LayerTrack, cueIds: Set<string>, ctx: EditCtx): Map<Aut
   return out
 }
 
+/** Kot v DaVinci Resolve: urejanje (brisanje, premik, odrezan začetek) ne razkrije skritega konca
+ *  drugega clipa (stari prekriti clipi). Clip, ki se po urejanju kaže dlje kot prej, se skrajša na
+ *  dolžino, ki jo je kazal; odrezani del vrne vlečenje roba (pregled in odločitev 22. 12.). Clip,
+ *  skrit v celoti (dvojnik na isti sličici), ostane, kot je: dolžina 0 bi ga naredila za clip, ki se
+ *  samo sproži. before: layer pred urejanjem; except: clip, ki ga urejanje samo spremeni. */
+function keepHidden(before: LayerTrack, clips: ClipCue[], fps: number, except?: string): ClipCue[] {
+  const was = cueSpans(before, fps)
+  const now = cueSpans({ ...before, clips }, fps)
+  let changed = false
+  const out = clips.map(c => {
+    const b = was.get(c.id), a = now.get(c.id)!
+    if (c.id === except || !b || b.shown <= 0 || a.shown <= b.shown) return c
+    changed = true
+    return { ...c, duration: framesToSmpte(b.shown, fps) }
+  })
+  return changed ? out : clips
+}
+
+/** Kateri izbrani cuei layerja gredo v material in s katero dolžino (extractCues; platno za
+ *  predogled vlečenja, da kaže isto kot spust). Kar clip kaže: konec, ki ga skriva naslednji clip
+ *  (stari prekriti clipi), ne gre zraven, sicer bi na novem mestu prepisal sosede. Clip, skrit v
+ *  celoti, gre cel, razen ko je izbran tudi clip, ki ga skriva (dvojnik na isti sličici): takrat
+ *  gre samo ta. Vrne cue id -> dolžina v sličicah (manjkajoči ne gredo zraven). */
+export function takenCues(t: LayerTrack, cueIds: readonly string[], fps: number): Map<string, number> {
+  const spans = cueSpans(t, fps)
+  const found = t.clips.filter(c => cueIds.includes(c.id)).map(cue => ({ cue, ...spans.get(cue.id)! }))
+  const out = new Map<string, number>()
+  found.forEach((x, i) => {
+    if (x.dur > 0 && x.shown === 0) { if (!found.some((o, j) => j > i && o.sf === x.sf)) out.set(x.cue.id, x.dur) }
+    else out.set(x.cue.id, x.shown)
+  })
+  return out
+}
+
 /** Whole clips with the lanes that go with them (those that follow them and, envelopes not
  *  locked, the layer automation under them), relative to the earliest start. */
 export function extractCues(tracks: Track[], cueIds: string[], ctx: EditCtx): Material {
-  const found: { t: LayerTrack; cue: ClipCue; sf: number; dur: number }[] = []
+  const found: { t: LayerTrack; cue: ClipCue; sf: number; dur: number; shown: number }[] = []
+  const takenDur = new Map<string, number>()
   for (const t of tracks) {
     if (!isLayer(t)) continue
     const spans = cueSpans(t, ctx.fps)
     for (const cue of t.clips) if (cueIds.includes(cue.id)) found.push({ t, cue, ...spans.get(cue.id)! })
+    if (t.clips.some(c => cueIds.includes(c.id))) for (const [id, d] of takenCues(t, cueIds, ctx.fps)) takenDur.set(id, d)
   }
-  if (!found.length) return NONE
-  const f0 = Math.min(...found.map(x => x.sf))
-  const end = Math.max(...found.map(x => x.sf + Math.max(1, x.dur)))
+  // Kar gre zraven in s katero dolžino: takenCues
+  const taken = found.flatMap(x => takenDur.has(x.cue.id) ? [{ ...x, dur: takenDur.get(x.cue.id)! }] : [])
+  if (!taken.length) return NONE
+  const f0 = Math.min(...taken.map(x => x.sf))
+  const end = Math.max(...taken.map(x => x.sf + Math.max(1, x.dur)))
   const mat: Material = { kind: 'cues', rows: [], len: end - f0, clips: [], lanes: [] }
   const ids = new Set(cueIds)
-  for (const { t, cue, sf, dur } of found) {
+  for (const { t, cue, sf, dur } of taken) {
     let entry = mat.clips.find(c => c.trackId === t.id)
     if (!entry) { entry = { trackId: t.id, cues: [] }; mat.clips.push(entry) }
     entry.cues.push({ cue, f: sf - f0, dur })
@@ -353,7 +481,7 @@ export function deleteCues(tracks: Track[], cueIds: string[], ctx: EditCtx, opts
       for (const [lo, hi] of sp) lane = cutKeys(lane, lo, hi, ctx.fps)
       return lane
     }) : t.automations
-    return { ...t, clips: t.clips.filter(c => !gone.has(c.id)), automations }
+    return { ...t, automations, clips: keepHidden(t, t.clips.filter(c => !gone.has(c.id)), ctx.fps) }
   })
   return opts.keepLanes ? next : dropOrphanLanes(tracks, next)
 }
@@ -399,22 +527,12 @@ export function pasteMaterial(tracks: Track[], mat: Material, at: number, ctx: E
     let automations = t.automations
     const cm = mat.clips.find(c => c.trackId === t.id)
     if (cm && isLayer(t)) {
-      // Clips in the way: cut where the pasted clips go (a layer plays one clip at a time)
-      const spans = cueSpans({ ...t, clips } as LayerTrack, fps)
-      for (const c of cm.cues) {
-        const lo = at + c.f, hi = lo + Math.max(1, c.dur)
-        const moving = opts.keepIds ? clips.find(x => x.id === c.cue.id) : undefined
-        if (moving) continue
-        for (const cue of clips) {
-          const s = spans.get(cue.id)
-          if (!s) continue
-          if (s.dur === 0 ? s.sf >= lo && s.sf < hi : s.sf >= lo && s.sf + s.dur <= hi) {
-            clips = clips.filter(x => x.id !== cue.id)
-            // Točke stez, ki so sledile prekritemu clipu, gredo z njim
-            if (s.dur > 0) automations = automations.map(l => followsCue(l, cue) ? cutKeys(l, s.sf, s.sf + s.dur, fps) : l)
-          }
-        }
-      }
+      // Prepis kot v DaVinci Resolve: clipi, kjer pristanejo prilepljeni, so tam odrezani,
+      // razdeljeni ali odstranjeni, s točkami stez, ki so šle z njimi (layer igra en clip naenkrat)
+      const keep = opts.keepIds ? new Set(cm.cues.map(c => c.cue.id)) : undefined
+      let lt: LayerTrack = { ...t, clips, automations }
+      for (const c of cm.cues) lt = overwriteSpan(lt, at + c.f, at + c.f + Math.max(1, c.dur), ctx, keep, c.dur === 0)
+      clips = lt.clips; automations = lt.automations
       for (const c of cm.cues) {
         const id = opts.keepIds ? c.cue.id : ctx.newId('c')
         ids.push(id)
@@ -445,6 +563,50 @@ export function pasteMaterial(tracks: Track[], mat: Material, at: number, ctx: E
   return { tracks: dropOrphanLanes(input, next), ids }
 }
 
+/** Novi clipi (spust iz brskalnika) na layer: kar je tam, kjer pristanejo, odstopi prostor
+ *  (prepis kot pri lepljenju; ista pot, brez stez). Cuei obdržijo svoje id-je. */
+export function insertCues(tracks: Track[], trackId: string, cues: ClipCue[], ctx: EditCtx): Track[] {
+  if (!cues.length) return tracks
+  const fs = cues.map(c => smpteToFrames(c.time, ctx.fps))
+  const f0 = Math.min(...fs)
+  const mat: Material = {
+    kind: 'cues', rows: [], len: 0, lanes: [],
+    clips: [{ trackId, cues: cues.map((cue, i) => ({ cue, f: fs[i] - f0, dur: smpteToFrames(cue.duration, ctx.fps) })) }],
+  }
+  return pasteMaterial(tracks, mat, f0, ctx, { keepIds: true }).tracks
+}
+
+/** Rob clipa premaknjen (vlečenje levega / desnega roba, dolžina v Inspectorju): nov začetek in
+ *  dolžina. Sosedje, čez katere se clip raztegne, odstopijo prostor (prepis, overwriteSpan);
+ *  krajšanje ne spremeni nič drugega. Clip, ki mu konec že skriva naslednji clip (stari prekriti
+ *  clipi), na koncu ne prepiše nič: tisti del se ne kaže. Nov začetek: trimStart ('edit'
+ *  premakne začetek medija). Steze clipa ostanejo, kjer so. */
+export function resizeCue(tracks: Track[], cueId: string, sf: number, dur: number, ctx: EditCtx): Track[] {
+  const { fps } = ctx
+  const next = tracks.map(t => {
+    const cue = isLayer(t) ? t.clips.find(c => c.id === cueId) : undefined
+    if (!cue || !isLayer(t)) return t
+    const s = cueSpans(t, fps).get(cueId)!
+    const e0 = s.sf + s.dur, e1 = sf + dur
+    // Stari clip, ki mu konec skriva naslednji: nov kasnejši začetek samo do tam, kjer se še kaže
+    // (platno to omeji že med vlečenjem). Čez clip, ki ga skriva, bi pokazal skriti rep, na njegovem
+    // začetku pa bi nastal par na isti sličici, kjer platno in engine izbereta različna clipa
+    // (tretji pregled 22. 12.). Konec ostane, kjer je.
+    if (sf > s.sf && s.shown < s.dur) { sf = Math.min(sf, s.shown > 0 ? s.sf + s.shown - 1 : s.sf); dur = Math.max(0, e1 - sf) }
+    // Clip 'edit' se ne more začeti pred začetkom medija (platno to omeji že med vlečenjem)
+    const start = sf !== s.sf ? trimStart(cue, sf, fps) : { sf, cue }
+    if (start.sf !== sf) { sf = start.sf; dur = Math.max(0, e1 - sf) }
+    const keep = new Set([cueId])
+    let lt = t
+    if (sf < s.sf) lt = overwriteSpan(lt, sf, Math.min(s.sf, Math.max(e1, sf + 1)), ctx, keep, dur === 0)
+    if (e1 > e0 && s.shown >= s.dur) lt = overwriteSpan(lt, Math.max(e0, sf), e1, ctx, keep)
+    const clips = lt.clips.map(c => c.id === cueId ? { ...start.cue, time: framesToSmpte(sf, fps), duration: framesToSmpte(dur, fps) } : c)
+    // Odrezan začetek clipa, ki skriva konec prejšnjega, tega konca ne razkrije (keepHidden)
+    return { ...lt, clips: keepHidden(t, sortCues(clips, fps), fps, cueId) }
+  })
+  return dropOrphanLanes(tracks, next)
+}
+
 /** Clip, prilepljen tik pred drug clip, ki mu steza sledi: sličica, kjer se ta začne, je
  *  njegova (njegova začetna točka ostane), zato se razpon kopije konča sličico prej, z natančno
  *  točko tam. Brez tega bi zadnja točka kopije zamenjala prvo točko sosednjega kosa. */
@@ -462,47 +624,121 @@ function trimAtCues(lm: LaneMat, lane: AutomationSubTrack, clips: ClipCue[], pas
 }
 
 /** Točke (relativno na `at`) zapisane v stezo čez razpone, kot lepljenje (Live): kar je bilo v
- *  razponih, odpade (natančni robovi); kjer se prilepljena krivulja začne ali konča na drugi
- *  vrednosti, sosednja sličica obdrži staro (skok, keepJumps); zadnja točka razpona nadaljuje
- *  stari odsek naprej (ease, upogib, okno). Uporablja tudi App (prelivi, avtomatizacija clipa). */
+ *  razponih, odpade (natančni robovi). Pravilo: steza se spremeni SAMO v razponih. Zunaj njih
+ *  vsaka sličica, kjer je steza prej imela vrednost, obdrži isto vrednost (tudi zadržana vrednost
+ *  za zadnjo točko in, pri stezi 'hold', pred prvo), stopničaste steze (choice, on / off) enako.
+ *  Zato sosednja sličica dobi natančno točko s staro vrednostjo (LO - 1, HI + 1), a samo, ko se
+ *  prilepljena vrednost na robu razlikuje od stare NA ISTI sličici (takrat bi se odsek do roba
+ *  oziroma od njega spremenil); nič več točk, kot je treba. Zadnja točka razpona nadaljuje stari
+ *  odsek naprej (ease, upogib, okno).
+ *  Steza 'release' pred svojo prvo točko ne pošilja nič: razpon, ki pristane tam, ne dobi sosednje
+ *  točke, njegova zadnja točka pa zadrži vrednost ('hold') do stare prve točke, tako da med
+ *  predvajanjem tam steza ne pošlje nič novega (kot kosi pri selitvi, mergeLayer).
+ *  openEnd: predloge in lepljenje točk na clip (App: fade, preliv, avtomatizacija clipa), kjer
+ *  razpon ni cel kos, ampak samo točke: ko prilepljene točke postanejo zadnje na stezi 'release',
+ *  njihova vrednost velja naprej (fade-in ostane na 1), brez vrnitve na staro zadržano vrednost. */
 export function putKeys(lane: AutomationSubTrack, keys: FKey[], spans: [number, number][], at: number, fps: number,
-  vacated: [number, number][] = []): AutomationSubTrack {
+  vacated: [number, number][] = [], openEnd = false): AutomationSubTrack {
   let cur = lane
   for (const [lo, hi] of spans) cur = cutKeys(cur, at + lo, at + hi, fps)
   let ks = framesOf(cur, fps)
-  const inSpan = (f: number) => spans.some(([lo, hi]) => f >= at + lo && f <= at + hi)
-  const left = (f: number) => vacated.some(([lo, hi]) => f >= lo && f <= hi)
-  if (kindOf(lane) === 'range' && ks.length) {
-    // Skoki: stara krivulja ob prilepljenem kosu ostane (natančna točka na sosednji sličici)
+  // Prva sličica zunaj urejanja od f v smeri dir: čez razpone lepljenja in zapuščene razpone
+  // (premik), ki se držijo. Tam se steza sme spremeniti, zunaj ne
+  const edited: [number, number][] = [...spans.map(([lo, hi]): [number, number] => [at + lo, at + hi]), ...vacated]
+  const outsideFrom = (f: number, dir: 1 | -1) => {
+    for (let g = f; ;) {
+      const v = edited.find(([lo, hi]) => g >= lo && g <= hi)
+      if (!v) return g
+      g = dir > 0 ? v[1] + 1 : v[0] - 1
+    }
+  }
+  // Točka (stara ali prilepljena) na [a, b] že drži krivuljo zunaj urejanja: sosednja ni potrebna.
+  // Zapuščen razpon ima robni točki (cutKeys), razen ko leži za zadnjo / pred prvo točko steze:
+  // tam bi prilepljena vrednost brez sosednje točke veljala čezenj in naprej
+  const keyedIn = (a: number, b: number) => ks.some(k => k.f >= a && k.f <= b) || keys.some(k => at + k.f >= a && at + k.f <= b)
+  // Steza 'hold' pošilja tudi pred prvo točko: zadržana vrednost je del krivulje. Za zadnjo
+  // točko vrednost velja pri obeh vrstah (engine jo po skoku pošlje tudi pri 'release')
+  const holds = lane.outside === 'hold'
+  const discrete = kindOf(lane) !== 'range'
+  const differs = (x: Keyframe, y: Keyframe) =>
+    Math.abs(x.value - y.value) > 1e-6 || (discrete && (x.option ?? '') !== (y.option ?? ''))
+  // Razpon pred prvo točko steze 'release': tam prej ni bilo vrednosti
+  const gapBefore = (HI: number) => !holds && ks.length > 0 && ks[0].f > HI
+  if (ks.length && keys.length) {
+    // Točke pridejo za zadnjo točko: njeno okno odseka ne sme oživeti
+    if (spans.some(([, hi]) => at + hi > ks[ks.length - 1].f)) ks = flatEnd(ks)
     for (const [lo, hi] of spans) {
       const LO = at + lo, HI = at + hi
-      const first = keys.find(k => k.f === lo), last = keys.find(k => k.f === hi)
-      if (first && LO > 0 && !inSpan(LO - 1) && !left(LO - 1) && ks[0].f < LO - 1 && !ks.some(k => k.f === LO - 1)) {
-        const k = keyAt(cur, LO - 1, fps, 'linear')
-        if (k && Math.abs(k.value - first.kf.value) > 1e-6) ks = withKeyAt(cur, ks, LO - 1, fps, easeAt(ks, LO - 1))
+      // Par na hi: na hi velja zadnja točka. Par cilja na LO (skok) že drži staro krivuljo do LO
+      // (njegova prva točka ostane, glej spodaj), zato tam ni sosednje točke
+      const first = keys.find(k => k.f === lo), last = lastAt(keys, hi)
+      // Pred razponom: odsek do LO se spremeni, ko prilepljena vrednost na LO ni stara vrednost na
+      // LO. Stopnica pred LO (stopničasta steza, odsek 'hold') drži prejšnjo točko in se ne
+      // spremeni; brez točke pred LO (stare ali prilepljene v drugem razponu) velja prva (samo
+      // steza 'hold')
+      const step = discrete || (ks[0].f < LO && curveOf(easeAt(ks, LO)) === 'hold')
+      const before = step ? holds && ks[0].f >= LO && !keys.some(k => at + k.f < LO) : ks[0].f < LO - 1 || holds
+      if (first && LO > 0 && before && !keyedIn(outsideFrom(LO - 1, -1), LO - 1) && countAt(ks, LO) < 2) {
+        const was = keyAt(cur, LO, fps, 'linear')
+        if (was && differs(was, first.kf)) ks = withKeyAt(cur, ks, LO - 1, fps, discrete ? 'hold' : easeAt(ks, LO - 1))
       }
-      if (last && !inSpan(HI + 1) && !left(HI + 1) && ks[ks.length - 1].f > HI + 1 && !ks.some(k => k.f === HI + 1)) {
-        const k = keyAt(cur, HI + 1, fps, 'linear')
-        if (k && Math.abs(k.value - last.kf.value) > 1e-6) ks = withKeyAt(cur, ks, HI + 1, fps, easeAt(ks, HI + 1))
+      // Za razponom: enako z vrednostjo na HI (pri paru druga točka). Predloga (openEnd), ki
+      // postane konec steze 'release', ostane v veljavi
+      const open = openEnd && !holds && ks[ks.length - 1].f <= HI + 1
+      if (last && !gapBefore(HI) && !open && !keyedIn(HI + 1, outsideFrom(HI + 1, 1))) {
+        const was = keyAt(cur, HI, fps, 'linear')
+        if (was && differs(was, last.kf)) ks = withKeyAt(cur, ks, HI + 1, fps, easeAt(ks, HI + 1))
       }
     }
   }
   if (!keys.length) return cur   // brez točk ni skokov
   // Zadnja točka razpona nadaljuje odsek, ki je bil tam (njen lastni odsek je šel do točke,
-  // ki je ni v kopiji); brez točke tam ravna črta / stopnica
+  // ki je ni v kopiji); brez točke tam ravna črta / stopnica, pred prvo točko steze 'release'
+  // zadržana vrednost do nje
   const ends = new Set(spans.map(([, hi]) => at + hi))
-  const discrete = kindOf(lane) !== 'range'
+  // Tam se začne drug razpon (polovici predloge fade in-out se stikata): za točko pride material
+  const joins = (f: number) => spans.some(([lo, hi]) => at + lo === f && hi > lo)
   const add = keys.map(k => ({ f: at + k.f, kf: k.kf })).filter(k => k.f >= 0).map(k => {
     if (!ends.has(k.f)) return k
-    const old = ks.find(x => x.f === k.f)?.kf
+    const old = lastAt(ks, k.f)?.kf   // par cilja: odsek naprej začne njegova zadnja točka
     const { bend: _b, seg: _s, ...rest } = k.kf
     const kf: Keyframe = old
       ? { ...rest, ease: old.ease, ...(old.bend ? { bend: old.bend } : {}), ...(old.seg ? { seg: old.seg } : {}) }
-      : { ...rest, ease: discrete ? k.kf.ease : 'linear' }
+      : { ...rest, ease: discrete ? k.kf.ease : gapBefore(k.f) && !joins(k.f) ? 'hold' : 'linear' }
     return { f: k.f, kf }
   })
   const taken = new Set(add.map(k => k.f))
-  return { ...cur, keyframes: toKeyframes([...ks.filter(k => !taken.has(k.f)), ...add], fps) }
+  // Par cilja na začetku razpona (skok): njegova prva točka konča krivuljo pred razponom in
+  // ostane, prilepljena točka zamenja drugo. Ne, ko se tam konča drug razpon ali je vrednost
+  // enaka prilepljeni (par brez skoka bi bil samo skrita dvojna točka)
+  const starts = new Set(spans.map(([lo]) => at + lo).filter(LO => !spans.some(([lo, hi]) => LO > at + lo && LO <= at + hi)))
+  const keepFirst = (k: FKey, i: number) => {
+    if (!starts.has(k.f) || ks[i - 1]?.f === k.f || ks[i + 1]?.f !== k.f) return false
+    const p = add.find(x => x.f === k.f)!.kf
+    return Math.abs(p.value - k.kf.value) > 1e-6 || (p.option ?? '') !== (k.kf.option ?? '')
+  }
+  return { ...cur, keyframes: toKeyframes(capPairs([...ks.filter((k, i) => !taken.has(k.f) || keepFirst(k, i)), ...add]), fps) }
+}
+
+/** Zadnja točka na sličici f (pri paru druga: ta velja na f in začne odsek naprej). */
+function lastAt(keys: FKey[], f: number): FKey | undefined {
+  for (let i = keys.length - 1; i >= 0; i--) if (keys[i].f === f) return keys[i]
+  return undefined
+}
+const countAt = (keys: FKey[], f: number) => keys.reduce((n, k) => n + (k.f === f ? 1 : 0), 0)
+
+/** Na eni sličici največ dve točki (par = skok, nikoli tri): ostaneta prva in zadnja v vrstnem
+ *  redu seznama. Vrne isti seznam, ko ni kaj odstraniti. */
+function capPairs(keys: FKey[]): FKey[] {
+  const n = new Map<number, number>()
+  for (const k of keys) n.set(k.f, (n.get(k.f) ?? 0) + 1)
+  if (![...n.values()].some(c => c > 2)) return keys
+  const seen = new Map<number, number>()
+  return keys.filter(k => {
+    const i = (seen.get(k.f) ?? 0) + 1
+    seen.set(k.f, i)
+    return i === 1 || i === n.get(k.f)
+  })
 }
 
 /** Edge breakpoints edits added (this one or earlier ones in the session) that change nothing
@@ -528,15 +764,29 @@ export function pruneAddedKeys(after: Track[], fps: number): Track[] {
           any = true; i--
         }
       }
-      const keep = keys.filter((k, i) => {
-        if (!(k.kf as any)[EDGE] || i === 0 || i === keys.length - 1) return true
-        const p = keys[i - 1], n = keys[i + 1]
-        const same = (x: Keyframe, y: Keyframe) => Math.abs(x.value - y.value) < 1e-4 && (x.option ?? '') === (y.option ?? '')
-        if (step || curveOf(p.kf.ease) === 'hold') return !(same(p.kf, k.kf) && (step || curveOf(k.kf.ease) === 'hold'))
-        const straight = (kf: Keyframe) => curveOf(kf.ease) === 'linear' && !kf.bend && !kf.seg
-        if (!straight(p.kf) || !straight(k.kf)) return true
-        const v = p.kf.value + (n.kf.value - p.kf.value) * (k.f - p.f) / Math.max(1, n.f - p.f)
-        return Math.abs(v - k.kf.value) > 1e-3
+      // Leva soseda je zadnja obdržana točka in premica mora ustrezati na korak engina (1e-5,
+      // AUTOMATION_STEP): prej (soseda iz prvotnega seznama, 1e-3) je več odstranjenih točk
+      // zapored premaknilo skoraj ravno krivuljo (0.992 -> 1) tudi zunaj urejenega razpona
+      // Tudi točke, odstranjene od zadnje obdržane (dropped), morajo ostati na premici: vsaka zase
+      // je bila na korak, dve zapored pa sta krivuljo premaknili za več (1.3e-5)
+      const keep: FKey[] = []
+      let dropped: FKey[] = []
+      keys.forEach((k, i) => {
+        if (!(k.kf as any)[EDGE] || i === 0 || i === keys.length - 1) { keep.push(k); dropped = []; return }
+        const p = keep[keep.length - 1], n = keys[i + 1]
+        // Na korak engina (1e-5), kot premica spodaj: z 1e-4 je odstranjena točka za stopnico
+        // premaknila zadržano vrednost do naslednje točke za do 1e-4
+        const same = (x: Keyframe, y: Keyframe) => Math.abs(x.value - y.value) <= 1e-5 && (x.option ?? '') === (y.option ?? '')
+        let stays = true
+        if (step || curveOf(p.kf.ease) === 'hold') stays = !(same(p.kf, k.kf) && (step || curveOf(k.kf.ease) === 'hold'))
+        else {
+          const straight = (kf: Keyframe) => curveOf(kf.ease) === 'linear' && !kf.bend && !kf.seg
+          if (straight(p.kf) && straight(k.kf)) {
+            const line = (x: FKey) => p.kf.value + (n.kf.value - p.kf.value) * (x.f - p.f) / Math.max(1, n.f - p.f)
+            stays = [...dropped, k].some(x => Math.abs(line(x) - x.kf.value) > 1e-5)
+          }
+        }
+        if (stays) { keep.push(k); dropped = [] } else dropped.push(k)
       })
       if (keep.length === keys.length && !any) return l
       changed = true
@@ -577,9 +827,13 @@ export function convertItems(items: KeyframePasteItem[], from: LaneKind, to: Lan
 
 function convertKeys(keys: FKey[], from: LaneKind, to: LaneKind, opts: string[]): FKey[] {
   const items = convertItems(keys.map(k => ({ offsetFrames: k.f, value: k.kf.value, ease: k.kf.ease, option: k.kf.option, bend: k.kf.bend })), from, to, opts)
-  return items.map(i => {
+  // Krivulja na krivuljo: okno odseka (rez na robu izbora) gre zraven, sicer bi prilepljeni
+  // robni odsek dobil celo krivuljo namesto svojega dela
+  const windows = from === 'range' && to === 'range'
+  return items.map((i, n) => {
     const { offsetFrames, ...rest } = i
-    const kf: Keyframe = { time: '', value: rest.value, ease: rest.ease, ...(rest.option !== undefined ? { option: rest.option } : {}), ...(rest.bend ? { bend: rest.bend } : {}) }
+    const seg = windows ? keys[n].kf.seg : undefined
+    const kf: Keyframe = { time: '', value: rest.value, ease: rest.ease, ...(rest.option !== undefined ? { option: rest.option } : {}), ...(rest.bend ? { bend: rest.bend } : {}), ...(seg ? { seg } : {}) }
     return { f: offsetFrames, kf }
   })
 }
@@ -589,7 +843,11 @@ function convertKeys(keys: FKey[], from: LaneKind, to: LaneKind, opts: string[])
 export interface KeyMove { trackId: string; laneId: string; kfIdx: number; f: number; value?: number; option?: string }
 
 /** Breakpoints moved (time and / or value). As in Live, a breakpoint dragged over a neighbour
- *  removes it: keys between a moved key's old and new time on its lane are dropped. */
+ *  removes it: keys between a moved key's old and new time on its lane are dropped.
+ *  Točka, ki pristane na sličici druge točke, z njo naredi par (skok, kot v Live): premaknjena
+ *  obdrži svojo vrednost in svojo stran (z leve je prva, z desne druga), druga točka ostane. Na
+ *  sličici nikoli tri: ob paru premaknjena zamenja bližnjo od obeh. Stopničaste steze (choice,
+ *  boolean) ostanejo pri eni točki na sličico (par tam nima pomena). */
 export function moveKeys(tracks: Track[], moves: KeyMove[], fps: number): Track[] {
   const byLane = new Map<string, KeyMove[]>()
   for (const m of moves) byLane.set(m.laneId, [...(byLane.get(m.laneId) ?? []), m])
@@ -605,16 +863,35 @@ export function moveKeys(tracks: Track[], moves: KeyMove[], fps: number): Track[
         // The moved keys share one time offset; what they pass over on the way is removed
         const df = ms[0].f - old[ms[0].kfIdx]
         const olds = ms.map(m => old[m.kfIdx]), news = ms.map(m => m.f)
+        // Sličica, kjer premaknjena točka pristane, ni "čez": tam nastane par
         const crossed = (i: number) => !moved.has(i) && (
-          df > 0 ? old[i] > Math.max(...olds) && old[i] <= Math.max(...news)
-          : df < 0 ? old[i] >= Math.min(...news) && old[i] < Math.min(...olds) : false)
+          df > 0 ? old[i] > Math.max(...olds) && old[i] < Math.max(...news)
+          : df < 0 ? old[i] > Math.min(...news) && old[i] < Math.min(...olds) : false)
         const newF = new Set(news)
-        const keys: FKey[] = []
+        const dir = Math.sign(df), pairs = kindOf(l) === 'range'
+        const es: { f: number; kf: Keyframe; i: number; m: boolean }[] = []
         l.keyframes.forEach((kf, i) => {
           const m = ms.find(x => x.kfIdx === i)
-          if (m) keys.push({ f: m.f, kf: { ...kf, ...(m.value !== undefined ? { value: m.value } : {}), ...(m.option !== undefined ? { option: m.option } : {}) } })
-          else if (!crossed(i) && !newF.has(old[i])) keys.push({ f: old[i], kf })
+          if (m) es.push({ f: m.f, i, m: true, kf: { ...kf, ...(m.value !== undefined ? { value: m.value } : {}), ...(m.option !== undefined ? { option: m.option } : {}) } })
+          else if (!crossed(i) && !(dir && !pairs && newF.has(old[i]))) es.push({ f: old[i], kf, i, m: false })
         })
+        // Vrstni red na isti sličici = vrstni red v času: premaknjena z leve je pred točko, ki je
+        // tam že bila, z desne za njo; sicer kot v seznamu
+        es.sort((a, b) => a.f - b.f || (a.m === b.m ? 0 : a.m ? -dir : dir) || a.i - b.i)
+        const keys: FKey[] = []
+        for (let a = 0; a < es.length;) {
+          let b = a + 1
+          while (b < es.length && es[b].f === es[a].f) b++
+          let g = es.slice(a, b)
+          const M = g.filter(e => e.m)
+          if (dir && M.length && g.length > 2) {
+            // Nikoli tri: premaknjene imajo prednost, od točk, ki so tam bile, ostane dlja
+            const S = g.filter(e => !e.m)
+            g = M.length >= 2 ? [M[0], M[M.length - 1]] : dir > 0 ? [M[0], S[S.length - 1]] : [S[0], M[0]]
+          }
+          for (const e of g) keys.push({ f: e.f, kf: e.kf })
+          a = b
+        }
         return { ...l, keyframes: toKeyframes(keys, fps) }
       }),
     }

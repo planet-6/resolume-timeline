@@ -791,6 +791,8 @@
 /* Izbrana steza (F2e): rumen levi rob 4 px in svetlejše ozadje, kot njena vrstica v panelu parametrov */
 /* !important: pravila skupin in zadnje steze v bloku imajo višjo specifičnost */
 .lane-row.auto-row.lane-selected { background: #2a2a26 !important; box-shadow: inset 4px 0 0 var(--select), inset 0 -1px 0 var(--bg-gutter) !important; }
+/* Steza izbranega clipa (21. 12.): tanek rumen rob, šibkejši od izbrane steze */
+.lane-row.auto-row.lane-of-clip:not(.lane-selected) { background: #24231c !important; box-shadow: inset 3px 0 0 var(--select-dim), inset 0 -1px 0 var(--bg-gutter) !important; }
 .auto-block > .auto-row.broken:last-child { box-shadow: inset 3px 0 0 var(--danger), inset 0 -4px 0 var(--bg-gutter); }
 .layer-block.selected .auto-block > .auto-row:last-child { box-shadow: inset 2px 0 0 var(--select), inset 0 -4px 0 var(--bg-gutter); }
 .layer-block.selected .lane-row.auto-row { background: color-mix(in srgb, var(--parent-color) 7%, var(--bg-lane)); }

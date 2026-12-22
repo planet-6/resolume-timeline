@@ -7,9 +7,10 @@ import { listPanelParams, formatValue, normalize, displayDecimals, type ParamInf
 import { framesToSmpte, smpteToFrames } from './timeUtils'
 import { deckOfCue, type DeckInfo } from '../decks'
 import { knownClip } from '../resolver'
-import { mediaStartOf, trimModeFields } from '../../../shared/cues'
+import { mediaStartOf, trimModeFields, cutBefore, continuesFrom, XFADE_MAX_S } from '../../../shared/cues'
 import { frameKeyframes, lowerBound } from '../../../shared/automation'
 import { TOUCH } from '../touch'
+import { infoStore } from '../infoStore'
 import { cleanClipName } from '../clipName'
 import { contentEndFrames } from './Setlist'
 import { shortDuration } from './CardRow'
@@ -47,7 +48,7 @@ interface Props {
   selectedLaneId: string | null
   overrides: Record<string, number>          // steze, ki jih je operater prevzel v Areni (MANUAL)
   transitionSecs: Record<string, number>     // prehod layerja v Areni po id-ju layerja (s)
-  onUpdateCue: (ti: number, ci: number, u: Partial<ClipCue>) => void
+  onUpdateCue: (ti: number, ci: number, u: Partial<ClipCue>, cueId?: string) => void
   onDeleteCue: (ti: number, ci: number) => void
   // ◆ kot štoparica v After Effects: prvič naredi stezo in točko na playheadu, potem doda / odstrani točko
   onToggleKey: (trackIdx: number, info: ParamInfo, real: Real, binding: Binding) => void
@@ -56,6 +57,10 @@ interface Props {
   onReenable: (ids: string[]) => void
   onClose: () => void
 }
+
+// Stanje razdelkov Inspectorja med izbirami (seja okna)
+let cueOpenPref = false
+let collapsedPref: Set<string> = new Set()
 
 export function BottomPanel(props: Props) {
   if (!props.track && !props.group) return <TimelineInspector show={props.show} fps={props.fps} />
@@ -132,7 +137,12 @@ function ParamPanel({
   const groupTrack = group ?? (groupIdx != null && groupIdx >= 0 ? show.tracks[groupIdx] as GroupTrack : null)
   // Zavihek Clip: izbrani kos, sicer kos tega layerja pod playheadom
   const phCueId = usePlayheadCueId(track?.clips, fps)
-  const clipCue = track ? cue ?? (phCueId ? track.clips.find(c => c.id === phCueId) ?? null : null) : null
+  // Med vpisom v Start ali Length ostane prikazan clip, ki se ureja, tudi ko playhead (predvajanje)
+  // ali premik preide na drugega: sicer bi se polje zamenjalo in vpis bi se izgubil (pregled 22. 12.)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  useEffect(() => { setEditingId(null) }, [track?.id])   // polje, ki je izginilo brez izhoda
+  const editingCue = editingId && track ? track.clips.find(c => c.id === editingId) ?? null : null
+  const clipCue = track ? cue ?? editingCue ?? (phCueId ? track.clips.find(c => c.id === phCueId) ?? null : null) : null
   const clipCueIdx = track && clipCue ? track.clips.indexOf(clipCue) : -1
 
   const tabs: Tab[] = [
@@ -180,6 +190,8 @@ function ParamPanel({
         const r = await api.getClipRaw(track.resolumeLayerIndex, clipCue.clipIndex)
         raw = r && r.id === clipCue.clipId ? r : knownClip(clipCue.clipId) ?? null
         if (raw && raw !== r) note = 'Not in the deck Arena shows: last known values'
+        // Nikoli videno v tem zagonu (clip drugega decka): ni napaka Arene, samo drug deck
+        if (!raw && r) note = `This clip is in deck ${clipCue.deckName ?? clipCue.deckIndex ?? '?'}, which Arena isn't showing: its parameters appear once Arena shows that deck. Its lanes are on the timeline.`
       }
       if (stopped) return
       const list = raw ? listPanelParams(raw, tab === 'clip' ? 'clip' : tab, tab === 'clip' ? clipCue?.clipId : undefined) : []
@@ -198,9 +210,17 @@ function ParamPanel({
 
   const [filter, setFilter] = useState('')
   const [animOnly, setAnimOnly] = useState(false)
-  const [cueOpen, setCueOpen] = useState(false)
+  // Besedilo filtra velja za izbiro, v kateri je bilo vpisano: drug clip z istim filtrom je bil
+  // videti brez parametrov (21. 12.). "Animated only" je način ogleda in ostane.
+  const filterKey = useRef(selKey)
+  useEffect(() => { if (filterKey.current !== selKey) { filterKey.current = selKey; setFilter('') } }, [selKey])
+  // Odprt razdelek "Timeline cue" ostane odprt ob menjavi clipa (panel se ob izbiri lahko na
+  // novo postavi, zato stanje živi zunaj komponente)
+  const [cueOpen, setCueOpenState] = useState(() => cueOpenPref)
+  const setCueOpen = (f: (o: boolean) => boolean) => setCueOpenState(o => { cueOpenPref = f(o); return cueOpenPref })
   // Zaprti razdelki ostanejo zaprti tudi ob menjavi izbire (Arena jih tudi pomni)
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [collapsed, setCollapsedState] = useState<Set<string>>(() => collapsedPref)
+  const setCollapsed = (f: (s: Set<string>) => Set<string>) => setCollapsedState(s => { collapsedPref = f(s); return collapsedPref })
 
   if (ownerIdx == null || ownerIdx < 0 || trackIdx == null) return null
 
@@ -229,7 +249,7 @@ function ParamPanel({
   if (tab === 'clip' && track && clipCue) {
     title = <>
       <div className="ip-title-main"><span className="ip-name" title={clipCue.clipName}>{clipCue.clipName ? cleanClipName(clipCue.clipName) : `Clip ${clipCue.clipIndex}`}</span></div>
-      <div className="ip-title-sub">on {track.name}{part}{cue ? '' : ' · at the playhead'}</div>
+      <div className="ip-title-sub">on {track.name} · slot {clipCue.clipIndex}{part}{cue ? '' : ' · at the playhead'}</div>
     </>
   } else {
     const t = tab === 'group' ? groupTrack! : track!
@@ -270,7 +290,7 @@ function ParamPanel({
           <CueSection track={track} cue={clipCue} cueIdx={clipCueIdx} trackIdx={trackIdx} fps={fps} tcOffset={tcOffset}
             decks={decks} missing={missingCues.has(clipCue.id)} readOnly={readOnly} open={cueOpen} onToggle={() => setCueOpen(o => !o)}
             transition={transitionSecs[track.id]} onLayerTab={() => setTabSel({ key: selKey, tab: 'layer' })}
-            onUpdateCue={onUpdateCue} onDeleteCue={onDeleteCue} />
+            onUpdateCue={onUpdateCue} onDeleteCue={onDeleteCue} onEditing={setEditingId} />
         )}
         <ParamList
           key={srcKey}
@@ -373,7 +393,7 @@ function ParamList({ scope, params, note, live, lanes, clips, fps, readOnly, fil
   }, [lanes])
 
   if (!params) return <div className="ip-empty">Loading…</div>
-  if (!params.length) return <div className="ip-empty">No parameters: Arena is not answering.</div>
+  if (!params.length) return <div className="ip-empty">{note ?? 'No parameters: Arena is not answering.'}</div>
 
   const q = filter.trim().toLowerCase()
   const toggle = onToggleSection
@@ -596,17 +616,20 @@ function AnimatedKey({ p, val, allLanes, clips, fps, color, readOnly, onToggle }
 
 // ── Kos na časovnici (zavihek Clip): začetek, dolžina, sledenje, prehod, trim, deck ────
 
-function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missing, readOnly, open, onToggle, transition, onLayerTab, onUpdateCue, onDeleteCue }: {
+function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missing, readOnly, open, onToggle, transition, onLayerTab, onUpdateCue, onDeleteCue, onEditing }: {
   track: LayerTrack; cue: ClipCue; cueIdx: number; trackIdx: number; fps: number; tcOffset: number
   decks: DeckInfo[]; missing: boolean; readOnly: boolean; open: boolean; onToggle: () => void
   transition: number | undefined; onLayerTab: () => void
-  onUpdateCue: (ti: number, ci: number, u: Partial<ClipCue>) => void
+  onUpdateCue: (ti: number, ci: number, u: Partial<ClipCue>, cueId?: string) => void
   onDeleteCue: (ti: number, ci: number) => void
+  onEditing?: (cueId: string | null) => void   // vpis v Start / Length: drži ta clip v panelu
 }) {
   const [delArmed, setDelArmed] = useState(false)
+  const editing = (on: boolean) => onEditing?.(on ? cue.id : null)
   useEffect(() => { setDelArmed(false) }, [cue.id])
   const durFrame = smpteToFrames(cue.duration, fps)
-  const setDur = (f: number) => onUpdateCue(trackIdx, cueIdx, { duration: framesToSmpte(Math.max(0, f), fps) })
+  const startFrame = smpteToFrames(cue.time, fps)
+  const setDur = (f: number) => onUpdateCue(trackIdx, cueIdx, { duration: framesToSmpte(Math.max(0, f), fps) }, cue.id)
   const ro = readOnly || !!track.locked
   const row = (label: string, body: React.ReactNode, title?: string) => (
     <div className="ip-frow" title={title}><span className="ip-lbl">{label}</span><span className="ip-fbody">{body}</span></div>
@@ -638,10 +661,21 @@ function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missin
       {open && (
         <div className="ip-cue-body">
           {/* Ista osnova kot ravnilo TC in ura (F6, N8): timecode; čas v pesmi samo z oznako */}
-          {row('Start', <span className="ip-stack"><span className="ip-fld mono">{framesToSmpte(smpteToFrames(cue.time, fps) + tcOffset, fps)}</span>
-            {tcOffset > 0 && <span className="ip-fsub mono">in the song {cue.time}</span>}</span>)}
+          {/* Začetek se vpiše kot dolžina (prej je bil videti kot polje, tipke pa so šle v bližnjice,
+              Enter = GO). Nov začetek = premik clipa, ista pot kot vlečenje (App handleUpdateCue). */}
+          {row('Start', <span className="ip-stack">
+            <TcField key={cue.id} frames={startFrame + tcOffset} fps={fps} disabled={ro} label="Start (timecode)" live={false} onEditing={editing}
+              onChange={f => {
+                // Pred začetkom timelinea ni prostora: kratek vpis (1:30:00) pri začetnem TC 01:00:00:00
+                // bi sicer tiho premaknil clip na začetek pesmi (pregled 22. 12.)
+                if (f < tcOffset) { infoStore.flash(`Start not changed: the timeline starts at ${framesToSmpte(tcOffset, fps)}. Type the full timecode.`); return }
+                const t = f - tcOffset
+                if (t !== startFrame) onUpdateCue(trackIdx, cueIdx, { time: framesToSmpte(t, fps) }, cue.id)
+              }} />
+            {tcOffset > 0 && <span className="ip-fsub mono">in the song {cue.time}</span>}</span>,
+            'Type the timecode, Enter moves the clip (a clip it lands on gives way, as when dragging). Up / down arrows: 1 frame, with Shift 1 s, then Enter.')}
           {row('Length', <>
-            <TcField key={cue.id} frames={durFrame} fps={fps} disabled={ro} onChange={setDur} />
+            <TcField key={cue.id} frames={durFrame} fps={fps} disabled={ro} onChange={setDur} onEditing={editing} />
             <span className="ip-flex" />
             <span className="ip-pair">
               <button className="btn ip-sq" tabIndex={-1} onMouseDown={noFocus} disabled={ro || durFrame === 0} onClick={() => setDur(durFrame - 1)} title="-1 frame" aria-label="Shorter">{'\u2212'}</button>
@@ -660,6 +694,21 @@ function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missin
             <span className="ip-flex" />
             <button className="ip-tool" tabIndex={-1} onMouseDown={noFocus} onClick={onLayerTab} title="The layer's Transition parameters">Layer ›</button>
           </>, 'The layer transition in Arena: set it on the Layer tab (Transition) or in the layer header')}
+          {(() => {
+            // Lastni prehod reza (ClipCue.xfade): vrstica samo, kjer je pred clipom na layerju tik ob
+            // njem drug clip (isto pravilo kot engine in platno), ali ko ima clip vrednost od prej
+            const toF = (t: string) => smpteToFrames(t, fps)
+            const prev = cutBefore(track.clips.length, k => toF(track.clips[k].time), k => toF(track.clips[k].duration), cueIdx)
+            const isCut = prev >= 0 && !continuesFrom(track.clips[prev], cue, toF)
+            if (!isCut && cue.xfade === undefined) return null
+            return row('Crossfade in', <>
+              <span className="ip-fld mono">{cue.xfade === undefined ? 'Layer' : cue.xfade === 0 ? 'Off' : `${Math.min(cue.xfade / fps, XFADE_MAX_S).toFixed(2)} s`}</span>
+              <span className="ip-fsub ip-inline">{!isCut ? 'no clip right before it' : cue.xfade === undefined ? 'layer transition' : 'this cut only'}</span>
+              <span className="ip-flex" />
+              {cue.xfade !== undefined && <button className="ip-tool" tabIndex={-1} onMouseDown={noFocus} disabled={ro}
+                onClick={() => onUpdateCue(trackIdx, cueIdx, { xfade: undefined })} title="Back to the layer transition for this cut">Layer</button>}
+            </>, 'How long Resolume blends the clip before this one into it at this cut. Set it with the handle in the clip\'s bottom left corner on the timeline or in the clip menu (right-click). It applies when the playhead plays over the cut; a locate uses the layer transition.')
+          })()}
           {row('Release', <label className="ip-check"><input type="checkbox" checked={cue.release} disabled={ro}
             onChange={e => onUpdateCue(trackIdx, cueIdx, { release: e.target.checked })} />{cue.release ? 'On' : 'Off'}</label>)}
           {row('Trim', <div className="seg">
@@ -700,10 +749,23 @@ function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missin
 
 /** Polje za timecode: vpiši (1:30:00 = 00:01:30:00, deli se štejejo z desne), Enter ali izhod
  *  potrdi, Esc prekliče, ↑/↓ ±1 sličica, ⇧↑/↓ ±1 s. */
-function TcField({ frames, fps, disabled, onChange }: { frames: number; fps: number; disabled?: boolean; onChange: (f: number) => void }) {
+function TcField({ frames, fps, disabled, label = 'Length (timecode)', live = true, onChange, onEditing }: {
+  frames: number; fps: number; disabled?: boolean; label?: string
+  live?: boolean   // false: ↑/↓ samo spremenita vpis, clip se spremeni ob Enter ali izhodu (Start)
+  onChange: (f: number) => void
+  onEditing?: (on: boolean) => void
+}) {
   const shown = framesToSmpte(frames, fps)
   const [text, setText] = useState<string | null>(null)
   const cancelRef = useRef(false)   // Esc: blur ne sme potrditi vpisa
+  // Polje, ki izgine, ko ima fokus (zapre se razdelek, zamenja zavihek ali izbriše clip; ti gumbi
+  // fokusa ne vzamejo), ne dobi blur: zaklep clipa v panelu se sprosti tu (tretji pregled 22. 12.)
+  const focusedRef = useRef(false)
+  const onEditingRef = useRef(onEditing)
+  onEditingRef.current = onEditing
+  useEffect(() => () => { if (focusedRef.current) onEditingRef.current?.(false) }, [])
+  // Polje, ki postane onemogočeno, ko ima fokus (zaklep layerja), blur ne dobi vedno: tudi tu (končni pregled)
+  useEffect(() => { if (disabled && focusedRef.current) { focusedRef.current = false; onEditingRef.current?.(false) } }, [disabled])
   const parse = (t: string): number | null => {
     const parts = t.trim().split(/[:;.]/).filter(p => p !== '').map(Number)
     if (!parts.length || parts.length > 4 || parts.some(n => !Number.isFinite(n) || n < 0)) return null
@@ -719,10 +781,10 @@ function TcField({ frames, fps, disabled, onChange }: { frames: number; fps: num
   }
   return (
     <input className="ip-fld ip-tcin mono" value={text ?? shown} disabled={disabled} spellCheck={false}
-      aria-label="Length (timecode)"
-      onFocus={e => { setText(shown); e.currentTarget.select() }}
+      aria-label={label}
+      onFocus={e => { setText(shown); e.currentTarget.select(); focusedRef.current = true; onEditing?.(true) }}
       onChange={e => setText(e.target.value)}
-      onBlur={commit}
+      onBlur={() => { commit(); focusedRef.current = false; onEditing?.(false) }}
       onKeyDown={e => {
         e.stopPropagation()
         if (e.key === 'Enter') { e.preventDefault(); commit(); cancelRef.current = true; e.currentTarget.blur() }
@@ -731,7 +793,7 @@ function TcField({ frames, fps, disabled, onChange }: { frames: number; fps: num
           e.preventDefault()
           const d = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? fps : 1)
           const f = Math.max(0, (parse(text ?? shown) ?? frames) + d)
-          setText(framesToSmpte(f, fps)); onChange(f)
+          setText(framesToSmpte(f, fps)); if (live) onChange(f)
         }
       }} />
   )

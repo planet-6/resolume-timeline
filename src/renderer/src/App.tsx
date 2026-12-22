@@ -9,8 +9,8 @@ import { TransportBar } from './components/TransportBar'
 import { shortDuration } from './components/CardRow'
 import { LaneHeaders } from './components/LaneHeaders'
 import { TimelineCanvas } from './components/TimelineCanvas'
-import { convertItems, crossfadeFade, deleteCues, extractCues, pasteMaterial, pruneAddedKeys, putKeys, cueLaneKeys } from './material'
-import { mergeClipLanes, followsClips, followsCue } from '../../shared/clipLanes'
+import { convertItems, crossfadeFade, deleteCues, extractCues, pasteMaterial, pruneAddedKeys, putKeys, cueLaneKeys, insertCues, resizeCue } from './material'
+import { mergeClipLanes, followsClips, followsCue, clipRelinks, relinkClipLanes } from '../../shared/clipLanes'
 import { OverviewBar } from './components/OverviewBar'
 import { BottomPanel } from './components/BottomPanel'
 import { ClipBrowser } from './components/ClipBrowser'
@@ -38,6 +38,7 @@ import { MidiSheet } from './components/MidiSheet'
 import { DockRail, DockTabBar } from './components/DockRail'
 import { TimelineToolbar, type LanesState } from './components/TimelineToolbar'
 import { isMergedFollower, laneIndexAt, cueAtFrame } from './laneMerge'
+import { aLaneIndex } from './autoLook'
 import { Setlist } from './components/Setlist'
 import { Splitter } from './components/Splitter'
 import { InfoBar } from './components/InfoBar'
@@ -221,15 +222,24 @@ function syncLayers(show: Show, comp: ResolumeComposition): Show {
     matched.add(existing.id)
     // Clip slots can be moved in Resolume; follow the clip by its stable id (and its colour tag)
     const clipById = new Map((layer.clips ?? []).map((c, ci) => [c?.id, { slot: ci + 1, tag: resolumeColor(c?.colorid) }]))
+    // Arena gives every clip a new id when it loads the composition again: the same clip
+    // (same name) still in the cue's slot of the deck shown is the cue's clip under a new id
+    const slotClip = (c: ClipCue, sameName = true) => {
+      const deck = deckOfCue(shownDecks, c)
+      const slot = layer.clips?.[c.clipIndex - 1]
+      if ((deck && !deck.selected) || !slot || rv(slot.connected as any, '') === 'Empty') return undefined
+      return !sameName || rv(slot.name, '') === c.clipName ? slot : undefined
+    }
+    // Stari id -> novi, enkrat za cel layer: cuei in steze parametrov clipa gredo skupaj
+    const relinks = clipRelinks(existing.clips, c => clipById.has(c.clipId) ? undefined : slotClip(c)?.id)
     let clipsChanged = false
     const clips = existing.clips.map(c => {
       const rc = clipById.get(c.clipId)
       if (!rc) {
-        // Arena gives every clip a new id when it loads the composition again: the same clip
-        // (same name) still in the cue's slot of the deck shown is the cue's clip under a new id
-        const deck = deckOfCue(shownDecks, c)
-        const slot = layer.clips?.[c.clipIndex - 1]
-        if ((deck && !deck.selected) || !slot || rv(slot.connected as any, '') === 'Empty' || rv(slot.name, '') !== c.clipName) return c
+        let slot = slotClip(c)
+        // Kos istega clipa (isti stari id, ista reža), ki nosi staro ime clipa, gre z ostalimi
+        if (!slot && relinks.has(c.clipId)) { const s = slotClip(c, false); if (s?.id === relinks.get(c.clipId)) slot = s }
+        if (!slot) return c
         clipsChanged = true
         return { ...c, clipId: slot.id, resolumeColor: resolumeColor(slot.colorid) }
       }
@@ -237,7 +247,16 @@ function syncLayers(show: Show, comp: ResolumeComposition): Show {
       clipsChanged = true
       return { ...c, clipIndex: rc.slot, resolumeColor: rc.tag }
     })
-    const next = withTagColor({ ...existing, name, resolumeLayerIndex: li + 1, groupId, clips: clipsChanged ? clips : existing.clips }, tag)
+    // Stari id, ki ga še nosi cue decka, ki ni prikazan, je lahko živ clip tistega decka: steze ostanejo
+    if (relinks.size) for (const c of clips) {
+      if (!relinks.has(c.clipId)) continue
+      const deck = deckOfCue(shownDecks, c)
+      if (deck && !deck.selected) relinks.delete(c.clipId)
+    }
+    // Steze parametrov clipa (ref.clipId) na novi id v istem objektu kot cuei: engine in platno
+    // nikoli ne vidita cuejev pod novim id-jem s stezami pod starim (te ne bi poslale nič)
+    const automations = relinkClipLanes(existing.automations, relinks)
+    const next = withTagColor({ ...existing, name, resolumeLayerIndex: li + 1, groupId, clips: clipsChanged ? clips : existing.clips, automations }, tag)
     out.push(shallowSame(existing, next) ? existing : next)
   })
   // Gone from Resolume: index 0 = offline, so the scheduler stops firing into a wrong layer/group.
@@ -305,7 +324,8 @@ function mergeCueLane(
 ): LayerTrack {
   const idx = lt.automations.findIndex(a => sameRef(a.ref, ref) && followsClips(a))
   const base = idx >= 0 ? lt.automations[idx] : fresh()
-  const put = putKeys(base, keys.map(k => ({ f: k.frame, kf: cueKeyframe(k) })), ranges, 0, fps)
+  // openEnd: razponi so samo točke predloge, ne cel kos: ko postanejo konec steze, veljajo naprej
+  const put = putKeys(base, keys.map(k => ({ f: k.frame, kf: cueKeyframe(k) })), ranges, 0, fps, [], true)
   const lane: AutomationSubTrack = { ...put, ...(base.visible === false ? { visible: true } : {}) }
   const automations = idx >= 0 ? lt.automations.map((a, i) => (i === idx ? lane : a)) : [...lt.automations, lane]
   return { ...lt, expanded: true, automations }
@@ -345,7 +365,13 @@ function withNewIds(show: Show): Show {
   }).map(t => {
     if (t.type !== 'layer' && t.type !== 'group') return t
     const lt = t as LayerTrack | GroupTrack
-    return { ...lt, automations: lt.automations.map(a => ({ ...a, id: fresh('a'), ...(a.clipId ? { clipId: cueIds.get(a.clipId) ?? a.clipId } : {}) })) } as Track
+    // Izbrana krivulja načina A gre z novim id-jem svoje steze (prej je ostal star id: A način je
+    // padel na prvo stezo s točkami, ki je bila pogosto drug clip)
+    const laneIds = new Map<string, string>()
+    const automations = lt.automations.map(a => { const id = fresh('a'); laneIds.set(a.id, id); return { ...a, id, ...(a.clipId ? { clipId: cueIds.get(a.clipId) ?? a.clipId } : {}) } })
+    const aLane = typeof lt.aLane === 'string' ? laneIds.get(lt.aLane) : undefined
+    const { aLane: _old, ...rest } = lt
+    return { ...rest, automations, ...(aLane ? { aLane } : {}) } as Track
   })
   return {
     ...show, tracks,
@@ -959,14 +985,17 @@ export default function App() {
   const clearSelection = useCallback(() => { setSelection({ trackId: null, cueId: null }); setSelectedLaneId(null) }, [])
   // Klik na stezo izbere njo in njenega lastnika: steza clipa (vezana na kos) izbere ta kos, sicer
   // layer oz. skupino (izbran clip istega layerja ostane, panel preklopi na zavihek steze)
-  const selectLane = useCallback((ti: number, autoId: string) => {
+  const selectLane = useCallback((ti: number, autoId: string, atFrame?: number) => {
     const t = showRef.current.tracks[ti] as LayerTrack | undefined
     const lane = t?.automations?.find(a => a.id === autoId)
     if (!t || !lane) return
     setSelectedLaneId(autoId)
-    // F3a: steza clipa je skupna vsem kosom: izbere se kos pod playheadom, sicer prvi kos clipa
+    // F3a: steza clipa je skupna vsem kosom: izbere se kliknjen kos (klik na platnu, atFrame), sicer
+    // kos pod playheadom, sicer prvi kos clipa
+    const fps = showRef.current.frameRate
     const cue = t.type === 'layer' && followsClips(lane) && lane.ref?.scope === 'clip'
-      ? cueAtFrame(t.clips, frameStore.get(), showRef.current.frameRate, lane.ref.clipId) ?? t.clips.find(c => followsCue(lane, c))
+      ? (atFrame != null ? cueAtFrame(t.clips, atFrame, fps, lane.ref.clipId) : undefined)
+        ?? cueAtFrame(t.clips, frameStore.get(), fps, lane.ref.clipId) ?? t.clips.find(c => followsCue(lane, c))
       : undefined
     setSelection(prev => cue ? (prev.trackId === t.id && prev.cueId === cue.id ? prev : { trackId: t.id, cueId: cue.id })
       : prev.trackId === t.id ? prev : { trackId: t.id, cueId: null })
@@ -1134,6 +1163,14 @@ export default function App() {
       syncShow(prev => syncLayers(prev, comp))
     })
   }, [setShow])
+
+  // Timeline, ki pride v ospredje, sledi Areni takoj in ne šele ob naslednjem branju kompozicije
+  // (do 5 s): po ponovnem nalaganju kompozicije ima še stare id-je clipov, njegove steze
+  // parametrov clipov pa do uskladitve nimajo cilja in engine zanje ne pošlje nič
+  useEffect(() => {
+    const comp = compositionRef.current
+    if (comp) syncShow(prev => syncLayers(prev, comp))
+  }, [activeId, syncShow])
 
   // ── Automation targets: stable ref → live Resolume parameter id ─────────────
 
@@ -2408,21 +2445,21 @@ export default function App() {
         at += durF
       })
       if (!cues.length) return prev
-      tracks[trackIdx] = {
-        ...lt, clips: [...lt.clips, ...cues].sort(
-          (a, b) => smpteToFrames(a.time, prev.frameRate) - smpteToFrames(b.time, prev.frameRate)
-        ),
-      }
-      return { ...prev, tracks }
+      // Prepis kot v DaVinci Resolve (material.ts): clipi, na katere pade spust, so tam odrezani,
+      // razdeljeni ali odstranjeni; pod novim clipom nič ne ostane skrito
+      const ctx = { fps: prev.frameRate, lockEnvelopes: !!prev.lockEnvelopes, newId: (p: string) => `${p}${Date.now()}-${uid++}` }
+      return { ...prev, tracks: pruneAddedKeys(insertCues(prev.tracks, lt.id, cues, ctx), prev.frameRate) }
     })
   }, [fps, setShow])
 
-  const handleUpdateCue = useCallback((trackIdx: number, cueIdx: number, updates: Partial<ClipCue>) => {
+  // cueId: clip po id-ju (Inspector), ker se indeks po premiku spremeni, preden se panel znova
+  // nariše (puščice v polju Start)
+  const handleUpdateCue = useCallback((trackIdx: number, cueIdx: number, updates: Partial<ClipCue>, cueId?: string) => {
     setShow(prev => {
       let tracks = [...prev.tracks]
       const lt = tracks[trackIdx] as LayerTrack
-      if (!lt) return prev
-      const oldClip = lt.clips[cueIdx]
+      if (!lt || lt.type !== 'layer') return prev
+      const oldClip = cueId !== undefined ? lt.clips.find(c => c.id === cueId) : lt.clips[cueIdx]
       if (!oldClip) return prev
       const fps = prev.frameRate
       const { time, ...rest } = updates
@@ -2433,6 +2470,13 @@ export default function App() {
         const ctx = { fps, lockEnvelopes: !!prev.lockEnvelopes, newId: (p: string) => `${p}${Date.now()}-${uid++}` }
         const mat = extractCues(tracks, [oldClip.id], ctx)
         tracks = pruneAddedKeys(pasteMaterial(deleteCues(tracks, [oldClip.id], ctx, { keepLanes: true }), mat, f1, ctx, { keepIds: true, moveFrom: f0 }).tracks, fps)
+      }
+      const now = rest.duration !== undefined ? (tracks[trackIdx] as LayerTrack).clips.find(c => c.id === oldClip.id) : undefined
+      if (now && rest.duration !== now.duration) {
+        // Nova dolžina (desni rob, Inspector): sosedje, čez katere se clip raztegne, odstopijo
+        // prostor (prepis kot v DaVinci Resolve, material.ts resizeCue)
+        const ctx = { fps, lockEnvelopes: !!prev.lockEnvelopes, newId: (p: string) => `${p}${Date.now()}-${uid++}` }
+        tracks = pruneAddedKeys(resizeCue(tracks, now.id, smpteToFrames(now.time, fps), smpteToFrames(rest.duration!, fps), ctx), fps)
       }
       if (Object.keys(rest).length) {
         const cur = tracks[trackIdx] as LayerTrack
@@ -2510,6 +2554,10 @@ export default function App() {
       }] : []
       const lane: AutomationSubTrack = {
         id: laneId ?? `auto-${Date.now()}-${uid++}`, keyframes, enabled: true,
+        // Nova steza drži vrednost pred prvo in za zadnjo točko (prva točka = cela črta, kot v
+        // Ableton Live). Obstoječe steze ostanejo, kot so ('release'). Druga steza istega
+        // parametra (newLane) ostane 'release': tam odloča izbira steze po času (F1)
+        ...(newLane ? {} : { outside: 'hold' as const }),
         color: palette[sameScope % palette.length],
         // F3a: parameter clipa sledi svojim kosom sam od sebe; parameter layerja ob clipu dobi followsClips
         ...(binding === 'layer' ? { layerBound: true } : info.ref.scope === 'clip' ? {} : { followsClips: true }),
@@ -2532,6 +2580,27 @@ export default function App() {
       return { ...prev, tracks }
     })
   }, [syncShow])
+
+  // Način A: izbran clip pokaže svojo krivuljo (21. 12.: izbira clipa krivulje ni spremenila, zato je
+  // A način kazal stezo drugega clipa in clip je bil videti brez avtomatizacije). Ostane izbrana
+  // krivulja layerja, če sledi temu clipu; sicer steza tega clipa s točkami v kosu, s točkami, prva.
+  // Pogled (aLane, syncShow), ne urejanje.
+  useEffect(() => {
+    if (!automationMode || !selection.cueId) return
+    const ti = showRef.current.tracks.findIndex(t => t.id === selection.trackId)
+    const lt = showRef.current.tracks[ti] as LayerTrack | undefined
+    const cue = lt?.type === 'layer' ? lt.clips.find(c => c.id === selection.cueId) : undefined
+    if (!lt || !cue) return
+    const usable = (a: AutomationSubTrack) => followsCue(a, cue) && a.visible !== false && a.enabled !== false
+    const cur = lt.automations[aLaneIndex(lt)]
+    if (cur && usable(cur)) return
+    const fps = showRef.current.frameRate
+    const s = smpteToFrames(cue.time, fps), e = s + Math.max(1, smpteToFrames(cue.duration, fps))
+    const own = lt.automations.filter(usable)
+    const pick = own.find(a => a.keyframes.some(k => { const f = smpteToFrames(k.time, fps); return f >= s && f <= e }))
+      ?? own.find(a => a.keyframes.length) ?? own[0]
+    if (pick) handleChooseALane(ti, pick.id)
+  }, [automationMode, selection.cueId, selection.trackId, handleChooseALane])
 
   // ── Clip automation templates (clip right-click) ─────────────────────────────
   // Resolume JSON of a cue's clip: the live composition, else the last copy seen (clips of a
@@ -2818,13 +2887,11 @@ export default function App() {
         const idx = cur.automations.findIndex(a => sameRef(a.ref, fields.ref ?? target) && a.layerBound)
         const base = idx >= 0 ? cur.automations[idx] : fresh()
         const inRange = (f: number) => ranges.some(([a, b]) => f >= a && f <= b)
-        const byTime = new Map<string, Keyframe>()
-        for (const k of base.keyframes) if (!inRange(smpteToFrames(k.time, fr))) byTime.set(k.time, k)
-        for (const k of keys) {
-          const time = framesToSmpte(k.frame, fr)
-          byTime.set(time, { time, value: k.value, ease: k.ease, ...(k.option !== undefined ? { option: k.option } : {}) })
-        }
-        const lane = { ...base, keyframes: [...byTime.values()].sort((a, b) => smpteToFrames(a.time, fr) - smpteToFrames(b.time, fr)), ...(base.visible === false ? { visible: true } : {}) }
+        // Točke zunaj razpona ostanejo, prilepljene pridejo v razpon. Brez ključa po času: par
+        // (dve točki na isti sličici = skok) v kopirani stezi mora ostati par
+        const kept = base.keyframes.filter(k => !inRange(smpteToFrames(k.time, fr)))
+        const pasted: Keyframe[] = keys.map(k => ({ time: framesToSmpte(k.frame, fr), value: k.value, ease: k.ease, ...(k.option !== undefined ? { option: k.option } : {}) }))
+        const lane = { ...base, keyframes: [...kept, ...pasted].sort((a, b) => smpteToFrames(a.time, fr) - smpteToFrames(b.time, fr)), ...(base.visible === false ? { visible: true } : {}) }
         tracks[trackIdx] = { ...cur, expanded: true, automations: idx >= 0 ? cur.automations.map((a, i) => (i === idx ? lane : a)) : [...cur.automations, lane] }
       }
       return { ...prev, tracks }
@@ -2849,10 +2916,20 @@ export default function App() {
   // animating with a keyframe at the playhead, or toggle the keyframe at the playhead
   const handleToggleKey = useCallback((trackIdx: number, info: ParamInfo, real: number | string | boolean, binding: 'layer' | { cueId: string }) => {
     const lt = showRef.current.tracks[trackIdx] as LayerTrack
-    const frame = frameStore.get()
+    const fps = showRef.current.frameRate
+    let frame = frameStore.get()
+    // Parameter izbranega clipa, playhead pa ni na njem: key na začetek clipa (prej je šel k
+    // playheadu, zunaj clipa: bled, nikoli poslan, in clip je bil videti brez avtomatizacije)
+    const bcue = binding !== 'layer' && info.ref.scope === 'clip' ? lt?.clips.find(c => c.id === binding.cueId) : undefined
+    if (bcue) {
+      const s = smpteToFrames(bcue.time, fps), d = smpteToFrames(bcue.duration, fps)
+      if (d > 0 && (frame < s || frame >= s + d)) {
+        frame = s
+        infoStore.set(`Key at the start of ${bcue.clipName}: the playhead is not over this clip`)
+      }
+    }
     const value = normalize(info, real)
     const option = info.kind === 'choice' ? String(real) : undefined
-    const fps = showRef.current.frameRate
     const autoIdx = lt ? laneIndexAt(lt, info.ref, frame, fps) : -1
     if (autoIdx < 0) {
       const has = lt?.automations.some(a => sameRef(a.ref, info.ref))
@@ -2863,8 +2940,11 @@ export default function App() {
       return
     }
     const time = framesToSmpte(frame, fps)
-    const kfIdx = lt.automations[autoIdx].keyframes.findIndex(k => k.time === time)
-    if (kfIdx >= 0) handleDeleteKeyframe(trackIdx, autoIdx, kfIdx)
+    // Par na playheadu (dve točki na isti sličici): ◆ odstrani obe v enem koraku, sicer bi po
+    // prvem kliku ostal prižgan
+    const at = lt.automations[autoIdx].keyframes.flatMap((k, i) => (k.time === time ? [i] : []))
+    if (at.length > 1) handleDeleteKeyframes(at.map(kfIdx => ({ trackIdx, autoIdx, kfIdx })))
+    else if (at.length) handleDeleteKeyframe(trackIdx, autoIdx, at[0])
     else handleAddKeyframe(trackIdx, autoIdx, frame, value, option)
   }, [handleAddParam])
 
@@ -3085,21 +3165,40 @@ export default function App() {
   const rowKeysRef = useRef({ setDensity, setRowsAuto })
   rowKeysRef.current = { setDensity, setRowsAuto }
 
-  function handleAddKeyframe(trackIdx: number, autoIdx: number, frame: number, value: number, option?: string) {
+  // pair (platno: dvojni klik, klik na črto, "Add key"): na sličici, kjer je že ena točka, nova
+  // postane druga točka para (dve točki na isti sličici = skok, kot v Ableton Live; prva konča
+  // odsek do sličice, druga velja na njej). Brez pair (Inspector, fader, REC, snapshot) nova
+  // vrednost zamenja tisto, ki na sličici velja. Na sličici nikoli tri točke.
+  function handleAddKeyframe(trackIdx: number, autoIdx: number, frame: number, value: number, option?: string, pair = false) {
     setShow(prev => {
       const tracks = [...prev.tracks]
       const lt = tracks[trackIdx] as LayerTrack
       const autos = [...lt.automations]
       const auto = { ...autos[autoIdx] }
       const time = framesToSmpte(frame, prev.frameRate)
+      const range = (auto.kind ?? 'range') === 'range'
       const kf: Keyframe = {
-        time, value, ease: (auto.kind ?? 'range') === 'range' ? 'linear' : 'hold',
+        time, value, ease: range ? 'linear' : 'hold',
         ...(option !== undefined ? { option } : {}),
       }
-      // A keyframe already at this frame is replaced, not duplicated
-      auto.keyframes = [...auto.keyframes.filter(k => k.time !== time), kf].sort(
-        (a, b) => smpteToFrames(a.time, prev.frameRate) - smpteToFrames(b.time, prev.frameRate)
-      )
+      const there = auto.keyframes.flatMap((k, i) => (k.time === time ? [i] : []))
+      const same = (k: Keyframe) => Math.abs(k.value - value) < 1e-6 && (k.option ?? '') === (option ?? '')
+      if (there.length >= 2) {
+        // Par: platno zamenja vrednost bližnje od obeh točk, ostali drugo (ta velja na sličici)
+        const first = there[0], last = there[there.length - 1]
+        const hit = pair && Math.abs(auto.keyframes[first].value - value) < Math.abs(auto.keyframes[last].value - value) ? first : last
+        if (same(auto.keyframes[hit])) return prev
+        auto.keyframes = auto.keyframes.map((k, i) => (i === hit ? { ...k, value, ...(option !== undefined ? { option } : {}) } : k))
+      } else if (pair && range && there.length === 1) {
+        // Ista vrednost: par brez skoka bi bil samo skrita dvojna točka
+        if (same(auto.keyframes[there[0]])) return prev
+        auto.keyframes = [...auto.keyframes.slice(0, there[0] + 1), kf, ...auto.keyframes.slice(there[0] + 1)]
+      } else {
+        // A keyframe already at this frame is replaced, not duplicated
+        auto.keyframes = [...auto.keyframes.filter(k => k.time !== time), kf].sort(
+          (a, b) => smpteToFrames(a.time, prev.frameRate) - smpteToFrames(b.time, prev.frameRate)
+        )
+      }
       autos[autoIdx] = auto
       tracks[trackIdx] = { ...lt, automations: autos }
       return { ...prev, tracks }
@@ -3611,7 +3710,7 @@ export default function App() {
           <div className="timeline-section">
             <LaneHeaders
               tracks={viewTracks} selectedIdx={selectedTrackIdx}
-              selectedLaneId={selectedLaneId} onSelectLane={selectLane}
+              selectedLaneId={selectedLaneId} onSelectLane={selectLane} selectedCueId={selection.cueId}
               layerRowHeights={viewRowHeights} autoLaneHeights={effAutoLaneHeights}
               scrollY={scrollY} onViewportH={setLanesViewH}
               rulerStart={show.clock.offset || '00:00:00:00'} rulerLength={endFrame > 0 ? shortDuration(endFrame, fps) : '\u2014'}

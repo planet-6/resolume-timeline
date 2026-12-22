@@ -4,6 +4,7 @@
 import type { Show, LayerTrack, GroupTrack, AutomationSubTrack } from '../../shared/show'
 import { rv, type ResolumeComposition } from '../../shared/resolume'
 import { listParams, resolveRef, findById, oscAddress, type ParamInfo, type LaneTarget } from '../../shared/paramTree'
+import { isOrphanClipLane } from '../../shared/clipLanes'
 import type { LaneStatusMap } from './laneStatus'
 
 export interface Resolution {
@@ -17,6 +18,28 @@ export interface Resolution {
 // remembered by id so lanes on clips of other decks keep their parameters (ids stay valid
 // while the clip plays across a deck switch).
 const clipCache = new Map<number, any>()
+
+// Kateri clip je bil nazadnje v reži (layer | deck | reža) in kompozicija, ki je to povedala.
+// Ko ista reža prikazanega decka drži clip z istim imenom pod drugim id-jem in starega na layerju
+// ni več, je Arena kompozicijo naložila znova: stari id je mrtev. Iz predpomnilnika gre, sicer bi
+// steza, ki ga še nosi, dobila id-je parametrov, ki jih ni več (stanje ok, v Areno pa nič).
+const slotSeen = new Map<string, { id: number; name: string }>()
+let slotsOf: ResolumeComposition | null = null
+
+function forgetReplacedClips(comp: ResolumeComposition, deck: number | undefined) {
+  if (comp === slotsOf) return   // resolveShow teče ob vsakem urejanju: reže samo ob novi kompoziciji
+  slotsOf = comp
+  for (const l of comp.layers ?? []) {
+    const clips: any[] = (l as any)?.clips ?? []
+    clips.forEach((c, i) => {
+      if (c?.id == null) return
+      const key = `${(l as any).id}|${deck ?? ''}|${i}`, name = String(rv(c.name, ''))
+      const was = slotSeen.get(key)
+      if (was && was.id !== c.id && was.name === name && !clips.some(x => x?.id === was.id)) clipCache.delete(was.id)
+      if (!was || was.id !== c.id || was.name !== name) slotSeen.set(key, { id: c.id, name })
+    })
+  }
+}
 
 /** Adds a clip fetched by id (a clip playing from a deck Resolume isn't showing). */
 export function rememberClip(json: any) { if (json?.id != null) clipCache.set(json.id, json) }
@@ -62,8 +85,9 @@ export function resolveShow(show: Show, comp: ResolumeComposition | null): Resol
   const targets: Record<string, LaneTarget> = {}
   const updates: Resolution['updates'] = []
 
-  for (const l of comp?.layers ?? []) for (const c of (l as any)?.clips ?? []) if (c?.id != null) clipCache.set(c.id, c)
   const shownDeck = comp?.decks?.find(d => !!rv((d as any)?.selected, false))?.id
+  if (comp) forgetReplacedClips(comp, shownDeck)
+  for (const l of comp?.layers ?? []) for (const c of (l as any)?.clips ?? []) if (c?.id != null) clipCache.set(c.id, c)
 
   show.tracks.forEach((track, trackIdx) => {
     if (track.type !== 'layer' && track.type !== 'group') return
@@ -88,12 +112,18 @@ export function resolveShow(show: Show, comp: ResolumeComposition | null): Resol
           // Missing from the shown deck is only an error when it is the clip's own deck (or
           // there is just one deck); cues from before deck tagging have no deck to compare
           const multiDeck = (comp.decks?.length ?? 0) > 1
+          // Steza brez cuea (njen clip je dobil nov id, preden so steze šle s cuei): ni clip
+          // drugega decka, ki bi ga prikaz decka rešil, zato napaka (alarm) in ne "elsewhere"
+          if (!root && !isGroup && isOrphanClipLane(auto, lt.clips ?? [])) {
+            status[auto.id] = { state: 'broken', reason: `No clip on this layer uses it any more: its clip got a new id in Resolume (${auto.ref.label})` }
+            return
+          }
           if (!root && multiDeck && cue?.deckId !== shownDeck) {
             status[auto.id] = {
               state: 'elsewhere',
               reason: cue?.deckId != null
-                ? `Clip is in deck ${cue.deckName ?? cue.deckIndex ?? ''} — Resolume is showing another deck`
-                : 'Clip is not in the deck Resolume is showing — show its deck to check it',
+                ? `Clip is in deck ${cue.deckName ?? cue.deckIndex ?? ''}: Resolume is showing another deck`
+                : 'Clip is not in the deck Resolume is showing: show its deck to check it',
             }
             return
           }

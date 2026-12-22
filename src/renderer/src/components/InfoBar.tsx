@@ -8,6 +8,7 @@ const DEFAULT = `${TOUCH ? 'Tap' : 'Click'} a layer or clip in the timeline · ?
 
 export function InfoBar() {
   const canvasHint = useSyncExternalStore(infoStore.subscribe, infoStore.get)
+  const notice = useSyncExternalStore(infoStore.subscribe, infoStore.notice)
   const [domHint, setDomHint] = useState('')
   const [overCanvas, setOverCanvas] = useState(false)
   useEffect(() => {
@@ -23,6 +24,6 @@ export function InfoBar() {
     document.addEventListener('mouseover', over)
     return () => document.removeEventListener('mouseover', over)
   }, [])
-  const text = (overCanvas ? canvasHint : domHint) || DEFAULT
+  const text = notice || (overCanvas ? canvasHint : domHint) || DEFAULT
   return <div className="bottom-panel empty hint-bar info-bar" aria-live="off">{text}</div>
 }

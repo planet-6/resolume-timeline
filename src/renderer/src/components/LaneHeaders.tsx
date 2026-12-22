@@ -1,4 +1,4 @@
-import { isMergedFollower, mergedCount, laneIndexAt } from '../laneMerge'
+import { isMergedFollower, mergedCount, laneIndexAt, laneLeaders } from '../laneMerge'
 import { followsClips } from '../../../shared/clipLanes'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Track, LayerTrack, GroupTrack, Show, AutomationSubTrack, Keyframe, LaneKind, ClipCue, ParamRef } from '../../../shared/show'
@@ -50,6 +50,8 @@ interface Props {
   // F2e: izbrana steza (rumen rob, kot njena vrstica v panelu parametrov); klik na glavo steze jo izbere
   selectedLaneId?: string | null
   onSelectLane?: (trackIdx: number, autoId: string) => void
+  // Izbran clip (id cuea): glave stez, ki mu pripadajo, dobijo oznako (21. 12.)
+  selectedCueId?: string | null
   onToggleExpand: (idx: number) => void
   onToggleMute: (idx: number) => void
   onToggleLock: (idx: number) => void
@@ -223,7 +225,7 @@ function splitLabel(auto: AutomationSubTrack): { owner: string; param: string } 
 }
 
 export function LaneHeaders({
-  tracks, selectedIdx, selectedLaneId, onSelectLane, layerRowHeights, autoLaneHeights, scrollY, audioTrack, readOnly, onViewportH,
+  tracks, selectedIdx, selectedLaneId, onSelectLane, selectedCueId, layerRowHeights, autoLaneHeights, scrollY, audioTrack, readOnly, onViewportH,
   rulerStart, rulerLength, markerCount = 0, onAddMarker,
   composition, fps, laneStatus, overrides, onReenable, onToggleGroupCollapsed,
   onSelect, onToggleExpand, onToggleMute, onToggleLock, onResizeLayer, onResizeAutoLane,
@@ -454,14 +456,24 @@ export function LaneHeaders({
         </div>
       </div>
     )
+    // Izbran clip na tem layerju: njegove steze (parameter clipa, ⛓ layer) so označene
+    const selCue = !isGroup && selectedCueId ? lt.clips?.find(c => c.id === selectedCueId) : undefined
     return (
     <div className="auto-block" style={{ ['--parent-color' as any]: parentColor }}>
-    {lt.automations.map((auto, ai) => {
-                  if (auto.visible === false) return null
+    {lt.automations.map((lead, li) => {
+                  if (lead.visible === false) return null
                   // Združena steza clipa (F8): je v vrstici prve steze istega parametra, glave nima
-                  if (!isGroup && isMergedFollower(lt, auto.id)) return null
-                  const merged = !isGroup ? mergedCount(lt, auto.id) : 1
-                  const autoH = autoLaneHeights[auto.id] ?? DEFAULT_AUTO_H
+                  if (!isGroup && isMergedFollower(lt, lead.id)) return null
+                  const merged = !isGroup ? mergedCount(lt, lead.id) : 1
+                  // Združena vrstica z izbranim clipom: glava kaže njegovo stezo (vrednost, stanje, klik,
+                  // meni), ne vodje (diagnoza 21. 12., vzrok 7). Višina in ključ ostaneta vodjeva.
+                  const mi = merged > 1 && selCue
+                    ? lt.automations.findIndex(a => a.visible !== false && laneLeaders(lt).get(a.id) === lead.id && followsCue(a, selCue))
+                    : -1
+                  const auto = mi >= 0 ? lt.automations[mi] : lead
+                  const ai = mi >= 0 ? mi : li
+                  const rowSelected = auto.id === selectedLaneId || (merged > 1 && !!selectedLaneId && laneLeaders(lt).get(selectedLaneId) === lead.id)
+                  const autoH = autoLaneHeights[lead.id] ?? DEFAULT_AUTO_H
                   const isEditingThis = editing?.ti === i && editing?.ai === ai
                   const status = laneStatus[auto.id]
                   const broken = status?.state === 'broken'
@@ -488,8 +500,8 @@ export function LaneHeaders({
                     readOnly ? null : 'Right-click: change parameter, copy, paste, hide, delete',
                   ].filter(Boolean).join('\n')
                   return (
-                    <div key={auto.id}
-                      className={`lane-row auto-row ah-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${autoH < 52 ? 'short' : ''}${auto.id === selectedLaneId ? ' lane-selected' : ''}`}
+                    <div key={lead.id}
+                      className={`lane-row auto-row ah-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${autoH < 52 ? 'short' : ''}${rowSelected ? ' lane-selected' : ''}${selCue && followsCue(auto, selCue) ? ' lane-of-clip' : ''}`}
                       style={{ height: autoH, ['--own' as any]: st.color }}
                       onClick={() => onSelectLane?.(i, auto.id)}
                       onContextMenu={e => openMenu(e, i, ai)}>
@@ -577,7 +589,7 @@ export function LaneHeaders({
                           )}
                         </div>
                       </div>
-                      {!readOnly && <ResizeHandle onStart={y => setResizing({ id: auto.id, kind: 'auto', startY: y, startH: autoH })} />}
+                      {!readOnly && <ResizeHandle onStart={y => setResizing({ id: lead.id, kind: 'auto', startY: y, startH: autoH })} />}
                     </div>
                   )
                 })}
@@ -1028,6 +1040,18 @@ export function LaneHeaders({
                 <button className="dropdown-item" disabled={!laneClipboard || locked} onClick={run(() => onPasteCurve(menu.ti, menu.ai!))}
                   title="The copied curve on this lane's parameter, at the same times (keys there are replaced)">
                   Paste curve<span className="dropdown-key">keys only</span></button>
+                <div className="dropdown-sep" />
+                {/* Pred prvo / za zadnjo točko: 'hold' pošilja robno vrednost (nove steze), 'release'
+                    pusti parameter Areni (starejše steze). Preklop je en undo korak. */}
+                <div className="dropdown-title">Before / after keys</div>
+                <button className="dropdown-item" disabled={locked}
+                  title="Before the first and after the last key the lane keeps sending that key's value (a clip parameter: for every piece of its clip)"
+                  onClick={run(() => { if (lane.outside !== 'hold') onUpdateAutomation(menu.ti, menu.ai!, { outside: 'hold' }) })}>
+                  Hold value{lane.outside === 'hold' && <span className="dropdown-key on">✓</span>}</button>
+                <button className="dropdown-item" disabled={locked}
+                  title="Before the first and after the last key nothing is sent: Arena keeps the value it has"
+                  onClick={run(() => { if (lane.outside === 'hold') onUpdateAutomation(menu.ti, menu.ai!, { outside: 'release' }) })}>
+                  Leave Arena alone{lane.outside !== 'hold' && <span className="dropdown-key on">✓</span>}</button>
                 <div className="dropdown-sep" />
                 <button className="dropdown-item" onClick={run(() => onUpdateAutomation(menu.ti, menu.ai!, { visible: false }))}
                   title="Hide the lane: it keeps playing. ▸ lanes / the eye chip shows it again.">
