@@ -790,14 +790,28 @@ export default function App() {
     autoScrollRef.current = false
     setPxPerFrame(v.ppf); setScrollFrame(v.sf)
   }, [])
-  // + / -: okoli playheada, če je na zaslonu, sicer okoli sredine
-  const zoomKey = useCallback((f: number) => {
+  // Zoom (+ / -, gumbi, ⌘ + kolesce, uščip na sledni ploskvi) vedno okoli playheada: ta ostane na
+  // istem mestu na zaslonu; če ga ni na zaslonu, ga pogled pripelje na sredino
+  // ownScroll: klicatelj (uščip z dvema prstoma) sam postavi pogled; tu samo merilo, brez premika in sledenja
+  const zoomKey = useCallback((f: number, ownScroll = false) => {
     const ppf = pxPerFrameRef.current, sf = scrollFrameRef.current, w = canvasW()
+    if (ownScroll) {
+      const next = clampPpf(ppf * f)
+      pxPerFrameRef.current = next
+      setPxPerFrame(next)
+      return next
+    }
     const ph = frameStore.get()
-    const anchor = ph >= sf && ph <= sf + w / ppf ? ph : sf + w / ppf / 2
-    const next = clampPpf(ppf * f)
+    const onScreen = ph >= sf && ph <= sf + w / ppf
+    const x = onScreen ? (ph - sf) * ppf : w / 2
+    // Pogled je spet pri playheadu: med predvajanjem mu spet sledi
+    if (!onScreen) autoScrollRef.current = true
+    const next = clampPpf(ppf * f), scroll = Math.max(0, ph - x / next)
+    // Zrcali takoj: več dogodkov kolesca ali uščipa pred naslednjim renderjem računa od novega pogleda
+    pxPerFrameRef.current = next; scrollFrameRef.current = scroll
     setPxPerFrame(next)
-    setScrollFrame(Math.max(0, anchor - (anchor - sf) * ppf / next))
+    setScrollFrame(scroll)
+    return next
   }, [])   // eslint-disable-line react-hooks/exhaustive-deps
   const zoomKeysRef = useRef({ zoomBack, zoomKey })
   zoomKeysRef.current = { zoomBack, zoomKey }
@@ -1108,9 +1122,12 @@ export default function App() {
       }
       if (state.playing && autoScrollRef.current) {
         setScrollFrame(prev => {
+          // Ref, ne pxPerFrame iz časa naročnine: zoom (kolesce, uščip) premakne pogled za novo
+          // merilo že pred renderjem, star ppf bi tu playhead vrgel na drugo mesto (pregled 22. 12.)
+          const ppfNow = pxPerFrameRef.current
           const cw = canvasW()
-          const vf = cw / pxPerFrame
-          const px = (state.frame - prev) * pxPerFrame
+          const vf = cw / ppfNow
+          const px = (state.frame - prev) * ppfNow
           if (px > cw * 0.75) return state.frame - Math.floor(vf * 0.25)
           if (px < 0) return Math.max(0, state.frame)
           return prev
@@ -3439,7 +3456,7 @@ export default function App() {
     onSetMarkers: (markers: Show['markers']) => setShow(prev => ({ ...prev, markers })),
     onDropAudio: showMode || REMOTE ? undefined : handleDropAudioFile,
     onScrollY: handleScrollY, onScrollYTo: handleScrollYTo, onScrollFrame: setScrollFrame, onSeek: handleSeek,
-    onZoom: (f: number) => setPxPerFrame(p => clampPpf(p * f)), onZoomTo: zoomTo,
+    onZoom: zoomKey, onZoomTo: zoomTo,
     onSelectCue: selectCue, onSelectLane: selectLane, onClearSelection: clearSelection, onDropClip: handleDropClip, onPlaced: () => setPlacing(null), onUndo: undo,
     onScaleRows: handleScaleRows, onUpdateCue: handleUpdateCue, onEditTracks: handleEditTracks,
     onAddKeyframe: handleAddKeyframe, onUpdateKeyframe: handleUpdateKeyframe, onDeleteKeyframe: handleDeleteKeyframe,

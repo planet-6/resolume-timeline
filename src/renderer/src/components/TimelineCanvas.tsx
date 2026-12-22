@@ -465,7 +465,7 @@ interface Props {
   onScrollYTo: (y: number) => void      // touch pan / scrollbar: an exact position (1:1 with the finger)
   onScrollFrame: (f: number) => void
   onSeek: (frame: number) => void
-  onZoom: (factor: number) => void
+  onZoom: (factor: number, ownScroll?: boolean) => number | void
   onSelectCue: (trackIdx: number, cueIdx: number) => void
   // F2e: klik na stezo jo izbere (panel parametrov označi njeno vrstico); klik na prazno platno,
   // ravnilo ali Esc odznači (dok pokaže splošni Inspector)
@@ -2640,7 +2640,7 @@ function TimelineCanvasImpl({
   }
   // Touch: the key tapped last (the toolbar's Del deletes it)
   const tappedKfRef = useRef<KfHit | null>(null)
-  const pinchRef = useRef<{ cx: number; cy: number; dist: number } | null>(null)
+  const pinchRef = useRef<{ cx: number; cy: number; dist: number; centre: boolean } | null>(null)
 
   // How far the lanes can scroll: their full height against the space under the ruler
   // The content height only when rows change (renders come with every hover and drag),
@@ -2686,7 +2686,10 @@ function TimelineCanvasImpl({
       if (p?.timer) clearTimeout(p.timer)
       pressRef.current = null
       abortDrag()
-      pinchRef.current = fingers()
+      // Sidro se izbere ob začetku giba: playhead na zaslonu ostane na svojem mestu, playhead izven
+      // zaslona pride na sredino ob prvem zoomu; sredi giba pogled nikoli ne skoči nazaj nanj
+      const ph = frameStore.get(), cw = containerRef.current?.clientWidth ?? 600
+      pinchRef.current = { ...fingers(), centre: !(ph >= scrollFrame && (ph - scrollFrame) * pxPerFrame <= cw) }
       viewRef.current = { ppf: pxPerFrame, scroll: scrollFrame, y: scrollY }
       return
     }
@@ -2739,17 +2742,23 @@ function TimelineCanvasImpl({
   const pinchMove = () => {
     const pinch = pinchRef.current
     if (pinch && fingersRef.current.size >= 2) {
-      // Pan and zoom in one: the frame under the fingers' midpoint stays under it
+      // Pan and zoom in one: zoom okoli playheada (ostane na svojem mestu na zaslonu, ali pride na
+      // sredino, če ga ni na zaslonu), premik prstov pa premakne pogled
       const now = fingers(), view = viewRef.current
       const zoom = now.dist / pinch.dist
-      const ppf = Math.abs(zoom - 1) > 0.01 ? Math.max(PPF_MIN, Math.min(PPF_MAX, view.ppf * zoom)) : view.ppf
-      if (ppf !== view.ppf) onZoom(ppf / view.ppf)
-      const scroll = Math.max(0, pinch.cx / view.ppf + view.scroll - now.cx / ppf)
-      if (scroll !== view.scroll) onScrollFrame(scroll)
+      const want = Math.abs(zoom - 1) > 0.01 ? Math.max(PPF_MIN, Math.min(PPF_MAX, view.ppf * zoom)) : view.ppf
+      // App merilo omeji (celotna pesem): nadaljuj z merilom, ki ga je res nastavil, da pogled ne odplava
+      const got = want !== view.ppf ? onZoom(want / view.ppf, true) : undefined
+      const ppf = typeof got === 'number' ? got : want
+      const ph = frameStore.get(), cw = containerRef.current?.clientWidth ?? 600
+      const phX = pinch.centre ? cw / 2 : (ph - view.scroll) * view.ppf
+      // Brez zooma (samo premik prstov) pogled samo sledi prstom
+      const scroll = Math.max(0, (ppf !== view.ppf ? ph - phX / ppf : view.scroll) - (now.cx - pinch.cx) / ppf)
+      if (scroll !== view.scroll || got !== undefined) onScrollFrame(scroll)
       const y = clampScrollY(view.y + pinch.cy - now.cy)
       if (y !== view.y) onScrollYTo(y)
       viewRef.current = { ppf, scroll, y }
-      pinchRef.current = ppf !== view.ppf ? now : { ...now, dist: pinch.dist }
+      pinchRef.current = ppf !== view.ppf ? { ...now, centre: false } : { ...now, dist: pinch.dist, centre: pinch.centre }
     }
   }
 
