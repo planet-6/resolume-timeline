@@ -1221,3 +1221,11 @@ html:not(.touch) .ah-row:hover .ah-l2 .ah-chip { display: none; }
 .pp-group.scope-layer .pp-group-name, .pp-group.scope-clip .pp-group-name { color: var(--text); }
 .pp-foot { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-top: 1px solid var(--bg-gutter); background: var(--bg-track); }
 .pp-foot-label { font-size: var(--fs-ui); color: var(--text-dim); white-space: nowrap; }
+
+/* Prvi ⌘Q: opozorilo nad vsem (editor, SHOW, odmor), 3 s; klikov ne lovi */
+.quit-hint {
+  position: fixed; top: 30%; left: 50%; transform: translateX(-50%); z-index: 10000;
+  padding: var(--sp-3) var(--sp-5); border-radius: 8px; border: 1px solid var(--loop);
+  background: var(--bg-menu); color: var(--text-hi); font-size: var(--fs-title); font-weight: 600;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); pointer-events: none; white-space: nowrap;
+}

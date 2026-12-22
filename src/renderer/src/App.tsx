@@ -2177,6 +2177,14 @@ export default function App() {
 
   // The app menu (File, Edit): the same commands as the top bar and the keys. Edit › Undo in a
   // text field is the field's own undo; File › New / Open wait in SHOW mode, like the top bar
+  // Prvi ⌘Q: opozorilo nad vsem (tudi v SHOW in na odmoru, kjer spodnje vrstice ni), 3 s
+  const [quitHint, setQuitHint] = useState(false)
+  const quitHintTimer = useRef<number | null>(null)
+  const showQuitHint = () => {
+    setQuitHint(true)
+    if (quitHintTimer.current) clearTimeout(quitHintTimer.current)
+    quitHintTimer.current = window.setTimeout(() => setQuitHint(false), 3000)
+  }
   const menuRef = useRef({ handleNewShowfile, handleOpenShowfile, handleSaveShowfileAs, handleExportTimeline })
   menuRef.current = { handleNewShowfile, handleOpenShowfile, handleSaveShowfileAs, handleExportTimeline }
   useEffect(() => api.onMenuCmd?.((cmd: string) => {
@@ -2190,6 +2198,7 @@ export default function App() {
     } else if (cmd === 'ui-bigger') uiSizeStore.step(1)
     else if (cmd === 'ui-smaller') uiSizeStore.step(-1)
     else if (cmd === 'ui-auto') uiSizeStore.set('auto')
+    else if (cmd === 'quit-hint') showQuitHint()
     else if (cmd === 'save') saveRef.current()
     else if (cmd === 'saveAs') m.handleSaveShowfileAs()
     else if (cmd === 'export') m.handleExportTimeline()
@@ -3848,6 +3857,7 @@ export default function App() {
 
       {/* Spodaj ostane samo vrstica z namigom; inšpektor je v desnem doku (F6) */}
       {!activeIsBreak && !showMode && <InfoBar />}
+      {quitHint && <div className="quit-hint" role="status">Press ⌘Q again to quit Resolume Timeline</div>}
 
       {showSettings && (
         <ClockSettingsModal

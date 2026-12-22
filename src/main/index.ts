@@ -25,6 +25,10 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0) }
 const host = new EngineHost()
 
 let win: BrowserWindow | null = null
+// Res zapiramo (Quit potrjen in clipi spuščeni): šele takrat se okno zapre, prej ga rdeči X samo skrije
+let appQuitting = false
+// Rdeči X v celozaslonskem načinu: okno se skrije, ko izhod iz tega načina konča
+let hideAfterFs = false
 
 host.addSink((channel, payload) => {
   // The main window and the mini show window both show the engine
@@ -198,10 +202,40 @@ ipcMain.on('menu:native', (e, action: string) => {
 // which always stays open). UI size (F2d): Bigger / Smaller / Auto send menu:cmd, the window
 // sets its own zoom (VIEW › UI size; the page handles the keys first). Reload and DevTools only
 // in development: a reload mid-show drops the LTC decoder and the audio track.
+// Prvi ⌘Q samo opozori (okno se pokaže, spodaj sporočilo), drugi v 3 s zapre. Ponavljanje
+// držane tipke ne šteje (before-input-event spodaj), zato držanje ⌘Q ne zapre appa.
+const QUIT_WINDOW_MS = 3000
+let quitArmedAt = 0
+function menuQuit() {
+  const now = Date.now()
+  if (!win || win.isDestroyed() || now - quitArmedAt < QUIT_WINDOW_MS) { quitArmedAt = 0; app.quit(); return }
+  quitArmedAt = now
+  showWindow()
+  win.webContents.send('menu:cmd', 'quit-hint')
+}
+// Samodejno ponavljanje ⌘Q (držana tipka) v nobenem oknu ne sproži menija
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('before-input-event', (ev, input) => {
+    if (input.type === 'keyDown' && input.isAutoRepeat && input.meta && input.key.toLowerCase() === 'q') ev.preventDefault()
+  })
+})
+
 function buildMenu() {
   const mac = process.platform === 'darwin'
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(mac ? [{ role: 'appMenu' as const }] : []),
+    // Quit (⌘Q) zahteva drugi pritisk v 3 s: en zgrešen pritisk med showom ne ustavi vsega
+    ...(mac ? [{
+      label: app.name,
+      submenu: [
+        { role: 'about' as const },
+        { type: 'separator' as const },
+        { role: 'services' as const },
+        { type: 'separator' as const },
+        { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
+        { type: 'separator' as const },
+        { label: `Quit ${app.name}`, accelerator: 'Command+Q', click: () => menuQuit() },
+      ],
+    }] : []),
     // File and Edit run the app's own commands (the window's handlers): Edit › Undo undoes the
     // timeline, not only a text field. Keys reach the page first; these fire for a menu click,
     // or for a key the page left alone (⌘Z in a text field: its own undo, see menu:native)
@@ -294,7 +328,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
   // Spuščena datoteka ali povezava ne sme zamenjati strani appa
   guardNavigation(win.webContents)
-  // The mini window lives with the main one (closing the main window quits the app)
+  // The mini window lives with the main one (it closes when the app quits; the red X only hides)
   win.on('closed', () => { miniAppQuitting(); closeMini() })
   // The window runs the LTC decoder, the audio track and GO: a crashed one comes back at once
   // (the engine keeps playing meanwhile; the session brings the window back where it was)
@@ -302,29 +336,30 @@ function createWindow() {
     console.error('[RENDERER CRASH] reason:', details.reason, 'exitCode:', details.exitCode)
     if (details.reason !== 'clean-exit' && win && !win.isDestroyed()) setTimeout(() => win?.webContents.reload(), 500)
   })
-  // Show safety: closing the window quits the app, so ask while the timeline runs. Not a
-  // synchronous box: it would block the engine's tick (cues missed) until someone answers.
-  let closeOk = false, asking = false
+  // Rdeči X (in ⌘W) okno samo skrije: app, engine in mini okno tečejo naprej, nazaj s klikom na
+  // ikono v Docku. Zapre ga samo Quit. Okno v celozaslonskem načinu najprej zapusti ta način,
+  // sicer bi za njim ostal prazen črn Space.
+  // Samo na Macu: drugje skrito okno nima gumba v opravilni vrstici in appa ne bi bilo več mogoče zapreti
+  win.on('leave-full-screen', () => { if (hideAfterFs) { hideAfterFs = false; win?.hide() } })
+  win.on('show', () => { hideAfterFs = false })
   win.on('close', e => {
-    if (closeOk || !host.transport.playing || !win) return
+    if (appQuitting || !win || process.platform !== 'darwin') return
     e.preventDefault()
-    if (asking) return
-    asking = true
-    dialog.showMessageBox(win, {
-      type: 'warning', buttons: ['Keep running', 'Quit'], defaultId: 0, cancelId: 0,
-      message: 'The timeline is playing.', detail: 'Quitting stops the timeline and everything it sends to Resolume.',
-    }).then(({ response }) => {
-      asking = false
-      if (response === 1) { closeOk = true; win?.close() }
-    }, () => { asking = false })
+    if (hideAfterFs) return   // že zapušča celozaslonski način in se bo skrilo: drugi ⌘W ne sme znova preklopiti
+    if (win.isFullScreen()) { hideAfterFs = true; win.setFullScreen(false) }
+    else win.hide()
   })
 }
-
-app.on('second-instance', () => {
-  if (!win) return
+// Skrito okno se vrne (Dock, drugi zagon, ⌘Q opozorilo)
+function showWindow() {
+  if (!win || win.isDestroyed()) return
+  hideAfterFs = false   // klik v Docku med izhodom iz celozaslonskega načina: okno naj ostane
   if (win.isMinimized()) win.restore()
+  if (!win.isVisible()) win.show()
   win.focus()
-})
+}
+
+app.on('second-instance', () => showWindow())
 
 app.whenReady().then(() => {
   // macOS App Nap would slow the engine's timers while the app is in the background
@@ -337,18 +372,34 @@ app.whenReady().then(() => {
   applyRemote()
   // The mini window comes back if it was open when the app quit
   if (miniWasOpen()) openMini(process.env['ELECTRON_RENDERER_URL'], rendererFile())
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+  app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else showWindow() })
 })
 
-// One window: closing it quits (the engine has no UI left to show its state)
+// Vsa okna zaprta: samo med Quit (na Macu rdeči X okno skrije) ali drugje, kjer zapiranje konča app
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => { usb.stop(); webServer.stop(); host.dispose() })
 // A paused clip (transport stopped) would stay paused in Resolume: give it its play direction
 // back before the process exits
-let clipsReleased = false
+// Show safety: med predvajanjem Quit (meni, Dock, odjava) še vpraša. Ne sinhrono okno: ustavilo bi
+// tick enginea (zgrešeni cueji), dokler kdo ne odgovori. Clipi se spustijo šele po potrditvi.
+let clipsReleased = false, quitConfirmed = false, quitAsking = false
 app.on('before-quit', e => {
+  if (!quitConfirmed && host.transport.playing && win && !win.isDestroyed()) {
+    e.preventDefault()
+    if (quitAsking) return
+    quitAsking = true
+    showWindow()
+    dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Keep running', 'Quit'], defaultId: 0, cancelId: 0,
+      message: 'The timeline is playing.', detail: 'Quitting stops the timeline and everything it sends to Resolume.',
+    }).then(({ response }) => {
+      quitAsking = false
+      if (response === 1) { quitConfirmed = true; app.quit() }
+    }, () => { quitAsking = false })
+    return
+  }
   miniAppQuitting()
-  if (clipsReleased) return
+  if (clipsReleased) { appQuitting = true; return }
   e.preventDefault()
   clipsReleased = true
   host.releaseClips().finally(() => app.quit())
