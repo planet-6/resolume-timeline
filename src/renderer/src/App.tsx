@@ -3380,9 +3380,6 @@ export default function App() {
   }, [show.tracks, show.audioTrack, audioLoaded, waveformInfo, fps])  // waveformInfo: a new audio file
   endFrameRef.current = endFrame
   const addMarkerAtPlayhead = useCallback(() => window.dispatchEvent(new Event(ADD_MARKER_EVENT)), [])
-  // Pregled se skrije, ko pogled kaže celo pesem (od 0 do konca vsebine) ali ko je timeline prazen
-  const [canvasWidth, setCanvasWidth] = useState(0)
-  const overviewHidden = canvasWidth > 0 && (endFrame <= 0 || (scrollFrame <= 1 && scrollFrame + canvasWidth / pxPerFrame >= endFrame))
 
   // Pogled timelinea (F5): timeline se odpre s celo pesmijo (F2d), razen če shranjeni pogled še
   // velja: okno je podobno široko (± 20 %) in pogled ne kaže več kot pesem + 5 %. Dolžina pesmi
@@ -3725,14 +3722,14 @@ export default function App() {
           />
           {/* Touch: the edit toolbar's row (TimelineCanvas renders the buttons into it) */}
           {TOUCH && <div className="touch-edit-row" id="touch-edit-slot" />}
-          {/* Pregled (F2d, 24 px) se skrije, ko je cela pesem na zaslonu: prostor dobijo steze */}
-          {!overviewHidden && <OverviewBar
+          {/* Pregled (24 px) je vedno viden (22. 12.: skrivanje pri celi pesmi je motilo) */}
+          <OverviewBar
             tracks={show.tracks} markers={show.markers} fps={fps} decks={decks}
             endFrame={endFrame} playing={engineState.playing}
             readOnly={showMode} scrollFrame={scrollFrame} pxPerFrame={pxPerFrame}
             onScrollFrame={f => { autoScrollRef.current = false; setScrollFrame(f) }}
               onPxPerFrame={setPxPerFrame} onFit={() => zoomTo(null)} onSeek={handleSeek}
-          />}
+          />
           <div className="timeline-section">
             <LaneHeaders
               tracks={viewTracks} selectedIdx={selectedTrackIdx}
@@ -3798,7 +3795,6 @@ export default function App() {
               selectedTrackIdx={selectedTrackIdx} selectedCueIdx={selectedCueIdx} selectedLaneId={selectedLaneId}
               clipFadeUnavailable={clipFadeUnavailable} pasteLaneUnavailable={pasteLaneUnavailable}
               fadeKey={`${engineState.resolumeConnected ? 1 : 0}|${decksKey}|${clipCacheTick}`}
-              onWidth={setCanvasWidth}
               {...canvasHandlers}
             />
           </div>

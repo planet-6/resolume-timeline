@@ -435,7 +435,6 @@ interface Props {
   onSetTempoMap: (points: TempoPoint[]) => void
   /** Z (F5): zoom na izbiro [a, b] ali (null) na celo pesem */
   onZoomTo: (range: { a: number; b: number } | null) => void
-  onWidth?: (w: number) => void   // širina platna (App: pregled se skrije, ko je cela pesem na zaslonu)
   onSetDownbeat: (frame: number) => void   // ruler right-click: where bar 1 beat 1 is
   onSetMarkers: (markers: Marker[]) => void // ruler: add, move, rename, recolour, delete markers
   rulerMode: 'timecode' | 'bars'      // in effect; 'bars' only with a tempo
@@ -519,7 +518,7 @@ interface ClipColorPicker { x: number; y: number; trackIdx: number; cueIdx: numb
 export const TimelineCanvas = memo(TimelineCanvasImpl)
 
 function TimelineCanvasImpl({
-  tracks: tracksProp, markers, fps, tempo, tempoPoints, onSetTempoMap, onZoomTo, onWidth, rulerMode: rulerModeProp, snap, lockEnvelopes, playing, pxPerFrame, scrollFrame, draggingClip,
+  tracks: tracksProp, markers, fps, tempo, tempoPoints, onSetTempoMap, onZoomTo, rulerMode: rulerModeProp, snap, lockEnvelopes, playing, pxPerFrame, scrollFrame, draggingClip,
   autoLaneHeights, layerRowHeights, audioTrack, audioDuration, waveformInfo, audioMissing, onDropAudio, automationMode,
   scrollY, readOnly, laneStatus, overrides, decks, missingCues, tcOffset, onScrollY, onScrollYTo, onScrollFrame, onSeek, onZoom, onSelectCue,
   onDropClip, placing, onPlaced, onUndo, canUndo, canRedo, onScaleRows, onUpdateCue, onEditTracks, historyTick, onAddKeyframe, onUpdateKeyframe, onDeleteKeyframe,
@@ -1738,7 +1737,6 @@ function TimelineCanvasImpl({
 
   const drawRef = useRef(draw)
   drawRef.current = draw
-  const onWidthRef = useRef(onWidth); onWidthRef.current = onWidth
   // + Marker (kot nad ravnilom): marker na playheadu, urejevalnik ob njem
   const addMarkerAtPlayheadRef = useRef(() => {})
   addMarkerAtPlayheadRef.current = () => {
@@ -1757,7 +1755,7 @@ function TimelineCanvasImpl({
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const ro = new ResizeObserver(() => { setContainerH(container.clientHeight); onWidthRef.current?.(container.clientWidth); drawRef.current() })
+    const ro = new ResizeObserver(() => { setContainerH(container.clientHeight); drawRef.current() })
     ro.observe(container)
     // Moving the window to a display with another pixel ratio; the query is re-armed
     // for the new ratio after each change
