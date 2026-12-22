@@ -52,6 +52,8 @@ const SMPTE = /^\d{1,3}:\d{1,2}:\d{1,2}:\d{1,3}$/
 const isTime = (t: unknown) => typeof t === 'string' && SMPTE.test(t)
 const isKeys = (k: unknown) => Array.isArray(k) && k.every((kf: any) => kf && isTime(kf.time) && Number.isFinite(kf.value))
 const isLanes = (a: unknown) => Array.isArray(a) && a.every((l: any) => l && typeof l.id === 'string' && isKeys(l.keyframes))
+// xfade (lastni prehod reza) tu ne preverjamo: neveljavna vrednost (null iz NaN v JSON) bi zavrnila
+// cel timeline, engine pa jo že sam prezre (xfadeSeconds vrne null, rez dobi prehod layerja)
 const isClips = (c: unknown) => Array.isArray(c) && c.every((x: any) => x && isTime(x.time) && isTime(x.duration))
 const isCues = (c: unknown) => Array.isArray(c) && c.every((x: any) => x && isTime(x.time))
 // Each kind of track with the arrays the engine walks without checks. Steza, ki je že prestala,

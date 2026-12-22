@@ -42,8 +42,10 @@ export class OscClient {
 
   get isConnected() { return this.client !== null }
 
-  connectClip(layer: number, clip: number, releaseMs = 40) {
-    this.lastConnectedClip.set(layer, clip)
+  // key: po čem si layer zapomnimo (privzeto njegovo mesto). Scheduler da id layerja: layer, ki se
+  // v Areni premakne med connectom in clearom, je še vedno isti layer
+  connectClip(layer: number, clip: number, releaseMs = 40, key = layer) {
+    this.lastConnectedClip.set(key, clip)
     this.send(`/composition/layers/${layer}/clips/${clip}/connect`, 1)
     if (releaseMs > 0) {
       setTimeout(() => {
@@ -56,12 +58,12 @@ export class OscClient {
     this.send(`/composition/columns/${column}/connect`, 1)
   }
 
-  clearLayer(layer: number) {
+  clearLayer(layer: number, key = layer) {
     // Release the specific clip if it was held (release=false)
-    const lastClip = this.lastConnectedClip.get(layer)
+    const lastClip = this.lastConnectedClip.get(key)
     if (lastClip !== undefined) {
       this.send(`/composition/layers/${layer}/clips/${lastClip}/connect`, 0)
-      this.lastConnectedClip.delete(layer)
+      this.lastConnectedClip.delete(key)
     }
     // Send clear as momentary pulse
     this.send(`/composition/layers/${layer}/clear`, 1)

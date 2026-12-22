@@ -137,6 +137,11 @@ export interface ClipCue {
   // Dolžina medija v sličicah pri fps showa, prebrana iz Resolume ob spustu clipa (manjka =
   // ni znana). Clip 'edit' se ne more raztegniti čez konec medija; 'loop' se lahko.
   mediaLength?: number
+  // Lastni prehod reza v ta clip (sličice pri fps showa): kako dolgo Arena meša clip pred njim na
+  // istem layerju v tega. Manjka = prehod layerja v Areni (layer.transition.duration), 0 = oster rez.
+  // Velja samo, kjer je clip pred njim tik ob njem (cutBefore v shared/cues.ts) in ko playhead
+  // predvaja čez rez; skok ali premik ustavljenega playheada poveže clip s prehodom layerja.
+  xfade?: number
 }
 
 export interface AutomationSubTrack {
@@ -150,7 +155,10 @@ export interface AutomationSubTrack {
   options?: string[]  // ParamChoice option names (last known)
   enabled?: boolean   // false = lane draws but sends nothing (default true)
   visible?: boolean   // false = lane hidden in the view (still plays)
-  outside?: 'release' | 'hold'  // outside the first..last keyframe span: leave the param alone (default) or hold
+  // Pred prvo / za zadnjo točko: 'release' (tudi brez polja; vse steze, narejene pred 21. 12. 2026)
+  // pusti parameter Areni, 'hold' pošilja robno vrednost (prva točka = cela črta, kot v Ableton
+  // Live). Nove steze dobijo 'hold' (App handleAddParam); preklop je v meniju steze.
+  outside?: 'release' | 'hold'
   paramId?: number   // legacy: id stored by older shows; used only to migrate them to `ref`
   // Zastarelo (F3a): id cuea, ki mu je steza pripadala (ena steza na kos clipa). Selitev ob
   // nalaganju (shared/clipLanes.ts mergeClipLanes) kose združi v eno stezo brez clipId; nova
@@ -203,6 +211,10 @@ export interface CueEvent {
   release?: boolean
 }
 
+// Par (2026-12-21): steza ima lahko na eni sličici dve točki (nikoli tri) = skok, kot v Ableton
+// Live. Vrstni red v seznamu je vrstni red v času: prva konča odsek do sličice, druga velja na
+// njej in začne odsek naprej (sampleLane). Starejše verzije par odigrajo sličico pozneje (ob
+// skoku na točno to sličico) in ob urejanju lahko eno točko para izgubijo.
 export interface Keyframe {
   time: string
   value: number      // normalized 0..1 (choice: index / (n - 1), boolean: 0 | 1)

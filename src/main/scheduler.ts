@@ -5,8 +5,8 @@ import { ResolumeWs } from './resolume-ws'
 import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue } from '../shared/show'
 import { frameKeyframes, lowerBound, sampleLane } from '../shared/automation'
 import { toRestValue, normalize, type LaneTarget } from '../shared/paramTree'
-import { rv } from '../shared/resolume'
-import { continuesFrom, mediaStartOf } from '../shared/cues'
+import { rv, layerTransitionParam } from '../shared/resolume'
+import { continuesFrom, mediaStartOf, cutBefore, xfadeSeconds } from '../shared/cues'
 import { beatsAtFrame, tempoAt, tempoChangeFrames, tempoMapOf, type TempoMap } from '../shared/tempo'
 
 export type { LaneTarget }
@@ -16,6 +16,7 @@ const ECHO_MS = 600        // how long a value we sent may still come back from 
 const AUTOMATION_MS = 16   // playing: lanes are sampled and sent this often (≈ 60 a second)
 const AUTOMATION_STEP = 1e-5   // smallest change sent (normalised; 0.3 px of Position X)
 const RELEASE_MS = 600     // REC: no operator change for this long = parameter released
+const RETURN_OWED_MS = 30000   // vrnitev na deck, ki ni uspela (Arena je izginila): še tako dolgo jo poskusimo
 const RECORD_MS = 40       // REC: at most one keyframe per lane per 40 ms (one frame at 25 fps)
 const PREROLL_MS = 150     // cross-deck cues: deck switch starts this early (deck load ~100 ms)
 const DRIFT_FRAMES = 2            // drift guard: a playing clip further off than this is corrected
@@ -27,6 +28,16 @@ const TEMPO_RAMP_MS = 40          // tempo med prehodom gre v Areno največ tako
 const TEMPO_JUMP_BPM = 0.5        // večja sprememba (korak) gre takoj
 const TEMPO_STOPPED_MS = 250      // ustavljeno: tempo na playheadu gre z zakasnitvijo (scrub ne utripa)
 const TEMPO_EPS = 0.01            // manjša razlika ni sprememba (zaokroževanje Arene)
+// Lastni prehod reza (ClipCue.xfade): čas gre v Areno toliko pred rezom. Connect gre po OSC, čas
+// po REST: med kanaloma vrstni red ni zagotovljen, zato čas ne gre hkrati s connectom
+const XFADE_LEAD_MS = 200
+const XFADE_SETTLE_MS = 500       // toliko po koncu mešanja se vrne prehod layerja
+const XFADE_POLL_GUARD_MS = 200   // poizvedba, začeta prej kot toliko po našem pošiljanju, kaže staro vrednost
+const XFADE_EPS = 0.005           // sekunde: manjša razlika ni sprememba
+// Naslov OSC, ki nosi mesto layerja ali skupine (stare steze brez `ref`)
+const BOOT_ASK_MAX = 48            // zagon sredi showa: največ toliko clipov drugih deckov vprašamo po id-ju
+const LAYER_ADDR = /^\/composition\/layers\/(\d+)(?=\/)/
+const GROUP_ADDR = /^\/composition\/groups\/(\d+)(?=\/)/
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 // Equal within half a percent of the range (Resolume rounds floats), exact for discrete values
@@ -94,6 +105,35 @@ function cachedFrames(o: { time: string; duration?: string }, fps: number) {
 const timeF = (o: { time: string; duration?: string }, fps: number) => cachedFrames(o, fps).t
 const durF_ = (o: { time: string; duration?: string }, fps: number) => cachedFrames(o, fps).d
 
+// Ima layer kak rez z lastnim prehodom (ClipCue.xfade)? Po seznamu clipov (urejanje naredi novega).
+// Layer brez njih ne dobi ničesar od spodnjega: ne naročila na WebSocketu ne pošiljanja
+const xfadeCache = new WeakMap<ClipCue[], boolean>()
+function hasXfade(clips: ClipCue[]): boolean {
+  let v = xfadeCache.get(clips)
+  if (v === undefined) { v = clips.some(c => c.xfade !== undefined); xfadeCache.set(clips, v) }
+  return v
+}
+
+// Prehod enega layerja v Areni (layer.transition.duration, sekunde) in kaj engine z njim počne.
+// `base` je layerjev čas (operaterjev: Arena ali chip v glavi layerja), `sent` lastni čas reza, ki
+// ta hip velja v Areni namesto njega (null = v Areni je base).
+interface LayerTransition {
+  id: number             // id parametra
+  base: number
+  sent: number | null
+  // Zadnji lastni čas, za katerega poizvedba kompozicije še ni potrdila, da ga v Areni ni več.
+  // Taka vrednost nikoli ne postane `base` (PUT, ki ni prišel, odmev, ki zamuja): poizvedba, ki jo
+  // še vidi, pošlje base znova
+  stale: number | null
+  cueId: string | null   // rez (id clipa in njegov xfade), za katerega je (bil) čas nastavljen: isti ga ne nastavi dvakrat
+  fired: boolean         // rez se je že zgodil, Arena meša
+  until: number          // performance.now(), ko se vrne base
+  want: number           // zadnja naročena vrednost
+  dirty: boolean         // med pošiljanjem je prišla novejša
+  busy: Promise<void> | null
+  putAt: number          // Date.now() zadnjega pošiljanja (naročenega ali končanega)
+}
+
 export class Scheduler {
   private transport: Transport
   private osc: OscClient
@@ -106,7 +146,7 @@ export class Scheduler {
   private wasInside = new Set<string>()
   // Ena steza na parameter Arene (F1): katera je ta trenutek pošiljala (ključ: id parametra ali OSC naslov)
   private paramWinner = new Map<string, string>()
-  private arbCands = new Map<string, { auto: AutomationSubTrack; prio: number; rank: number }>()
+  private arbCands = new Map<string, { auto: AutomationSubTrack; track: LayerTrack | GroupTrack; prio: number; rank: number }>()
   private arbAll: { auto: AutomationSubTrack; inside: boolean }[] = []
   private targets = new Map<string, LaneTarget>()
   // Manual changes in Resolume on automated parameters: last value we sent / last value seen
@@ -125,6 +165,12 @@ export class Scheduler {
   private homeDeck = 0
   private shownDeck = 0
   private deckJobs = 0
+  // Vrnitev na operaterjev deck po cueju drugega decka še teče (deckJobs je že 0), in kdaj se je
+  // zadnji lastni preklop končal (Date.now()): poizvedba, začeta prej, lahko kaže vmesni deck
+  private deckReturning = false
+  // Vrnitev na operaterjev deck, ki ni uspela: s katerega decka, na katerega, do kdaj jo še poskusimo
+  private returnOwed: { home: number; from: number; until: number } | null = null
+  private deckSettledAt = 0
   private deckQueue: Promise<void> = Promise.resolve()
   // Bumped by stop, jumps and a new timeline: a queued cross-deck connect checks it is still wanted
   private epoch = 0
@@ -132,10 +178,22 @@ export class Scheduler {
   private eventCb: ((channel: string, payload: unknown) => void) | null = null
   private tickHandle: NodeJS.Timeout | null = null
   private tickCb: ((frame: number) => void) | null = null
-  // Which cue is currently showing on each Resolume layer (1-based index → cue id).
+  // Which cue is currently showing on each Resolume layer (layer key, see `keyOf` → cue id).
   // A clip end only clears the layer if that clip is still the one showing.
   private activeCue = new Map<number, string>()
   private connectedAt = new Map<number, number>()   // layer → Date.now() of our last connect
+  // Clip timelinea, ki ga je na layer dal engine in je tam (kolikor kažejo poizvedbe) še vedno:
+  // ključ layerja → cue. Engine počisti layer samo, dokler je na njem tak clip (skok na mesto brez
+  // clipa, drug timeline): clip, ki ga je operater sprožil z roko, ni naš in ostane, na kateremkoli
+  // layerju. Za razliko od activeCue preživi UNLINK / RELINK; pozabi se, ko layer počistimo sami ali
+  // ko poizvedba pokaže, da clipa tam ni več (operater ga je zamenjal ali ugasnil).
+  private ownCue = new Map<number, ClipCue>()
+  // Zagon sredi showa (po sesutju aplikacije): clipi timelinea so morda še v Areni, engine pa jih
+  // ni povezal sam. Enkrat, iz prve kompozicije, ko je timeline naložen: clip, ki je povezan na
+  // layerju in ga ima naloženi timeline na tem layerju, šteje za našega (adoptBoot). Česar se ne da
+  // dokazati, se ne čisti.
+  private bootPending = true
+  private bootComp: { id?: number; on: number[] }[] | null = null
   // Clips follow the playhead: stopped = paused on the playhead's frame, Play = resume from it.
   // pausedDir holds the play direction we replaced with '||' (clip id → layer, param, value).
   private linkedPlaying = false
@@ -156,32 +214,360 @@ export class Scheduler {
   private tempoSentAt = 0
   private tempoTimer: NodeJS.Timeout | null = null
 
+  // Prehodi layerjev v Areni po id-ju layerja (vsaka poizvedba kompozicije), po id-ju parametra,
+  // tisti z lastnim časom reza v veljavi, in layerji trenutnega timelinea, ki imajo kak tak rez
+  private layerTr = new Map<number, LayerTransition>()
+  private trByParam = new Map<number, LayerTransition>()
+  private trActive = new Set<LayerTransition>()
+  private xfadeLayers = new Set<number>()
+  private xfadeSig = ''
+
   // Operator changes arrive over Resolume's WebSocket; polling covers what it doesn't (yet)
   private ws: ResolumeWs
   private lastFullPoll = 0
+  // Arena odgovarja (zadnja poizvedba kompozicije, EngineHost.checkResolume). Ko je ni in ne
+  // predvajamo, ne držimo WebSocketa in parametrov ne sprašujemo: Arena, ki se zapira, čaka na
+  // odjemalce (65 s, izmerjeno 21. 12. 2026). Med predvajanjem se nič ne zapira (vrednosti gredo
+  // po WebSocketu): tam velja samo, kar pove vtičnica sama.
+  private arenaOk = false
+  private arenaOkAt = 0   // začetek zadnje uspešne poizvedbe (performance.now())
+  private wsLostAt = 0    // kdaj je Arena zadnjič sama zaprla vtičnico
+  /** Smemo Areno sproti brati (parametri stez, inšpektor)? */
+  readonly linkAllowed = () => this.arenaOk || this.transport.playing
+  // WebSocket po tem, ko ga je Arena zaprla sama: nov šele, ko poizvedba, začeta po tem, dobi kompozicijo
+  private wsAllowed = () => this.transport.playing || (this.arenaOk && this.arenaOkAt >= this.wsLostAt)
 
   constructor(transport: Transport, osc: OscClient, rest: ResolumeRest) {
     this.transport = transport
     this.osc = osc
     this.rest = rest
-    this.ws = new ResolumeWs(() => ({ host: rest.host, port: rest.port }))
+    this.ws = new ResolumeWs(() => ({ host: rest.host, port: rest.port }), this.wsAllowed)
     this.ws.onUpdate((id, value, initial) => this.onParamUpdate(id, value, initial))
+    this.ws.onDrop(() => { this.wsLostAt = performance.now() })
+  }
+
+  /** Arena je po WebSocketu poslala velik izpis (kompozicija ob povezavi in ob spremembi
+   *  strukture): lastnik naj kompozicijo prebere zdaj, ne šele ob naslednji redni poizvedbi. */
+  onStructureHint(cb: () => void) { this.ws.onStructure(cb) }
+
+  /** Izid poizvedbe kompozicije (startedAt = kdaj se je začela, performance.now()): odpre ali zapre WebSocket. */
+  noteArena(ok: boolean, startedAt: number) {
+    this.arenaOk = ok
+    if (ok) this.arenaOkAt = startedAt
+    this.ws.check()
+  }
+
+  // ── Kje je kaj v Areni ta hip ─────────────────────────────────────────────────────────────
+  // Timeline sledi layerjem in clipom po id-ju, Arena pa connect in clear sprejme samo po mestu
+  // (indeks layerja, reža clipa). Mesta v showu popravlja okno, ko sinhronizira kompozicijo
+  // (syncLayers): do takrat (okno zasedeno, skrito, zaprto, timeline, ki ni spredaj) so stara, in
+  // nov layer pod obstoječimi v Areni je pomenil clip na napačnem layerju. Zato engine mesta bere
+  // iz svoje zadnje kompozicije, ob pošiljanju: stanje po layerjih (activeCue, linkPending ...) je
+  // po ključu layerja (njegov id), ki se ob premiku ne spremeni, mesto se določi šele v naslovu.
+  // Mesto iz showa velja samo, dokler kompozicije še nismo videli (Arena ob zagonu ni dosegljiva).
+  private layerPos: Map<number, number> | null = null         // id layerja → indeks (od 1); null = še brez kompozicije
+  // id layerja → id decka → (id clipa → reža). Kompozicija kaže samo clipe prikazanega decka: reže
+  // drugih deckov ostanejo, kot so bile, ko je bil tisti deck nazadnje prikazan (0 = brez deckov)
+  private clipSlots = new Map<number, Map<number, Map<number, number>>>()
+  private groupPos = new Map<number, number>()                 // id skupine → indeks (od 1)
+  private storedPos = new Map<number, number>()                // id layerja → indeks iz showa
+  private layoutAt = -Infinity
+  private layoutSig = ''
+
+  /** Mesta layerjev, clipov prikazanega decka in skupin iz kompozicije (startedAt = začetek
+   *  poizvedbe, performance.now(): starejši odgovor ne povozi novejšega). Enako šteje okno v
+   *  syncLayers, zato se z njim ne more razhajati: engine ima vedno isto ali novejšo kompozicijo. */
+  noteLayout(comp: unknown, startedAt: number) {
+    const c = comp as { layers?: unknown; layergroups?: unknown; decks?: unknown } | null
+    const layers = Array.isArray(c?.layers) ? (c!.layers as any[]).filter(Boolean) : []
+    // Kompozicija brez layerjev (Arena jo nalaga ali podira) ne pove ničesar
+    if (!layers.length || !(startedAt >= this.layoutAt)) return
+    this.layoutAt = startedAt
+    const decks = Array.isArray(c?.decks) ? (c!.decks as any[]).filter(Boolean) : []
+    const shown = decks.find(d => rv(d.selected, false))
+    const deck = typeof shown?.id === 'number' ? shown.id as number : 0
+    const pos = new Map<number, number>()
+    let sig = ''
+    layers.forEach((l, i) => {
+      if (typeof l.id !== 'number') return
+      sig += l.id + ','
+      if (pos.has(l.id)) return
+      pos.set(l.id, i + 1)
+      const m = new Map<number, number>()
+      if (Array.isArray(l.clips)) l.clips.forEach((clip: any, ci: number) => { if (typeof clip?.id === 'number') m.set(clip.id, ci + 1) })
+      let byDeck = this.clipSlots.get(l.id)
+      if (!byDeck) this.clipSlots.set(l.id, byDeck = new Map())
+      byDeck.set(deck, m)
+      // Decki, ki jih ni več (zbrisan deck, znova naložena kompozicija: novi id-ji), odpadejo
+      if (byDeck.size > 1) for (const d of [...byDeck.keys()]) if (d !== deck && !decks.some(x => x.id === d)) byDeck.delete(d)
+    })
+    for (const id of [...this.clipSlots.keys()]) if (!pos.has(id)) this.clipSlots.delete(id)
+    const groups = new Map<number, number>()
+    if (Array.isArray(c?.layergroups)) (c!.layergroups as any[]).filter(Boolean).forEach((g, gi) => { if (typeof g.id === 'number' && !groups.has(g.id)) groups.set(g.id, gi + 1) })
+    if (this.layoutSig && sig !== this.layoutSig) console.log(`[scheduler] Arena layers changed: ${pos.size} layers now`)
+    this.layoutSig = sig
+    this.layerPos = pos
+    this.groupPos = groups
+  }
+
+  // Ključ layerja za stanje enginea, 0 = layer ni dosegljiv (nič se ne pošlje). Id layerja v Areni;
+  // steza brez id-ja (ročno narejen show) po svojem shranjenem mestu (negativen ključ). Steza, ki
+  // jo je okno označilo kot offline (indeks 0), ostane offline, dokler okno ne reče drugače.
+  private keyOf(lt: LayerTrack): number {
+    const stored = lt.resolumeLayerIndex
+    if (!(stored >= 1)) return 0
+    const id = lt.resolumeLayerId
+    if (!(typeof id === 'number' && id > 0)) return -stored
+    // Kompozicija je znana in layerja v njej ni: zbrisan (ali druga kompozicija). Njegovo staro
+    // mesto je zdaj mesto drugega layerja
+    return this.layerPos && !this.layerPos.has(id) ? 0 : id
+  }
+
+  // Mesto layerja v Areni ta hip (od 1), 0 = ga ni
+  private indexOf(layer: number): number {
+    if (layer < 0) return -layer
+    return (this.layerPos ? this.layerPos.get(layer) : this.storedPos.get(layer)) ?? 0
+  }
+
+  // Reža clipa na njegovem layerju ta hip: po id-ju clipa, samo na cuejevem layerju (clip z istim
+  // id-jem drugje ni cuejev). Clip drugega decka: kjer je bil, ko je bil njegov deck nazadnje
+  // prikazan. Clip, ki ga engine še ni videl (novi id-ji po ponovnem nalaganju kompozicije, deck
+  // še ni bil prikazan), ostane v reži iz showa
+  private slotOf(layer: number, cue: ClipCue): number {
+    const byDeck = this.clipSlots.get(layer)
+    if (byDeck) for (const m of byDeck.values()) { const slot = m.get(cue.clipId); if (slot !== undefined) return slot }
+    return cue.clipIndex
+  }
+
+  // OSC connect na mesto, kjer sta layer in clip zdaj
+  private oscConnect(layer: number, cue: ClipCue, releaseMs: number) {
+    const idx = this.indexOf(layer)
+    if (idx >= 1) this.osc.connectClip(idx, this.slotOf(layer, cue), releaseMs, Math.abs(layer))
+  }
+
+  // Naslov stare steze brez `ref` (pošilja po OSC). Naslov nosi mesto layerja ali skupine: ko je
+  // to mesto steze, na kateri leži, gre vrednost tja, kjer je ta layer zdaj. null = layerja ni več.
+  // Naslov, ki kaže drugam (ročno vpisan), ostane, kot je.
+  private oscTarget(auto: AutomationSubTrack, track: LayerTrack | GroupTrack): string | null {
+    if (track.type === 'layer') {
+      const m = LAYER_ADDR.exec(auto.target)
+      if (!m) return auto.target
+      const stored = track.resolumeLayerIndex
+      if (!(stored >= 1)) return null   // layer offline: njegovo staro mesto je lahko drug layer
+      if (Number(m[1]) !== stored) return auto.target
+      const idx = this.indexOf(this.keyOf(track))
+      return idx < 1 ? null : idx === stored ? auto.target : `/composition/layers/${idx}${auto.target.slice(m[0].length)}`
+    }
+    const m = GROUP_ADDR.exec(auto.target)
+    if (!m) return auto.target
+    const stored = track.resolumeGroupIndex
+    if (!(stored >= 1)) return null
+    if (Number(m[1]) !== stored || !this.layerPos) return auto.target
+    const idx = this.groupPos.get(track.resolumeGroupId) ?? 0
+    return idx < 1 ? null : idx === stored ? auto.target : `/composition/groups/${idx}${auto.target.slice(m[0].length)}`
   }
 
   loadShow(show: Show) {
     const first = this.show === null
     this.show = show
+    for (const t of show.tracks) {
+      if (t.type !== 'layer') continue
+      const lt = t as LayerTrack
+      if (lt.resolumeLayerIndex >= 1 && typeof lt.resolumeLayerId === 'number') this.storedPos.set(lt.resolumeLayerId, lt.resolumeLayerIndex)
+    }
     if (show.frameRate !== this.transport.fps) this.transport.setFps(show.frameRate)
     this.transport.freewheelFrames = show.clock.freewheelFrames ?? 5
     // Edits arrive many times while playing; resetting lastFrame here would skip the
     // cues between the last tick and now.
     if (first) this.lastFrame = this.transport.now()
+    if (first && this.bootComp) this.adoptBoot()
     this.dropGoneLanes()
     this.indexLanes()
+    this.indexXfadeLayers()
     // Only lanes whose value at the playhead changed are sent (dedupe by lane); re-sending
     // everything on every edit would overwrite what the operator does in Resolume.
     this.updateAllAutomation(this.automationFrame())
     this.relinkEdited()
+  }
+
+  // ── Lastni prehod reza (ClipCue.xfade) ────────────────────────────────────────────────────
+  // Layer ima v Areni en čas prehoda. Rez z lastnim časom ga za čas mešanja zamenja: XFADE_LEAD_MS
+  // pred rezom gre v Areno čas reza, XFADE_SETTLE_MS po koncu mešanja spet layerjev. Samo med
+  // predvajanjem čez rez; skok, premik ustavljenega playheada, Stop pred rezom, UNLINK, drug
+  // timeline in izhod vrnejo layerjev čas takoj. Kar v tem času nastavi operater, je njegovo.
+
+  /** Layerji timelinea z rezi, ki imajo lasten prehod: samo njihov parameter poslušamo. */
+  private indexXfadeLayers() {
+    let sig = ''
+    for (const t of this.show?.tracks ?? [])
+      if (t.type === 'layer' && hasXfade((t as LayerTrack).clips)) sig += (t as LayerTrack).resolumeLayerId + ','
+    if (sig === this.xfadeSig) return
+    this.xfadeSig = sig
+    this.xfadeLayers = new Set(sig.split(',').filter(Boolean).map(Number))
+    this.syncWsParams()
+  }
+
+  /** Prehodi layerjev iz poizvedbe kompozicije (polledAt = kdaj se je začela, Date.now()). Layerju,
+   *  na katerem ta hip velja lastni čas reza, v odgovor zapiše layerjev čas: glava layerja, rampe na
+   *  platnu in inšpektor kažejo, kar je nastavil operater, ne trenutnega reza. */
+  noteLayerTransitions(layers: unknown[], polledAt: number) {
+    let resub = false
+    const seen = new Set<number>()
+    for (const l of layers as any[]) {
+      const lid = l?.id, tr = layerTransitionParam(l)
+      if (typeof lid !== 'number' || !tr || !Number.isFinite(tr.seconds)) continue
+      seen.add(lid)
+      let e = this.layerTr.get(lid)
+      if (!e || e.id !== tr.paramId) {
+        // Nov layer ali znova naložena kompozicija (novi id-ji): kar je veljalo za starega, ne velja več
+        if (e) this.forgetTransition(lid, e)
+        e = { id: tr.paramId, base: tr.seconds, sent: null, stale: null, cueId: null, fired: false, until: 0, want: tr.seconds, dirty: false, busy: null, putAt: 0 }
+        this.layerTr.set(lid, e)
+        this.trByParam.set(e.id, e)
+        if (this.xfadeLayers.has(lid)) resub = true
+      } else this.seeTransition(e, tr.seconds, polledAt)
+      if ((e.sent !== null || e.stale !== null) && tr.seconds !== e.base) l.transition.duration.value = e.base
+    }
+    for (const [lid, e] of this.layerTr) if (!seen.has(lid)) { this.forgetTransition(lid, e); if (this.xfadeLayers.has(lid)) resub = true }
+    if (resub) this.syncWsParams()
+  }
+
+  private forgetTransition(layerId: number, e: LayerTransition) {
+    this.layerTr.delete(layerId)
+    if (this.trByParam.get(e.id) === e) this.trByParam.delete(e.id)
+    this.trActive.delete(e)
+  }
+
+  // Čas prehoda, kot ga javlja Arena. askedAt = začetek poizvedbe (Date.now()); brez njega je to
+  // sporočilo WebSocketa. Poizvedba je posnetek stanja (potrdi ali popravi), sporočilo je sprememba.
+  private seeTransition(e: LayerTransition, v: number, askedAt?: number) {
+    if (!Number.isFinite(v)) return
+    const poll = askedAt !== undefined
+    const same = (a: number, b: number) => Math.abs(a - b) < XFADE_EPS
+    // Poizvedba, začeta pred našim pošiljanjem (ali med njim), kaže staro vrednost
+    if (poll && (e.busy || askedAt < e.putAt + XFADE_POLL_GUARD_MS)) return
+    if (!poll) {
+      // Odmev lastnega pošiljanja ni sprememba
+      const now = Date.now()
+      if ((this.recentSent.get(e.id) ?? []).some(x => now - x.at < ECHO_MS && same(Number(x.value), v))) return
+    }
+    if (e.sent !== null) {
+      if (same(v, e.sent)) return
+      // Med lastnim časom reza je v Areni nekaj drugega: operater ga je nastavil (ali naš PUT ni
+      // prišel). Njegova vrednost velja, ta rez je njegov (cueId ostane, da ga ne nastavimo znova)
+      e.stale = e.sent
+      e.sent = null
+      e.fired = false
+      this.trActive.delete(e)
+      e.base = v
+      return
+    }
+    if (e.stale !== null) {
+      if (same(v, e.stale) && !same(v, e.base)) {
+        // Naš čas reza je ostal v Areni (vračilo ni prišlo): layerjev čas še enkrat, ne med UNLINK
+        if (poll && !this.detached) void this.sendTransition(e, e.base)
+        return
+      }
+      if (poll) e.stale = null
+    }
+    e.base = v
+  }
+
+  /** Aplikacija je parameter nastavila sama (chip v glavi layerja, inšpektor): če je to prehod
+   *  layerja, je to od zdaj njegov čas, tudi sredi lastnega časa reza. */
+  noteAppSet(paramId: number, value: unknown) {
+    const e = this.trByParam.get(paramId)
+    if (!e || typeof value !== 'number' || !Number.isFinite(value)) return
+    e.base = value
+    e.putAt = Date.now()   // poizvedba, začeta pred tem, kaže staro vrednost
+    if (e.sent !== null) { e.stale = e.sent; e.sent = null; e.fired = false; this.trActive.delete(e) }
+  }
+
+  // Čas prehoda v Areno po REST, po en PUT naenkrat na parameter, zadnja vrednost zmaga: vrstni red
+  // (čas reza, potem layerjev) je tako zagotovljen in na konec se da počakati (izhod iz aplikacije)
+  private sendTransition(e: LayerTransition, value: number): Promise<void> {
+    this.noteSent(e.id, value)   // odmev po WebSocketu ni operaterjev premik
+    e.want = value
+    e.putAt = Date.now()
+    if (e.busy) { e.dirty = true; return e.busy }
+    e.busy = (async () => {
+      try {
+        do {
+          e.dirty = false
+          await this.rest.setParamById(e.id, e.want)
+          e.putAt = Date.now()
+        } while (e.dirty)
+      } catch { /* REST ne meče; za vsak primer */ } finally { e.busy = null }
+    })()
+    return e.busy
+  }
+
+  private restoreTransition(e: LayerTransition): Promise<void> | null {
+    this.trActive.delete(e)
+    if (e.sent === null) return null
+    e.stale = e.sent
+    e.sent = null
+    e.cueId = null
+    e.fired = false
+    return this.sendTransition(e, e.base)
+  }
+
+  /** Vsi layerji nazaj na svoj čas prehoda (skok, UNLINK, drug timeline, izhod). Konča se, ko Arena odgovori. */
+  restoreTransitions(): Promise<unknown> {
+    // Rez, ki ga je prevzel operater, je po skoku spet rez timelinea
+    for (const e of this.layerTr.values()) if (e.sent === null) e.cueId = null
+    return Promise.all([...this.trActive].map(e => this.restoreTransition(e)))
+  }
+
+  // Vsak tick: mešanje je končano (čas Arene, teče tudi ustavljeno), layer dobi svoj čas nazaj
+  private expireTransitions() {
+    if (!this.trActive.size) return
+    const now = performance.now()
+    for (const e of [...this.trActive]) if (now >= e.until) void this.restoreTransition(e)
+  }
+
+  // Stop pred rezom: čas, nastavljen za rez, ki ga ne bo, gre takoj nazaj. Mešanje, ki že teče,
+  // se izteče s svojim časom (Arena ga konča tudi ustavljena)
+  private dropArmedTransitions() {
+    for (const e of [...this.trActive]) if (!e.fired) void this.restoreTransition(e)
+  }
+
+  // Prehod layerja, ki ga smemo zamenjati: Arena ga je javila in nobena steza ga ne avtomatizira
+  // (parameter ima enega lastnika: steza na Transition Duration ga vodi sama)
+  private cutTransition(lt: LayerTrack): LayerTransition | null {
+    const e = this.layerTr.get(lt.resolumeLayerId)
+    return e && !this.lanesByParam.has(e.id) ? e : null
+  }
+
+  // Rez v `clip` je čez aheadMs (0 = zdaj): v Areni naj velja njegov čas, ali layerjev, če svojega
+  // nima. Pošlje samo, kadar se vrednost razlikuje od tiste, ki tam že velja.
+  private armCut(e: LayerTransition, lt: LayerTrack, clip: ClipCue, fps: number, aheadMs: number) {
+    const now = performance.now()
+    const key = `${clip.id}|${clip.xfade}`   // urejen xfade tik pred rezom je nov rez
+    if (e.cueId === key) {
+      // Že nastavljen za ta rez (ali ga je prevzel operater). Ob rezu rok šteje od zdaj: timecode,
+      // ki je vmes zastal, ga ne prehiti
+      if (aheadMs === 0 && e.sent !== null && !e.fired) { e.fired = true; e.until = now + e.sent * 1000 + XFADE_SETTLE_MS }
+      return
+    }
+    let want: number | null = null
+    if (clip.xfade !== undefined) {
+      const clips = lt.clips
+      const prev = cutBefore(clips.length, k => timeF(clips[k], fps), k => durF_(clips[k], fps), clips.indexOf(clip), TAKEOVER_FRAMES)
+      // Clip, ki samo teče naprej (razrezan v urejevalniku), se ne poveže znova: Arena nima česa mešati
+      if (prev >= 0 && !continuesFrom(clips[prev], clip, t => smpteToFrames(t, fps))) want = xfadeSeconds(clip, fps)
+    }
+    if (want === null || Math.abs(want - e.base) < XFADE_EPS) {
+      // Rez brez lastnega časa (ali z enakim, kot ga ima layer): pred njim mora veljati layerjev
+      if (e.sent !== null) void this.restoreTransition(e)
+      return
+    }
+    if (e.sent === null || Math.abs(e.sent - want) >= XFADE_EPS) void this.sendTransition(e, want)
+    e.sent = want
+    e.cueId = key
+    e.fired = aheadMs === 0
+    e.until = now + aheadMs + want * 1000 + XFADE_SETTLE_MS
+    this.trActive.add(e)
   }
 
   // An edit of the clip the playhead stands in (follow switched, media start, moved) takes
@@ -192,9 +578,9 @@ export class Scheduler {
     const fps = this.show.frameRate, T = this.transport.now()
     for (const track of this.show.tracks) {
       if (track.type !== 'layer') continue
-      const lt = track as LayerTrack, layer = lt.resolumeLayerIndex
+      const lt = track as LayerTrack, layer = this.keyOf(lt)
       const clip = clipAt(lt, T, fps)
-      if (layer < 1 || !clip || this.activeCue.get(layer) !== clip.id) continue
+      if (!layer || !clip || this.activeCue.get(layer) !== clip.id) continue
       const sig = linkSig(clip)
       const prev = this.linkedSig.get(layer)
       this.linkedSig.set(layer, sig)
@@ -277,6 +663,8 @@ export class Scheduler {
   private syncWsParams() {
     const ids = new Set([...this.targets.values()].map(t => t.paramId))
     if (this.arenaTempo) ids.add(this.arenaTempo.id)
+    // Prehodi layerjev z lastnimi časi rezov: operaterjeva sprememba v Areni pride takoj
+    for (const lid of this.xfadeLayers) { const e = this.layerTr.get(lid); if (e) ids.add(e.id) }
     this.ws.setParams(ids)
   }
 
@@ -337,11 +725,46 @@ export class Scheduler {
   onEvent(cb: (channel: string, payload: unknown) => void) { this.eventCb = cb }
 
   /** Deck list from the latest composition poll. */
-  setDecks(decks: { id: number; name: string; selected: boolean }[]) {
+  setDecks(decks: { id: number; name: string; selected: boolean }[], polledAt = Date.now()) {
     this.decks = decks.map(d => ({ id: d.id, name: d.name }))
     // While our own deck switches run, the poll may show a transient deck
     const sel = decks.findIndex(d => d.selected) + 1
-    if (sel > 0 && this.deckJobs === 0) { this.homeDeck = sel; this.shownDeck = sel }
+    if (sel > 0 && !this.deckBusy(polledAt)) {
+      // Vrnitev, ki ni uspela (Arena je izginila sredi preklopa), dolgujemo še: Arena je spet tu in
+      // kaže deck, s katerega bi se morali vrniti. Brez tega je engine ta deck vzel za operaterjevega
+      // in Arena je ostala na njem do konca (regresijski test 21. 12., t2-offline-play)
+      const owed = this.returnOwed
+      this.returnOwed = null
+      if (owed && sel === owed.from && sel !== owed.home && Date.now() < owed.until && this.show?.deckReturn !== false) {
+        this.shownDeck = sel
+        this.homeDeck = owed.home
+        this.returnHome(owed.until)
+        return
+      }
+      this.homeDeck = sel; this.shownDeck = sel
+    }
+  }
+
+  // Vrnitev na operaterjev deck po preklopu (v isti vrsti kot preklopi). Če Arena ne odgovori,
+  // ostane dolgovana do 30 s od prvega poskusa; naslednja dobra poizvedba jo poskusi znova.
+  private returnHome(owedUntil = Date.now() + RETURN_OWED_MS) {
+    this.deckReturning = true
+    this.deckQueue = this.deckQueue.then(async () => {
+      try {
+        if (this.homeDeck && this.shownDeck !== this.homeDeck) {
+          const from = this.shownDeck
+          if (await this.rest.selectDeck(this.homeDeck)) this.shownDeck = this.homeDeck
+          else this.returnOwed = { home: this.homeDeck, from, until: owedUntil }
+        }
+      } finally { this.deckReturning = false; this.deckSettledAt = Date.now() }
+    }).catch(() => {})
+  }
+
+  // Lastni preklop decka teče (tudi vrnitev) ali pa se je poizvedba začela pred njegovim koncem:
+  // kar kaže o deckih in povezanih clipih, je lahko vmesno stanje. Prej je poizvedba, ki je
+  // prišla med vrnitvijo, vmesni deck vzela za operaterjevega in vrnitve ni bilo.
+  private deckBusy(polledAt: number) {
+    return this.deckJobs > 0 || this.deckReturning || polledAt < this.deckSettledAt
   }
 
   /** The app selected a deck itself (clip browser tabs). */
@@ -367,7 +790,7 @@ export class Scheduler {
   private connectCue(layer: number, cue: ClipCue, releaseMs: number, atMs?: number) {
     const target = this.deckIndexOf(cue)
     if (this.deckJobs === 0 && (!target || target === this.shownDeck || !this.decks.length)) {
-      this.osc.connectClip(layer, cue.clipIndex, releaseMs)
+      this.oscConnect(layer, cue, releaseMs)
       return
     }
     this.deckJobs++
@@ -377,20 +800,31 @@ export class Scheduler {
       if (want && want !== this.shownDeck) {
         if (await this.rest.selectDeck(want)) {
           this.shownDeck = want
-          await this.waitForSlot(layer, cue.clipIndex, cue.clipId)
+          await this.waitForSlot(layer, cue)
         }
       }
       if (atMs !== undefined) { const d = atMs - Date.now(); if (d > 0) await sleep(d) }
       // Stop, a jump or another timeline while it waited (deck load, preroll): not on air now
       if (epoch !== this.epoch) return
-      await this.rest.connectClip(layer, cue.clipIndex)
+      const idx = this.indexOf(layer)
+      if (idx >= 1) {
+        // Šele zdaj je layer naš: preroll, ki ga je preklic (Stop, skok) ustavil pred tem, layerja ne
+        // prisvoji, prejšnji clip na njem pa ostane naš (review 22. 12.)
+        this.ownCue.set(layer, cue)
+        await this.rest.connectClip(idx, this.slotOf(layer, cue))
+      }
     }).catch(() => {}).then(async () => {
       if (--this.deckJobs > 0) return
-      if (this.show?.deckReturn === false) { this.homeDeck = this.shownDeck; return }
-      if (this.homeDeck && this.shownDeck !== this.homeDeck) {
-        await sleep(30)
-        if (await this.rest.selectDeck(this.homeDeck)) this.shownDeck = this.homeDeck
-      }
+      this.deckReturning = true
+      try {
+        if (this.show?.deckReturn === false) { this.homeDeck = this.shownDeck; return }
+        if (this.homeDeck && this.shownDeck !== this.homeDeck) {
+          await sleep(30)
+          const from = this.shownDeck
+          if (await this.rest.selectDeck(this.homeDeck)) this.shownDeck = this.homeDeck
+          else this.returnOwed = { home: this.homeDeck, from, until: Date.now() + RETURN_OWED_MS }
+        }
+      } finally { this.deckReturning = false; this.deckSettledAt = Date.now() }
     })
   }
 
@@ -403,15 +837,18 @@ export class Scheduler {
     if (byId?.transport?.position && rv(byId.connected, '') !== 'Empty') return byId
     const deck = this.deckIndexOf(cue)
     if (deck && deck !== this.shownDeck) return null   // the slot shows another deck's clip
-    return this.rest.getJson(`/composition/layers/${layer}/clips/${cue.clipIndex}`)
+    const idx = this.indexOf(layer)
+    return idx >= 1 ? this.rest.getJson(`/composition/layers/${idx}/clips/${this.slotOf(layer, cue)}`) : null
   }
 
   // Until the slot reports the expected clip (deck loaded), at most 400 ms
-  private async waitForSlot(layer: number, slot: number, clipId: number) {
+  private async waitForSlot(layer: number, cue: ClipCue) {
     const t0 = Date.now()
     while (Date.now() - t0 < 400) {
-      const c = await this.rest.getJson(`/composition/layers/${layer}/clips/${slot}`)
-      if (c?.id === clipId) return
+      const idx = this.indexOf(layer)
+      if (idx < 1) return
+      const c = await this.rest.getJson(`/composition/layers/${idx}/clips/${this.slotOf(layer, cue)}`)
+      if (c?.id === cue.clipId) return
       await sleep(8)
     }
   }
@@ -428,6 +865,7 @@ export class Scheduler {
     // The layer is this clip's before the connect job runs (it checks it)
     this.linkedSig.set(layer, linkSig(cue))
     this.activeCue.set(layer, cue.id)
+    this.ownCue.set(layer, cue)
     this.connectedAt.set(layer, Date.now())
     if (prepared) {
       this.linkPending.set(layer, { cue, delayMs: 0, check: false, connectMs: releaseMs })
@@ -438,8 +876,10 @@ export class Scheduler {
 
   private clearLayer(layer: number) {
     this.restoreLayer(layer)
-    this.osc.clearLayer(layer)
+    const idx = this.indexOf(layer)
+    if (idx >= 1) this.osc.clearLayer(idx, Math.abs(layer))
     this.activeCue.delete(layer)
+    this.ownCue.delete(layer)
   }
 
   // Clips we paused on a layer get their play direction back when they leave it, so a clip
@@ -499,7 +939,7 @@ export class Scheduler {
     const c = await this.clipJsonOf(layer, cue)
     if (this.detached) return   // detached while Resolume answered
     const pos = c?.transport?.position, dirP = c?.transport?.controls?.playdirection
-    if (connectMs !== undefined && (!pos || !dirP)) { this.osc.connectClip(layer, cue.clipIndex, connectMs); return }
+    if (connectMs !== undefined && (!pos || !dirP)) { this.oscConnect(layer, cue, connectMs); return }
     if (!pos || !dirP || this.activeCue.get(layer) !== cue.id) return
     const fps = this.show.frameRate
     const playing = this.transport.playing
@@ -567,7 +1007,7 @@ export class Scheduler {
       restoreAway()
       return
     }
-    this.osc.connectClip(layer, cue.clipIndex, releaseMs)
+    this.oscConnect(layer, cue, releaseMs)
     this.connectedAt.set(layer, Date.now())   // the poll's grace counts from the real connect
     restoreAway()
     if (hold) {
@@ -588,8 +1028,8 @@ export class Scheduler {
     for (const track of this.show.tracks) {
       if (track.type !== 'layer') continue
       const lt = track as LayerTrack
-      const layer = lt.resolumeLayerIndex
-      if (layer < 1 || isMuted(lt, mutedGroups)) continue
+      const layer = this.keyOf(lt)
+      if (!layer || isMuted(lt, mutedGroups)) continue
       const clip = clipAt(lt, T, fps)
       if (clip && this.activeCue.get(layer) === clip.id) this.checkClip(layer, clip)
     }
@@ -598,22 +1038,71 @@ export class Scheduler {
   // Connected clips from a composition poll (shown deck): a layer the operator cleared or
   // retriggered in Resolume is not ours any more, so the next seek connects our clip again
   // instead of only moving its position. Polls started before our last connect are ignored.
-  noteClipStates(layers: { clips?: { id: number; connected?: unknown }[] }[], polledAt: number) {
-    if (!this.show || this.deckJobs > 0) return
+  noteClipStates(layers: { id?: number; clips?: { id: number; connected?: unknown }[] }[], polledAt: number) {
+    if (this.bootPending && !this.deckBusy(polledAt)) {
+      this.bootComp = layers.map(l => ({ id: l?.id, on: (l?.clips ?? []).filter(c => String(rv(c?.connected as any, '')).startsWith('Connected')).map(c => c.id) }))
+      if (this.show) this.adoptBoot()
+    }
+    if (!this.show || this.deckBusy(polledAt)) return
     const cues = new Map<string, ClipCue>()
     for (const t of this.show.tracks) if (t.type === 'layer') for (const c of (t as LayerTrack).clips) cues.set(c.id, c)
     for (const [layer, cueId] of this.activeCue) {
       const cue = cues.get(cueId)
-      if (!cue || polledAt < (this.connectedAt.get(layer) ?? 0) + 200) continue
-      // A prepared connect still on its way (REST sets before the OSC connect): not disconnected
-      if (this.linkPending.get(layer)?.connectMs !== undefined || this.linkRunning.has(layer)) continue
-      const deck = this.deckIndexOf(cue)
-      if (deck && deck !== this.shownDeck) continue
-      const clips = layers[layer - 1]?.clips
-      const clip = clips?.find(c => c.id === cue.clipId) ?? clips?.[cue.clipIndex - 1]   // id gone: its slot
-      const state = String(rv(clip?.connected as any, ''))
-      if (!state.startsWith('Connected')) { this.activeCue.delete(layer); this.restoreLayer(layer) }
+      if (!cue || this.polledOn(layer, cue, layers, polledAt) !== false) continue
+      this.activeCue.delete(layer)
+      this.ownCue.delete(layer)
+      this.restoreLayer(layer)
     }
+    // Clipi, ki so naši, pa jih zgornja zanka ne vidi (activeCue je po RELINK prazen; cue
+    // prejšnjega timelinea): ko jih v Areni ni več, layer ni več naš. Tu se nič ne pošlje.
+    for (const [layer, cue] of this.ownCue) {
+      if (this.activeCue.get(layer) === cue.id && cues.has(cue.id)) continue
+      if (this.polledOn(layer, cue, layers, polledAt) !== false) continue
+      this.ownCue.delete(layer)
+      if (this.activeCue.get(layer) === cue.id) this.activeCue.delete(layer)
+    }
+  }
+
+  // Zagon sredi showa: kar je v Areni povezano in je clip naloženega timelinea na tistem layerju,
+  // je naše (enkrat). Kompozicija kaže samo clipe prikazanega decka: clipe drugih deckov vprašamo
+  // po id-ju (odgovori samo clip, ki je povezan).
+  private adoptBoot() {
+    const comp = this.bootComp
+    this.bootPending = false
+    this.bootComp = null
+    if (!comp || !this.show) return
+    const asked = new Set<number>()
+    for (const t of this.show.tracks) {
+      if (t.type !== 'layer') continue
+      const lt = t as LayerTrack, layer = this.keyOf(lt)
+      if (!layer || !lt.clips.length || this.ownCue.has(layer)) continue
+      const on = (layer > 0 ? comp.find(l => l.id === layer) : comp[-layer - 1])?.on ?? []
+      const cue = lt.clips.find(c => on.includes(c.clipId))
+      if (cue) { this.ownCue.set(layer, cue); continue }
+      if (on.length) continue   // na layerju je clip prikazanega decka, ki ni od timelinea
+      for (const c of lt.clips) {
+        const deck = this.deckIndexOf(c)
+        if (!deck || deck === this.shownDeck || asked.has(c.clipId) || asked.size >= BOOT_ASK_MAX) continue
+        asked.add(c.clipId)
+        void this.rest.getJson(`/composition/clips/by-id/${c.clipId}`).then(j => {
+          if (String(rv(j?.connected, '')).startsWith('Connected') && !this.ownCue.has(layer)) this.ownCue.set(layer, c)
+        }).catch(() => {})
+      }
+    }
+  }
+
+  // Ali poizvedba kaže cuejev clip povezan na njegovem layerju. null = poizvedba tega ne pove
+  // (začeta pred našim connectom, connect še na poti, clip drugega decka)
+  private polledOn(layer: number, cue: ClipCue, layers: { id?: number; clips?: { id: number; connected?: unknown }[] }[], polledAt: number): boolean | null {
+    if (polledAt < (this.connectedAt.get(layer) ?? 0) + 200) return null
+    // A prepared connect still on its way (REST sets before the OSC connect): not disconnected
+    if (this.linkPending.get(layer)?.connectMs !== undefined || this.linkRunning.has(layer)) return null
+    // Layer v tej kompoziciji po id-ju (steza brez id-ja po mestu), ne po mestu iz showa
+    const clips = (layer > 0 ? layers.find(l => l?.id === layer) : layers[-layer - 1])?.clips
+    const deck = this.deckIndexOf(cue)
+    if (deck && deck !== this.shownDeck) return null
+    const clip = clips?.find(c => c.id === cue.clipId) ?? clips?.[this.slotOf(layer, cue) - 1]   // id gone: its slot (as Arena has it now)
+    return String(rv(clip?.connected as any, '')).startsWith('Connected')
   }
 
   /** REC armed: operator changes in Resolume become keyframes instead of overrides. */
@@ -634,13 +1123,15 @@ export class Scheduler {
     this.detached = true
     this.epoch++                 // queued cross-deck connects are off
     this.linkPending.clear()     // queued clip moves too
-    this.prerolled.clear()       // and their preroll marks (else a later Play skips the connect)
+    this.dropPrerolled()         // and their preroll marks (else a later Play skips the connect)
     this.restPending.clear()     // values held back for sending
     this.ws.clearPending()
     if (this.tempoTimer) { clearTimeout(this.tempoTimer); this.tempoTimer = null }   // tempo tudi
     if (this.recordTimer) { clearTimeout(this.recordTimer); this.recordTimer = null; this.recordPending.clear() }
     // Clips we hold paused on the playhead (stopped) run on: Arena is on its own now
     void this.restoreAllClips()
+    // Layerji dobijo svoj čas prehoda nazaj: kar operater sproži zdaj, se meša po njegovem
+    void this.restoreTransitions()
   }
 
   /** Back under the timeline: nothing is sent until the transport moves (Play, LTC, a locate). */
@@ -799,6 +1290,9 @@ export class Scheduler {
 
   private onParamUpdate(id: number, value: number | string | boolean, initial: boolean) {
     if (id === this.arenaTempo?.id && !initial) this.onArenaTempo(Number(value))
+    // Vrednost ob naročilu je posnetek stanja, kot poizvedba
+    const tr = this.trByParam.get(id)
+    if (tr) this.seeTransition(tr, Number(value), initial ? Date.now() : undefined)
     for (const [auto, target] of this.lanesByParam.get(id) ?? []) {
       if (initial) { if (!this.lastSeen.has(auto.id)) this.lastSeen.set(auto.id, value) }
       else this.observe(auto, target, value)
@@ -812,7 +1306,7 @@ export class Scheduler {
   // doesn't cover yet; every 10 s all of them, in case a push was missed.
   private watching = false
   private async watchManualChanges() {
-    if (this.watching || !this.show || this.detached) return
+    if (this.watching || !this.show || this.detached || !this.linkAllowed()) return
     this.watching = true
     try {
       // Parametri, ki jih WebSocket javlja, samo kot varnostna mreža vsakih 10 s (F2: prej vsi
@@ -820,6 +1314,9 @@ export class Scheduler {
       const full = Date.now() - this.lastFullPoll > 10000
       if (full) this.lastFullPoll = Date.now()
       for (const [auto, target] of [...this.watchedLanes()]) {
+        // Arena je vmes nehala odgovarjati: krog se konča tu (prej je šel do zadnje steze, vsako
+        // branje je viselo 3 s na Areni, ki se zapira)
+        if (!this.linkAllowed()) break
         if (!full && this.ws.isLive(target.paramId)) continue
         const asked = Date.now()
         const p = await this.rest.getParamById(target.paramId)
@@ -852,11 +1349,12 @@ export class Scheduler {
   }
   private tickFrame() {
     if (this.detached) return
+    this.expireTransitions()
     const T = this.transport.now()
     if (this.transport.playing !== this.linkedPlaying) {
       this.linkedPlaying = this.transport.playing
       // Stopped: queued cross-deck connects are off, and their preroll marks with them
-      if (!this.transport.playing) { this.epoch++; this.prerolled.clear() }
+      if (!this.transport.playing) { this.epoch++; this.dropPrerolled(); this.dropArmedTransitions() }
       this.linkTransport(T)
     }
     // Stopped = the next frame change starts playback (the first frames after Play may not move)
@@ -905,8 +1403,8 @@ export class Scheduler {
     for (const track of this.show.tracks) {
       if (track.type !== 'layer') continue
       const lt = track as LayerTrack
-      const layer = lt.resolumeLayerIndex
-      if (layer < 1 || isMuted(lt, mutedGroups)) continue
+      const layer = this.keyOf(lt)
+      if (!layer || isMuted(lt, mutedGroups)) continue
       const clip = clipAt(lt, T, fps)
       if (!clip) continue
       if (this.activeCue.get(layer) === clip.id) this.linkClip(layer, clip)
@@ -935,8 +1433,8 @@ export class Scheduler {
         }
       } else if (track.type === 'layer') {
         const lt = track as LayerTrack
-        const layer = lt.resolumeLayerIndex
-        if (layer < 1 || isMuted(lt, mutedGroups)) continue  // gone from Resolume, or muted
+        const layer = this.keyOf(lt)
+        if (!layer || isMuted(lt, mutedGroups)) continue  // gone from Resolume, or muted
         // Ends before starts, so a clip ending on the frame the next one starts
         // does not clear the new clip. A clip followed by another one on the layer (from its
         // end up to TAKEOVER_FRAMES later) isn't cleared at all: the next one replaces it,
@@ -949,6 +1447,18 @@ export class Scheduler {
           const next = lt.clips.some(c => { const f = timeF(c, fps); return c !== clip && f > lo && f <= endF + TAKEOVER_FRAMES })
           if (!next) this.clearLayer(layer)
         }
+        // Lastni prehod reza (samo med predvajanjem, samo layer, ki ima kak tak rez): najbližji
+        // rez, ki je zdaj ali do XFADE_LEAD_MS naprej, dobi v Areni svoj čas pred connectom
+        const tr = this.transport.playing && hasXfade(lt.clips) ? this.cutTransition(lt) : null
+        if (tr) {
+          const lead = Math.max(1, Math.ceil((XFADE_LEAD_MS / 1000) * fps))
+          let cut: ClipCue | null = null, cutF = Infinity
+          for (const clip of lt.clips) {
+            const sf = timeF(clip, fps)
+            if (sf > lo && sf <= hi + lead && sf < cutF) { cut = clip; cutF = sf }
+          }
+          if (cut) this.armCut(tr, lt, cut, fps, cutF > hi ? ((cutF - hi) / fps) * 1000 : 0)
+        }
         // Cross-deck cues start their deck switch PREROLL_MS early so they fire on time
         const pre = Math.ceil((PREROLL_MS / 1000) * fps)
         for (const clip of lt.clips) {
@@ -956,7 +1466,7 @@ export class Scheduler {
           const target = this.deckIndexOf(clip)
           const crossDeck = target !== 0 && target !== this.homeDeck && this.decks.length > 0
           if (crossDeck && sf - pre > lo && sf - pre <= hi && !this.prerolled.has(clip.id)) {
-            this.prerolled.add(clip.id)
+            this.prerolled.add(clip.id)   // layer postane naš šele ob connectu (connectCue), ne že zdaj
             this.connectCue(layer, clip, clip.release ? 40 : 0, Date.now() + ((sf - hi) / fps) * 1000)
           }
           if (sf > lo && sf <= hi) {
@@ -965,11 +1475,13 @@ export class Scheduler {
             if (prev && continuesFrom(prev, clip, t => smpteToFrames(t, fps)) && this.transport.playing) {
               // The same clip carrying on (an editor split): it keeps playing, no retrigger
               this.activeCue.set(layer, clip.id)
+              this.ownCue.set(layer, clip)
               continue
             }
             if (this.prerolled.delete(clip.id)) {
               this.restoreLayer(layer, clip.clipId)
               this.activeCue.set(layer, clip.id)
+              this.ownCue.set(layer, clip)
               this.connectedAt.set(layer, Date.now())
             } else prepared = this.connectLayer(layer, clip, clip.release ? 40 : 0)
             // A small step while stopped, a clip we paused before, or one starting inside its
@@ -1000,7 +1512,7 @@ export class Scheduler {
       } else if (track.type === 'layer' || track.type === 'group') {
         if (track.type === 'group' ? (track as GroupTrack).muted : isMuted(track as LayerTrack, mutedGroups)) continue
         const clips = track.type === 'layer' ? (track as LayerTrack).clips : null
-        for (const auto of (track as LayerTrack | GroupTrack).automations) this.considerLane(auto, clips, T, fps)
+        for (const auto of (track as LayerTrack | GroupTrack).automations) this.considerLane(auto, track as LayerTrack | GroupTrack, clips, T, fps)
       }
     }
     // Pošlje samo zmagovalna steza vsakega parametra. Ko zmagovalec zamenja, pošlje takoj
@@ -1012,7 +1524,7 @@ export class Scheduler {
         this.paramWinner.set(key, c.auto.id)
         this.lastSent.delete(c.auto.id)
       }
-      this.updateLane(c.auto, T, fps, force)
+      this.updateLane(c.auto, c.track, T, fps, force)
     }
     // Poražene steze: samo sledenje, ali je playhead v njihovih točkah (za pošiljanje konca fade)
     for (const a of this.arbAll) {
@@ -1028,7 +1540,7 @@ export class Scheduler {
    *  pa tista, ki se je spreminjala. Prednost: 3 = steza clipa, ki je pod playheadom;
    *  2 = steza, katere točke obsegajo playhead; 1 = steza, ki je že končala (zadnja končana
    *  zmaga, kot ob skoku čez fade); 0 = steza, ki se še ni začela (najbližja zmaga). */
-  private considerLane(auto: AutomationSubTrack, clips: ClipCue[] | null, T: number, fps: number) {
+  private considerLane(auto: AutomationSubTrack, track: LayerTrack | GroupTrack, clips: ClipCue[] | null, T: number, fps: number) {
     if (auto.enabled === false || !auto.keyframes.length) return
     const target = this.targets.get(auto.id)
     const key = target ? 'p' + target.paramId : auto.ref ? null : 'o' + auto.target
@@ -1050,7 +1562,7 @@ export class Scheduler {
     // Steza, ki jo operater drži (MANUAL, REC), tekmuje enako: če zmaga, ne pošlje nihče
     this.arbAll.push({ auto, inside: T >= first && T <= last })
     const cur = this.arbCands.get(key)
-    if (!cur || prio > cur.prio || (prio === cur.prio && rank > cur.rank)) this.arbCands.set(key, { auto, prio, rank })
+    if (!cur || prio > cur.prio || (prio === cur.prio && rank > cur.rank)) this.arbCands.set(key, { auto, track, prio, rank })
   }
 
   /** Začetek clipa pod T, ki mu steza sledi (parameter clipa: kos njegovega clipa, parameter
@@ -1070,7 +1582,7 @@ export class Scheduler {
     return best >= 0 ? best : -2
   }
 
-  private updateLane(auto: AutomationSubTrack, T: number, fps: number, force: boolean) {
+  private updateLane(auto: AutomationSubTrack, track: LayerTrack | GroupTrack, T: number, fps: number, force: boolean) {
     if (auto.enabled === false || !auto.keyframes.length || this.overridden.has(auto.id)) return
     // REC touch: released after RELEASE_MS without a new operator change
     const touched = this.touchedAt.get(auto.id)
@@ -1100,13 +1612,13 @@ export class Scheduler {
     if (!force && last !== undefined && (typeof key === 'string' || typeof last === 'string'
       ? key === last : Math.abs(key - last) <= AUTOMATION_STEP)) return
     this.lastSent.set(auto.id, key)
-    this.dispatchLane(auto, kind, sample.value, sample.option)
+    this.dispatchLane(auto, track, kind, sample.value, sample.option)
   }
 
   // Lanes resolved to a Resolume parameter id are sent over REST by id (real values;
   // works for every effect and duplicate instances). OSC is only used for old lanes
   // without a stable target, and a lane whose target is missing sends nothing.
-  private dispatchLane(auto: AutomationSubTrack, kind: LaneKind, v: number, option?: string) {
+  private dispatchLane(auto: AutomationSubTrack, track: LayerTrack | GroupTrack, kind: LaneKind, v: number, option?: string) {
     const target = this.targets.get(auto.id)
     if (target) {
       const real = toRestValue(target.kind ?? kind, v, target, option)
@@ -1116,7 +1628,8 @@ export class Scheduler {
       return
     }
     if (auto.ref) return
-    this.osc.setParam(auto.target, v)
+    const addr = this.oscTarget(auto, track)
+    if (addr !== null) this.osc.setParam(addr, v)
   }
 
   private restSend(id: number, value: number | string | boolean) {
@@ -1134,11 +1647,18 @@ export class Scheduler {
       })
   }
 
+  // Preroll, ki ga je preklic (Stop, skok, UNLINK) ustavil. Lastništva layerja se ne dotika: preroll
+  // ga ne nastavi več (connectCue ga nastavi ob connectu), zato ostane, kar je bilo (review 22. 12.)
+  private dropPrerolled() {
+    this.prerolled.clear()
+  }
+
   private recallStateAt(T: number) {
     if (!this.show) return
     this.epoch++   // a jump: what was queued for the old position is not wanted any more
     this.resyncedSinceStart = false   // a jump: the next bar line resyncs Arena's beat
-    this.prerolled.clear()
+    this.dropPrerolled()
+    void this.restoreTransitions()   // skok ni rez: clipi se povežejo s časom prehoda layerja
     const fps = this.show.frameRate
     const mutedGroups = mutedGroupIds(this.show)
     for (const track of this.show.tracks) {
@@ -1148,13 +1668,18 @@ export class Scheduler {
           .filter(e => smpteToFrames(e.time, fps) <= T)
           .sort((a, b) => smpteToFrames(b.time, fps) - smpteToFrames(a.time, fps))[0]
         if (cue) this.fireCue(cue, t.resolumeLayer)
-        else this.osc.clearLayer(t.resolumeLayer)
+        else if (t.events.length) this.osc.clearLayer(t.resolumeLayer)   // prazna steza layerja ne čisti
       } else if (track.type === 'layer') {
         const lt = track as LayerTrack
-        const layer = lt.resolumeLayerIndex
-        if (layer < 1 || isMuted(lt, mutedGroups)) continue  // gone from Resolume, or muted
+        const layer = this.keyOf(lt)
+        if (!layer || isMuted(lt, mutedGroups)) continue  // gone from Resolume, or muted
         const clip = clipAt(lt, T, fps)
-        if (!clip) this.clearLayer(layer)   // no clip at T, or its duration has passed
+        if (!clip) {
+          // Na T ni clipa (ali se je že iztekel): layer se počisti samo, če je na njem clip, ki ga
+          // je tja dal engine. Kar je sprožil operater z roko, ostane, na kateremkoli layerju
+          if (this.ownCue.has(layer)) this.clearLayer(layer)
+          else this.restoreLayer(layer)   // clip, ki smo ga kdaj ustavili mi, dobi svojo smer nazaj
+        }
         else if (this.activeCue.get(layer) === clip.id) this.linkClip(layer, clip)   // already showing: move it
         else {
           // Trigger it (short release so the button doesn't get stuck), then bring it to T
@@ -1186,5 +1711,15 @@ export class Scheduler {
 
   /** The inspector's Fire: the clip from its own deck (not whatever sits in that slot of the
    *  deck Resolume shows). The timeline's state is left alone. */
-  fireClip(cue: ClipCue, layer: number) { if (layer >= 1) this.connectCue(layer, cue, 40) }
+  fireClip(cue: ClipCue, layer: number) {
+    if (!(layer >= 1)) return
+    // `layer` je mesto, kot ga vidi okno. Cue timelinea gre na svoj layer, kjerkoli je ta zdaj
+    for (const t of this.show?.tracks ?? []) {
+      if (t.type !== 'layer' || !(t as LayerTrack).clips.some(c => c.id === cue.id)) continue
+      const key = this.keyOf(t as LayerTrack)
+      if (key) this.connectCue(key, cue, 40)
+      return
+    }
+    this.connectCue(-layer, cue, 40)
+  }
 }

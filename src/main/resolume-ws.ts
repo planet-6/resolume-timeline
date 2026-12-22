@@ -9,6 +9,8 @@ type Value = number | string | boolean
 const RECONNECT_MS = 3000
 const PING_MS = 5000          // a half-open socket (Resolume on another machine) is noticed
 const MAX_BUFFERED = 64 * 1024 // Resolume busy (loading a composition): only the latest values wait
+const CLOSE_GRACE_MS = 300     // Arena ne odgovori na close: vtičnico zapremo sami
+const TRACE = process.env['TL_WS_TRACE'] === '1'   // vsako sporočilo Arene v dnevnik (diagnoza)
 
 export class ResolumeWs {
   private ws: WebSocket | null = null
@@ -23,8 +25,21 @@ export class ResolumeWs {
   /** Drop values held back (UNLINK: nothing more goes to Arena). */
   clearPending() { this.pending.clear() }
   private pinger: NodeJS.Timeout | null = null
+  private dropCb: (() => void) | null = null
+  private structureCb: (() => void) | null = null
 
-  constructor(private endpoint: () => { host: string; port: number }) {}
+  // allowed: sme povezava obstajati. Arena, ki se zapira, čaka na svojo mrežno nit, dokler ima
+  // odjemalec odprto sejo (izmerjeno 21. 12. 2026: 65 s, do izhoda Timeline). Lastnik (Scheduler)
+  // zato pove, kdaj Arene ni (poizvedba kompozicije pade in ne predvajamo): takrat vtičnico zapremo
+  // in se ne povezujemo znova. Ob vsaki spremembi pokliče check().
+  constructor(private endpoint: () => { host: string; port: number }, private allowed: () => boolean = () => true) {}
+
+  /** Povezavo je prekinila Arena (ali ni odgovorila na ping), ne mi. */
+  onDrop(cb: () => void) { this.dropCb = cb }
+
+  /** Arena je poslala velik izpis, ki ni parameter: kompozicija (ob povezavi in ob spremembi
+   *  strukture), viri ali efekti. Vsebine ne beremo: lastnik kompozicijo prebere po REST. */
+  onStructure(cb: () => void) { this.structureCb = cb }
 
   /** initial = the value Resolume reports when the subscription starts (a baseline, not a change). */
   onUpdate(cb: (id: number, value: Value, initial: boolean) => void) { this.updateCb = cb }
@@ -39,12 +54,41 @@ export class ResolumeWs {
 
   stop() {
     this.stopped = true
+    this.drop()
+  }
+
+  /** Stanje se je spremenilo (poizvedba Arene, Play): zapre, kar ne sme biti odprto, in odpre, kar sme. */
+  check() {
+    if (this.stopped) return
+    if (!this.allowed()) {
+      // Čakajoči ponovni poskus ostane: ko pride na vrsto, open() vpraša znova
+      if (this.ws) { console.warn('[resolume-ws] Arena is not answering: socket closed until it is back'); this.drop() }
+    } else if (!this.ws && !this.retry) this.open()
+  }
+
+  // Zapre vtičnico in prekliče ponovni poskus. Arena najprej dobi odjave in close; če nanj ne
+  // odgovori (zasedena mrežna nit), vtičnico po CLOSE_GRACE_MS zapremo sami, da seja ne ostane odprta
+  // keepPending: ponovna povezava (Connect, nov naslov) obdrži zadržane vrednosti, flush() jih pošlje
+  // po odprtju (set() jih je engine že štel za poslane; ravna steza jih ne bi poslala znova)
+  private drop(keepPending = false) {
     if (this.retry) { clearTimeout(this.retry); this.retry = null }
     if (this.pinger) { clearInterval(this.pinger); this.pinger = null }
-    this.ws?.close()
+    const old = this.ws
     this.ws = null
-    this.pending.clear()
+    if (!keepPending) this.pending.clear()
     this.live.clear()
+    if (!old) return
+    old.removeAllListeners()
+    old.on('error', () => {})
+    try {
+      if (old.readyState === WebSocket.OPEN) {
+        for (const id of this.wanted) old.send(JSON.stringify({ action: 'unsubscribe', parameter: `/parameter/by-id/${id}` }))
+      }
+      old.close()
+    } catch { /* že zaprta */ }
+    const kill = setTimeout(() => { try { old.terminate() } catch { /* že zaprta */ } }, CLOSE_GRACE_MS)
+    kill.unref()
+    old.on('close', () => clearTimeout(kill))
   }
 
   /** The parameters to watch; subscribes the new ones, unsubscribes the dropped ones. */
@@ -55,19 +99,13 @@ export class ResolumeWs {
     this.wanted = next
     // Resolume moved (host/port changed in the show): reconnect there
     if (this.url && this.url !== this.endpointUrl()) this.reconnect()
-    else if (!this.ws && !this.retry) this.open()
+    else this.check()
   }
 
   /** Drop the socket and connect again now (host changed / user pressed reconnect). */
   reconnect() {
     if (this.stopped) return
-    if (this.retry) { clearTimeout(this.retry); this.retry = null }
-    const old = this.ws
-    this.ws = null
-    this.live.clear()
-    old?.removeAllListeners()
-    old?.on('error', () => {})
-    old?.close()
+    this.drop(true)
     this.open()
   }
 
@@ -79,7 +117,11 @@ export class ResolumeWs {
   /** Sets a parameter over the open socket (much lighter than a REST PUT per value: automation
    *  sends up to 60 values a second per lane). False when the socket isn't open: use REST. */
   set(id: number, value: Value): boolean {
-    if (this.ws?.readyState !== WebSocket.OPEN) return false
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      // Zaprta, ker Arene ni bilo, zdaj pa pošiljamo (Play): poskus takoj, ne šele ob naslednji poizvedbi
+      if (!this.ws && !this.retry) this.open()
+      return false
+    }
     this.flush()
     // Backed up: a burst of stale values would play out late; the newest one waits instead
     if (this.ws.bufferedAmount > MAX_BUFFERED) { this.pending.set(id, value); return true }
@@ -101,10 +143,10 @@ export class ResolumeWs {
   }
 
   private open() {
-    if (this.stopped) return
-    this.url = this.endpointUrl()
+    if (this.stopped || !this.allowed()) return   // brez poskusov, dokler Arene ni: check() odpre
     let ws: WebSocket
     try {
+      this.url = this.endpointUrl()
       ws = new WebSocket(this.url, { handshakeTimeout: 3000 })
     } catch {
       // Invalid host (typo in settings): the constructor throws; keep polling and try later
@@ -112,9 +154,11 @@ export class ResolumeWs {
       return
     }
     this.ws = ws
-    let alive = true
+    let alive = true, opened = false
     ws.on('pong', () => { alive = true })
     ws.on('open', () => {
+      opened = true
+      console.log('[resolume-ws] open')
       for (const id of this.wanted) this.send('subscribe', id)
       if (this.pinger) clearInterval(this.pinger)
       this.pinger = setInterval(() => {
@@ -127,13 +171,15 @@ export class ResolumeWs {
     })
     ws.on('message', (data: WebSocket.RawData) => this.handle(data.toString()))
     ws.on('error', () => { /* 'close' follows and schedules the retry */ })
-    ws.on('close', () => {
+    ws.on('close', (code: number) => {
       if (this.ws !== ws) return   // replaced by reconnect()
+      if (opened) console.warn(`[resolume-ws] closed by Resolume (${code})`)
       this.ws = null
       if (this.pinger) { clearInterval(this.pinger); this.pinger = null }
       this.pending.clear()
       this.live.clear()   // back to polling until we are subscribed again
       this.scheduleRetry()
+      try { this.dropCb?.() } catch { /* lastnikova stvar */ }
     })
   }
 
@@ -142,8 +188,12 @@ export class ResolumeWs {
   }
 
   private handle(text: string) {
+    if (TRACE) console.log(`[resolume-ws] ${new Date().toISOString().slice(11, 23)} ${text.length} B ${text.slice(0, 100)}`)
     // Composition / sources / effects dumps are large and not needed here
-    if (text.length > 20000 || !text.includes('"type":"parameter_')) return
+    if (text.length > 20000 || !text.includes('"type":"parameter_')) {
+      if (text.length > 20000) { try { this.structureCb?.() } catch { /* lastnikova stvar */ } }
+      return
+    }
     let m: any
     try { m = JSON.parse(text.replace(/[\x00-\x1f]/g, ' ')) } catch { return }
     const id = Number(m?.id)

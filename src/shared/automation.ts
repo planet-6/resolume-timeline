@@ -168,16 +168,24 @@ export function lowerBound(kfs: readonly { frame: number }[], frame: number): nu
 
 /** Value at a frame. The curve of a segment is the curve of its first keyframe; discrete
  *  lanes (choice / boolean) always step. Before the first / after the last keyframe the
- *  edge value holds. Returns the keyframe that owns the value for discrete lanes. */
+ *  edge value holds. Returns the keyframe that owns the value for discrete lanes.
+ *  Par (dve točki na isti sličici F, kot v Ableton Live) je skok: pred F krivulja teče proti
+ *  prvi točki, na F in naprej velja druga (zadnja na tej sličici). Vrstni red v seznamu je
+ *  vrstni red v času. Steze brez para dajo do bita iste vrednosti kot prej. */
 export function sampleLane(
   kfs: FrameKeyframe[], frame: number, kind: LaneKind = 'range',
 ): { value: number; option?: string } | null {
   if (!kfs.length) return null
-  if (frame <= kfs[0].frame) return { value: kfs[0].value, option: kfs[0].option }
   const last = kfs[kfs.length - 1]
   if (frame >= last.frame) return { value: last.value, option: last.option }
+  // Tu je frame < last.frame, zato kfs[j + 1] spodaj vedno obstaja.
   // The segment is the first one that ends at or after the frame (it starts before it)
-  const j = lowerBound(kfs, frame)
+  let j = frame <= kfs[0].frame ? 0 : lowerBound(kfs, frame)
+  if (kfs[j].frame === frame && kfs[j + 1].frame === frame) {
+    do j++; while (kfs[j + 1].frame === frame)
+    return { value: kfs[j].value, option: kfs[j].option }
+  }
+  if (j === 0) return { value: kfs[0].value, option: kfs[0].option }
   const k0 = kfs[j - 1], k1 = kfs[j]
   if (kind !== 'range' || k0.curve === 'hold' || k1.frame === k0.frame)
     return frame >= k1.frame ? { value: k1.value, option: k1.option } : { value: k0.value, option: k0.option }

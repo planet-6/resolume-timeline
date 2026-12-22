@@ -38,6 +38,59 @@ export function followsCue(a: AutomationSubTrack, cue: ClipCue): boolean {
   return true
 }
 
+// ── Clipi pod novim id-jem (Arena kompozicijo naloži znova) ──────────────────
+
+/** Stari id clipa v Areni -> novi, iz cuejev enega layerja. `newIdOf(cue)` vrne id clipa, ki je
+ *  zdaj cuejev (isto ime v njegovi reži prikazanega decka), ali undefined, ko cue ostane, kot je.
+ *  Id, ki ga cuei vodijo v dva različna clipa, ni v preslikavi: dvoumno, ne ugibamo. */
+export function clipRelinks(clips: ClipCue[], newIdOf: (cue: ClipCue) => number | undefined): Map<number, number> {
+  const map = new Map<number, number>()
+  let mixed: Set<number> | undefined
+  for (const c of clips) {
+    const to = newIdOf(c)
+    if (to === undefined || to === c.clipId) continue
+    const was = map.get(c.clipId)
+    if (was !== undefined && was !== to) (mixed ??= new Set()).add(c.clipId)
+    else map.set(c.clipId, to)
+  }
+  if (mixed) for (const id of mixed) map.delete(id)
+  return map
+}
+
+/** Steze parametrov clipa gredo s clipom na njegov novi id (`ref.clipId`), v istem koraku kot
+ *  cuei: sicer ne sledijo več nobenemu kosu (brez škatel, Inspector 0) in engine zanje ne pošlje
+ *  nič. Čista funkcija: isto polje, ko ni kaj spremeniti, sicer novo polje z novimi stezami samo
+ *  tam, kjer se id zamenja. Točke, id steze in vse ostalo ostane. */
+export function relinkClipLanes(automations: AutomationSubTrack[], relinks: ReadonlyMap<number, number>): AutomationSubTrack[] {
+  if (!relinks.size) return automations
+  // Steza istega parametra pod novim id-jem že obstaja (npr. kos, kopiran pred ponovnim nalaganjem
+  // Arene in prilepljen po njem): druge ne naredimo, engine bi vedno vzel prvo in točke druge
+  // nikoli ne bi šle v Areno, brez alarma. Taka ostane na starem id-ju: osirotela, alarm (review 21. 12.).
+  const key = (clipId: number, a: AutomationSubTrack) => `${clipId}|${a.kind ?? 'range'}|${JSON.stringify(a.ref!.path)}`
+  const taken = new Set<string>()
+  for (const a of automations) {
+    if (a.ref?.scope !== 'clip' || a.ref.clipId == null || relinks.has(a.ref.clipId)) continue
+    taken.add(key(a.ref.clipId, a))
+  }
+  let changed = false
+  const next = automations.map(a => {
+    const to = a.ref?.scope === 'clip' && a.ref.clipId != null ? relinks.get(a.ref.clipId) : undefined
+    if (to === undefined || to === a.ref!.clipId) return a
+    const k = key(to, a)
+    if (taken.has(k)) return a
+    taken.add(k)
+    changed = true
+    return { ...a, ref: { ...a.ref!, clipId: to } }
+  })
+  return changed ? next : automations
+}
+
+/** Steza parametra clipa, ki ji ne sledi noben cue layerja (njen clip je v Areni dobil nov id,
+ *  preden so steze šle s cuei, ali pa cuejev ni več): ne riše se nad nobenim clipom. */
+export function isOrphanClipLane(a: AutomationSubTrack, clips: ClipCue[]): boolean {
+  return a.ref?.scope === 'clip' && a.ref.clipId != null && followsClips(a) && !clips.some(c => followsCue(a, c))
+}
+
 // ── Selitev starih stez po kosih ─────────────────────────────────────────────
 
 const refKey = (a: AutomationSubTrack) => a.ref

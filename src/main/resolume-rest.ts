@@ -15,8 +15,26 @@ export class ResolumeRest {
 
   setBase(host: string, port: number) { this.host = host; this.port = port }
 
+  // Arene ni (poizvedba kompozicije pade) in ne predvajamo: branja za okno (readForWindow,
+  // sličice) vrnejo null brez omrežja. Okno sicer sprašuje naprej (inšpektor vsakih 400 ms) in
+  // drži povezavo z Areno, ki se zapira. Engine sam bere vedno; ukazi (PUT, POST) gredo vedno.
+  // Nastavi EngineHost.
+  quiet: () => boolean = () => false
+
   async getComposition(): Promise<ResolumeComposition | null> {
     return this.getJson<ResolumeComposition>('/composition')
+  }
+
+  /** Redna poizvedba (vsaki 2 s): kompozicija ali null. Povezava se po odgovoru zapre
+   *  (Connection: close), da med poizvedbami do Arene, ki je ni ali se zapira, ne ostane odprta
+   *  nobena. Kompozicija brez layerjev (Arena jo podira) ne šteje: Arena ima vedno vsaj enega. */
+  async probe(): Promise<ResolumeComposition | null> {
+    try {
+      const res = await fetch(`${this.base}/composition`, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(3000) })
+      if (!res.ok) return null
+      const comp = JSON.parse((await res.text()).replace(/[\u0000-\u001f]/g, ' ')) as ResolumeComposition
+      return Array.isArray(comp?.layers) && comp.layers.length > 0 ? comp : null
+    } catch { return null }
   }
 
   // Resolume sometimes puts raw control characters into strings (clip names, paths), which
@@ -49,7 +67,15 @@ export class ResolumeRest {
     return this.getJson(`/parameter/by-id/${id}`)
   }
 
+  /** Branje za okno (inšpektor, sličice): utišano, ko Arene ni in ne predvajamo (quiet). Engine
+   *  sam (priprava clipa: clipJsonOf, waitForSlot) bere vedno z getJson: brez tega bi GO tik po
+   *  vrnitvi Arene spustil clip v eter nepavziran (review 21. 12.). */
+  async readForWindow<T = any>(path: string): Promise<T | null> {
+    return this.quiet() ? null : this.getJson<T>(path)
+  }
+
   async getThumbnail(layerId: number, clipId: number): Promise<string | null> {
+    if (this.quiet()) return null
     // Clip ids are unique across the composition; the layer-scoped by-id path returns 404
     const urls = [
       `${this.base}/composition/clips/by-id/${clipId}/thumbnail`,

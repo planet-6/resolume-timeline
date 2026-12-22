@@ -72,6 +72,7 @@ export interface Session { savedAt: number; rundown: unknown; [k: string]: unkno
 type Sink = (channel: string, payload: unknown) => void
 
 const SESSION_WRITE_MS = 1000
+const HINT_POLL_MS = 500   // poizvedba kompozicije na namig Arene: največ ena na toliko
 const RELINK_GUARD_MS = 1000   // RELINK is ignored this long after UNLINK
 
 export class EngineHost {
@@ -126,7 +127,9 @@ export class EngineHost {
       this.osc.host = r.host; this.osc.port = r.oscPort as number   // osc.connect() spodaj ju uporabi
       this.rest.setBase(r.host, r.restPort as number)
     }
+    this.rest.quiet = () => !this.scheduler.linkAllowed()
     this.scheduler.onEvent((channel, payload) => this.emit(channel, payload))
+    this.scheduler.onStructureHint(() => this.compositionHint())
     this.scheduler.onTick(() => this.emit('engine:tick', this.state()))
     this.scheduler.start()
     this.osc.connect()
@@ -168,25 +171,63 @@ export class EngineHost {
   // One poll at a time (a slow Resolume would else stack them, and an older answer could land
   // after a newer one), one download each: the composition is also the "is it there" check
   private polling = false
-  private async checkResolume() {
-    if (this.polling) return
+  private pollFails = 0
+  private pollStartedAt = -Infinity
+  private hintTimer: NodeJS.Timeout | null = null
+  private hintWaiting = false
+  private pollCounts = true   // poizvedba, ki teče, šteje za redno (tudi če jo je sprožil namig)
+  private disposed = false
+  private async checkResolume(hint = false) {
+    // Poizvedba, ki že teče, se je začela pred namigom: po njej še ena. Redna, ki pride med
+    // poizvedbo na namig, to naredi za redno: namigi nikoli ne izrinejo rednih (Arena, ki se zapira,
+    // lahko po WebSocketu še pošilja, REST pa ne odgovarja več: WebSocket se mora vseeno zapreti)
+    if (this.polling) { if (hint) this.hintWaiting = true; else this.pollCounts = true; return }
     this.polling = true
+    this.pollCounts = !hint
     try {
-      const polledAt = Date.now()
-      const comp = await this.rest.getComposition()
+      const polledAt = Date.now(), startedAt = performance.now()
+      this.pollStartedAt = startedAt
+      const comp = await this.rest.probe()
       const ok = !!comp
+      // Poizvedba na namig, ki ni uspela, ne šteje: ali je Arena tam, povedo samo redne
+      if (!ok && !this.pollCounts) return
       if (ok !== this.resolumeConnected) {
         this.resolumeConnected = ok
         this.emit('resolume:status', { connected: ok })
       }
-      if (comp) this.applyComposition(comp, polledAt)
-    } finally { this.polling = false }
+      // Povezave z Areno (WebSocket, sprotno branje) samo, dokler odgovarja: Arena, ki se zapira,
+      // čaka na odjemalce. Ena neuspela poizvedba (zasedena Arena, motnja) še ne zapre ničesar,
+      // dve zapored ja; med predvajanjem se nič ne zapre (Scheduler.linkAllowed).
+      this.pollFails = ok ? 0 : this.pollFails + 1
+      if (ok || this.pollFails >= 2) this.scheduler.noteArena(ok, startedAt)
+      if (comp) this.applyComposition(comp, polledAt, startedAt)
+    } finally {
+      this.polling = false
+      if (this.hintWaiting) { this.hintWaiting = false; this.compositionHint() }
+    }
   }
 
-  private applyComposition(comp: NonNullable<Awaited<ReturnType<ResolumeRest['getComposition']>>>, polledAt: number) {
+  // Arena je po WebSocketu poslala velik izpis (kompozicijo pošlje ob povezavi in ob spremembi
+  // strukture: layer dodan, premaknjen, zbrisan): kompozicijo preberemo takoj, ne šele čez do 2 s.
+  // Engine do takrat pošilja na stara mesta layerjev. Največ ena taka poizvedba na HINT_POLL_MS,
+  // in samo, dokler Arena odgovarja.
+  private compositionHint() {
+    if (this.hintTimer || !this.resolumeConnected || this.disposed) return
+    const wait = Math.max(0, HINT_POLL_MS - (performance.now() - this.pollStartedAt))
+    this.hintTimer = setTimeout(() => { this.hintTimer = null; void this.checkResolume(true) }, wait)
+  }
+
+  private applyComposition(comp: NonNullable<Awaited<ReturnType<ResolumeRest['getComposition']>>>, polledAt: number, startedAt: number) {
+    // Najprej mesta layerjev in clipov: vse, kar engine pošlje od zdaj, gre na mesta te kompozicije
+    this.scheduler.noteLayout(comp, startedAt)
+    // Pred oddajo: layer, na katerem ta hip velja lastni čas reza, v odgovoru kaže svoj čas prehoda
+    this.scheduler.noteLayerTransitions((comp as any).layers ?? [], polledAt)
     this.emit('resolume:compositionUpdate', comp)
+    // Decki pred stanji clipov: stanja se berejo glede na deck, ki ga kaže TA kompozicija. Prej je
+    // prva poizvedba po tem, ko je operater odprl drug deck, clip timelinea imela za odklopljen
+    // (v kompoziciji ga ni več) in engine je layer spustil: clip se ob svojem koncu ni več ugasnil
+    this.scheduler.setDecks((comp.decks ?? []).map(d => ({ id: d.id, name: rv(d.name, ''), selected: !!rv(d.selected, false) })), polledAt)
     this.scheduler.noteClipStates((comp as any).layers ?? [], polledAt)
-    this.scheduler.setDecks((comp.decks ?? []).map(d => ({ id: d.id, name: rv(d.name, ''), selected: !!rv(d.selected, false) })))
     const tc = (comp as any).tempocontroller?.tempo
     this.scheduler.setArenaTempo(tc?.id != null ? { id: tc.id, value: Number(rv(tc, 0)) } : null)
   }
@@ -425,14 +466,25 @@ export class EngineHost {
     showfileRead: (file: string) => readShowfile(file),
     sessionSet: (data: Session, from?: string, baseRev?: number) => this.setSession(data, from, baseRev),
 
-    getComposition: () => this.rest.getComposition(),
+    // Kompozicija, ki jo okno prebere samo (zagon, timeline pride v ospredje), je lahko novejša od
+    // zadnje redne poizvedbe: engine iz nje vzame mesta layerjev, da ni za oknom
+    getComposition: async () => {
+      const startedAt = performance.now(), polledAt = Date.now()
+      const comp = await this.rest.getComposition()
+      if (comp) {
+        this.scheduler.noteLayout(comp, startedAt)
+        // Kot redna poizvedba: lastni čas reza, ki ta hip velja, okno vidi kot operaterjev čas layerja
+        this.scheduler.noteLayerTransitions((comp as any).layers ?? [], polledAt)
+      }
+      return comp
+    },
     getThumbnail: (layerId: number, clipId: number) => this.rest.getThumbnail(layerId, clipId),
-    getLayerRaw: (layerIndex: number) => this.rest.getJson(`/composition/layers/${layerIndex}`),
-    getGroupRaw: (groupIndex: number) => this.rest.getJson(`/composition/layergroups/${groupIndex}`),
+    getLayerRaw: (layerIndex: number) => this.rest.readForWindow(`/composition/layers/${layerIndex}`),
+    getGroupRaw: (groupIndex: number) => this.rest.readForWindow(`/composition/layergroups/${groupIndex}`),
     // By clip id: also reaches a clip of a deck Resolume isn't showing, while it is playing
-    getClipById: (clipId: number) => this.rest.getJson(`/composition/clips/by-id/${clipId}`),
+    getClipById: (clipId: number) => this.rest.readForWindow(`/composition/clips/by-id/${clipId}`),
     getClipRaw: (layerIndex: number, clipIndex: number) =>
-      this.rest.getJson(`/composition/layers/${layerIndex}/clips/${clipIndex}`),
+      this.rest.readForWindow(`/composition/layers/${layerIndex}/clips/${clipIndex}`),
 
     triggerClip: (layer: number, clip: number) => { this.osc.connectClip(layer, clip, 40); return null },
     triggerColumn: (column: number) => { this.osc.connectColumn(column); return null },
@@ -445,9 +497,10 @@ export class EngineHost {
     },
     setParamById: (id: number, value: number | string | boolean) => {
       this.scheduler.noteSent(id, value)  // inspector fader: the app's own change, not an operator override
+      this.scheduler.noteAppSet(id, value)   // prehod layerja (chip v glavi): od zdaj njegov čas
       return this.rest.setParamById(id, value)
     },
-    getParamById: (id: number) => this.rest.getParamById(id),
+    getParamById: (id: number) => this.rest.readForWindow(`/parameter/by-id/${id}`),
     resetParam: (id: number) => { this.scheduler.forgetParam(id); return this.rest.resetParam(id) },
     // Several at once (a timeline switch): all requests in flight together
     resetParams: async (ids: number[]) => {
@@ -467,10 +520,9 @@ export class EngineHost {
       this.scheduler.reconnectWs()
       this.resolumeConnected = await this.rest.ping()
       this.emit('resolume:status', { connected: this.resolumeConnected })
-      if (this.resolumeConnected) {
-        const comp = await this.rest.getComposition()
-        if (comp) this.emit('resolume:compositionUpdate', comp)
-      }
+      // Redna poizvedba takoj: kompozicija v okno in povezave z Areno odprte (WebSocket, branje),
+      // ne šele čez 2 s. Če ena že teče, pride naslednja sama.
+      if (this.resolumeConnected) await this.checkResolume()
       return this.resolumeConnected
     },
     fireCue: (cue: CueEvent, layer: number) => { this.scheduler.manualTriggerCue(cue, layer); return null },
@@ -579,7 +631,8 @@ export class EngineHost {
 
   /** Before quitting: clips the engine paused play on again (at most `ms` waiting for Resolume). */
   releaseClips(ms = 500): Promise<unknown> {
-    return Promise.race([this.scheduler.restoreAllClips(), new Promise(r => setTimeout(r, ms))])
+    // Tudi layerji, ki jim rez ta hip drži lasten čas prehoda, dobijo svojega nazaj
+    return Promise.race([Promise.all([this.scheduler.restoreAllClips(), this.scheduler.restoreTransitions()]), new Promise(r => setTimeout(r, ms))])
   }
 
   dispose() {
@@ -587,9 +640,13 @@ export class EngineHost {
     if (this.recTimer) clearTimeout(this.recTimer)
     clearInterval(this.pingTimer)
     clearInterval(this.ltcWatch)
+    this.disposed = true
+    if (this.hintTimer) { clearTimeout(this.hintTimer); this.hintTimer = null }
     this.flushSession(true)
     void this.scheduler.restoreAllClips()   // usually done by releaseClips() already
-    this.scheduler.stop()
+    void this.scheduler.restoreTransitions()
+    this.scheduler.stop()             // tudi WebSocket: odjave, close, po 300 ms zaprt v vsakem primeru
+    this.rest.quiet = () => true      // okno, ki se zapira, Arene ne sprašuje več
     this.osc.close()
   }
 }
