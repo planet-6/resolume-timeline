@@ -270,3 +270,70 @@ export function formatSnapStep(g: GridSnap, fps: number): string {
   }
   return g.stepF === 1 ? '1 frame' : `${+g.stepF.toFixed(2)} frames`
 }
+
+// ── Ponovitev na mreži (⌘D) ──────────────────────────────────────────────────
+
+/** Kam gre naslednja ponovitev razpona [a, b]: [at, end], map prestavi sličico iz [a, b] v [at, end]
+ *  (nepadajoče, map(a) = at, map(b) = end). beats: dolžina ponovitve v dobah. */
+export interface Repeat { at: number; end: number; beats: number; map: (f: number) => number }
+
+const REPEAT_STEPS = [0.5, 0.25]
+const MIN_REPEAT_STEP_F = 3   // na finejši mreži bi "na mreži" ležala skoraj vsaka sličica
+
+/** ⌘D na mreži: takt redko traja celo število sličic (101 BPM pri 30 fps = 71.29), zato se kopije,
+ *  zamaknjene za dolžino izbire v sličicah, odmikajo od dob (po 16 taktih za 4 sličice). Ko sta oba
+ *  roba izbire zaokroženi črti mreže, se dolžina šteje v dobah in vsaka ponovitev se začne na svoji
+ *  črti. Mesto se izračuna iz same izbire (brez shranjenega stanja), napaka se ne nabira.
+ *  Tempo enak čez oba razpona: kopija je zamaknjena v celem (oblika hita ostane do sličice enaka),
+ *  sličica razlike med dolžinama gre pred zadnje 3/8 dobe, tako da točka tik pred taktom ostane tik
+ *  pred njim. Drug tempo: točke gredo sorazmerno med črtami mreže, hit na dobi ostane na dobi. snapBeats: korak mreže uporabnika (tudi finejši od 1/4 dobe).
+ *  null = izbira ni na mreži, ponovi se za toliko sličic, kot je dolga. */
+export function repeatSpan(a: number, b: number, t: Tempo, snapBeats?: number): Repeat | null {
+  if (!(b > a)) return null
+  const line = (beats: number) => Math.round(beatsToFrame(beats, t))
+  const minBeatF = beatFrames(t.maxBpm ?? t.bpm, t.fps)
+  const steps = [t.beatsPerBar, 1, ...REPEAT_STEPS].filter(s => s * minBeatF >= MIN_REPEAT_STEP_F)
+  if (snapBeats && snapBeats > 0) steps.push(snapBeats)
+  const ba = frameToBeats(a, t), bb = frameToBeats(b, t)
+  for (const step of steps) {
+    const ka = Math.round(ba / step), kb = Math.round(bb / step)
+    if (kb <= ka || line(ka * step) !== a || line(kb * step) !== b) continue
+    const beats = (kb - ka) * step
+    const end = line(kb * step + beats)
+    if (end <= b) return null
+    // Razlika več kot ene sličice: črta tik pred spremembo tempa, zaokrožena čeznjo (spodnja pot)
+    const delta = (end - b) - (b - a)
+    if (Math.abs(delta) <= 1 && steadyTempo(t, a, end)) {
+      const tail = Math.min(beatFrames(bpmAt(t, a), t.fps) * 3 / 8, (b - a) / 2)
+      return { at: b, end, beats, map: f => b + (f - a) + (b - f <= tail ? delta : 0) }
+    }
+    // Celice, dovolj široke, da ima točka sličico ob črti (napad hita, zaokrožitev) prostor zase
+    const cell = Math.min([0.25, 0.5].find(c => c * minBeatF >= 4) ?? 1, step)
+    const inCell = (f: number) => {
+      let n = Math.floor(frameToBeats(f, t) / cell)
+      while (line(n * cell) > f) n--
+      while (line((n + 1) * cell) <= f) n++
+      const s0 = line(n * cell), s1 = line((n + 1) * cell)
+      const d0 = line(n * cell + beats), d1 = line((n + 1) * cell + beats)
+      const w = s1 - s0, dw = d1 - d0
+      if (w >= 4 && dw >= 4) {
+        // Sličica ob črti ostane sličica ob črti (sicer bi se odmik pri vsaki kopiji raztegnil)
+        if (f - s0 <= 1) return d0 + f - s0
+        if (s1 - f <= 1) return d1 - 1
+        return d0 + 1 + Math.round((f - s0 - 1) * (dw - 2) / (w - 2))
+      }
+      return d0 + Math.round((f - s0) * dw / w)
+    }
+    // Robova natančna tudi, ko na eno sličico pade več črt (1/8 dobe pri zelo hitrem tempu)
+    const map = (f: number) => f <= a ? b : f >= b ? end : Math.min(end, Math.max(b, inCell(f)))
+    return { at: b, end, beats, map }
+  }
+  return null
+}
+
+/** Je tempo v [a, b) ves čas isti? */
+function steadyTempo(t: Tempo, a: number, b: number): boolean {
+  if (!t.map) return true
+  const segs = t.map.segs.filter((s, i, all) => s.f0 < b && (all[i + 1]?.f0 ?? Infinity) > a)
+  return segs.every(s => s.k === 0 && s.bpm0 === segs[0].bpm0)
+}

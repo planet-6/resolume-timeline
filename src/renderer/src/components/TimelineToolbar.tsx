@@ -117,7 +117,7 @@ export function TimelineToolbar(p: Props) {
         </span>
         <SnapGroup snap={p.snap} autoText={p.snapAuto} grids={p.grids} hasTempo={p.hasTempo} onSetSnap={p.onSetSnap} />
         {btn('tt-capbtn tt-lock', 'LOCK', p.onToggleLockEnvelopes, `Lock Envelopes (as in Ableton Live): ${p.lockEnvelopes
-          ? 'on: moving, copying or deleting clips leaves the layer automation where it is'
+          ? 'on: moving, copying or deleting clips leaves the layer automation where it is (⌘D still repeats a clip with it)'
           : 'off: the layer automation under a clip moves, copies and deletes with it'}`, p.lockEnvelopes)}
         <span className="tt-seg tt-zoom">
           <button className="tt-btn tt-sq" tabIndex={-1} onMouseDown={noFocus} onClick={p.onZoomOut} aria-label="Zoom out" title="Zoom out (-)">

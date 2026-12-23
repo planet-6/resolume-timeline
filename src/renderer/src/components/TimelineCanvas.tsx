@@ -9,6 +9,7 @@ import {
   type Material, type Row, type TimeSel, type EditCtx, type KeyMove,
   extractTime, deleteTime, extractCues, deleteCues, pasteMaterial, splitAt, moveKeys, keysIn, isEmptyMaterial, pruneAddedKeys,
   snapValue, optionAt, crossfadePartners, crossfadeFade, trimStart, resizeCue,
+  duplicateTime, duplicateCues,
 } from '../material'
 import type { CurveName, FrameKeyframe } from '../../../shared/automation'
 import type { WaveformInfo } from '../audio-engine'
@@ -31,7 +32,7 @@ import { clipSpans, ghostLens, dragResult, copySpans } from '../dragPreview'
 import { followsClips, followsCue } from '../../../shared/clipLanes'
 import { infoStore } from '../infoStore'
 import { TEMPO_BPM_MAX, TEMPO_BPM_MIN, copyTempo, pasteTempo, type TempoClip } from '../../../shared/tempo'
-import { type Tempo, type SnapSettings, musicalSteps, forEachGridLine, frameToBarBeat, formatBarBeat, isBarLine, isBeatLine, isOnStep, snapFrame, rulerSteps, gridSnapOf, snapToGrid, bpmAt, framesForBeats, beatFrames } from '../grid'
+import { type Tempo, type SnapSettings, musicalSteps, forEachGridLine, frameToBarBeat, formatBarBeat, isBarLine, isBeatLine, isOnStep, snapFrame, rulerSteps, gridSnapOf, snapToGrid, bpmAt, framesForBeats, beatFrames, repeatSpan } from '../grid'
 
 // Picker offers the muted tags first; saturated ones stay for shows that already use them
 const SATURATED_COLORS = ['#E74C3C', '#E2934A', '#F1C40F', '#2ECC71', '#1ABC9C', '#3498DB', '#9B59B6', '#E91E63']
@@ -623,7 +624,7 @@ function TimelineCanvasImpl({
 
   /** An edit through App (one undo step). The id generator restarts on every run, so the
    *  edit is the same function each time React runs it and the ids are known here. */
-  const edit = <R extends Track[] | { tracks: Track[]; ids: string[] }>(op: (t: Track[], ctx: EditCtx) => R): R => {
+  const edit = <R extends Track[] | { tracks: Track[] }>(op: (t: Track[], ctx: EditCtx) => R): R => {
     const base = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
     const run = (t: Track[]): R => {
       let n = 0
@@ -3021,7 +3022,10 @@ function TimelineCanvasImpl({
     setInsertMk(null)
     return true
   }
-  // ⌘D: a copy right after the selection, which becomes the selection (Live)
+  // ⌘D: a copy right after the selection, which becomes the selection (Live). On the beat grid
+  // every copy starts on its own grid line (repeatSpan); a timecode ruler counts frames
+  const repeatOf = (a: number, b: number) => tempo && rulerModeProp === 'bars'
+    ? repeatSpan(a, b, tempo, gridSnap?.musical ? gridSnap.stepF / beatFrames(tempo.bpm, fps) : undefined) : null
   const duplicateSel = (): boolean => {
     if (readOnly) return false
     const ts = timeSelRef.current
@@ -3029,16 +3033,16 @@ function TimelineCanvasImpl({
       const rows = editableRows(ts.rows)
       if (!rows.length) { pasteTempoAt(tempoIn(ts.a, ts.b), ts.b); return true }
       const sel2 = { ...ts, rows }
-      edit((t, c) => pasteMaterial(t, extractTime(t, sel2, c), ts.b, c))
-      pasteTempoAt(tempoIn(ts.a, ts.b), ts.b)
-      setTimeSel({ a: ts.b, b: ts.b + (ts.b - ts.a), rows })
+      // Spremembe tempa gredo zraven: kopija ima svoj tempo in zato natanko dolžino izbire
+      const tc = tempoIn(ts.a, ts.b)
+      const r = edit((t, c) => duplicateTime(t, sel2, c, tc ? () => null : repeatOf))
+      pasteTempoAt(tc, ts.b)
+      setTimeSel({ a: r.at, b: r.end, rows })
       return true
     }
     const ids = editableCues()
     if (!ids.length) return false
-    const f0 = cuesStart(ids)
-    const r = edit((t, c) => { const m = extractCues(t, ids, c); return pasteMaterial(t, m, f0 + m.len, c) })
-    updateClipSel(r.ids)
+    updateClipSel(edit((t, c) => duplicateCues(t, ids, c, repeatOf)).ids)
     return true
   }
   // ⌘E: split the clips at the insert marker, or at the edges of the time selection

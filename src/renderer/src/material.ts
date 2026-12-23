@@ -21,6 +21,7 @@ import type { Track, LayerTrack, GroupTrack, ClipCue, AutomationSubTrack, Keyfra
 import { curveOf, frameKeyframes, sampleLane, cutSegmentAt, joinedSeg, type FKey } from '../../shared/automation'
 import { followsClips, followsCue } from '../../shared/clipLanes'
 import { smpteToFrames, framesToSmpte } from './components/timeUtils'
+import type { Repeat } from './grid'
 
 // Clips in 'edit' trim mode keep their picture where it is: a part that now starts later in
 // the clip starts that much later in its media. 'loop' clips start at their media start anyway.
@@ -561,6 +562,66 @@ export function pasteMaterial(tracks: Track[], mat: Material, at: number, ctx: E
     return isLayer(t) ? { ...t, clips, automations } : { ...t, automations }
   })
   return { tracks: dropOrphanLanes(input, next), ids }
+}
+
+// ── Ponovitev (⌘D) ────────────────────────────────────────────────────────────
+
+/** Material, prestavljen na dolžino naslednje ponovitve (takt traja enkrat 71, drugič 72 sličic):
+ *  brez tega bi med clipi ostala luknja ene sličice (črn utrip). g: relativna sličica -> relativna
+ *  sličica, nepadajoča. */
+function retimeMaterial(mat: Material, g: (f: number) => number): Material {
+  return {
+    ...mat,
+    len: g(mat.len),
+    clips: mat.clips.map(c => ({
+      ...c,
+      cues: c.cues.map(q => { const f = g(q.f); return { ...q, f, dur: q.dur === 0 ? 0 : Math.max(1, g(q.f + q.dur) - f) } }),
+    })),
+    lanes: mat.lanes.map(l => {
+      const keys: FKey[] = []
+      for (const k of l.keys) {
+        const f = g(k.f), last = keys[keys.length - 1]
+        // Dve sličici, stisnjeni v eno: skok (par) na stezi s številkami, sicer velja zadnja točka
+        if (last?.f === f && (l.kind !== 'range' || last.kf.value === k.kf.value)) keys.pop()
+        keys.push({ f, kf: k.kf })
+      }
+      return { ...l, keys: capPairs(keys), spans: l.spans.map(([lo, hi]): [number, number] => [g(lo), g(hi)]) }
+    }),
+  }
+}
+
+type RepeatOf = (a: number, b: number) => Repeat | null
+
+/** Material, ponovljen takoj za seboj. repeatOf: naslednja ponovitev na mreži (grid.ts repeatSpan)
+ *  ali null (za dolžino materiala v sličicah). */
+function repeatMaterial(tracks: Track[], a: number, mat: Material, ctx: EditCtx, repeatOf: RepeatOf) {
+  const at = a + mat.len
+  const rep = mat.len > 0 ? repeatOf(a, at) : null
+  const out = rep ? retimeMaterial(mat, f => rep.map(a + f) - rep.at) : mat
+  return { ...pasteMaterial(tracks, out, at, ctx), at, end: at + out.len }
+}
+
+/** ⌘D časovne izbire. Layer, ki ima v izbrani vrstici clipov clip, vzame s seboj vso svojo
+ *  avtomatizacijo pod izbiro, tudi z vklopljenim LOCK (odločitev 23. 12. 2026): LOCK drži točke pri
+ *  premikanju, ⌘D ponovi cel kos. Vrstica brez clipa v izbiri upošteva LOCK (da naključno zajeta
+ *  prazna vrstica ne prepiše avtomatizacije). Izbrane samo steze: samo te steze. */
+export function duplicateTime(tracks: Track[], sel: TimeSel, ctx: EditCtx, repeatOf: RepeatOf) {
+  const extra = !ctx.lockEnvelopes ? [] : [...rowsByTrack(sel.rows)].flatMap(([trackId, rs]): Row[] => {
+    const t = tracks.find(x => x.id === trackId)
+    if (!rs.clipRow || !t || !isLayer(t)) return []
+    const spans = [...cueSpans(t, ctx.fps).values()]
+    if (!spans.some(s => s.sf < sel.b && s.sf + Math.max(1, s.shown) > sel.a)) return []
+    return t.automations.filter(l => !followsClips(l) && !rs.lanes.has(l.id)).map(l => ({ trackId, laneId: l.id }))
+  })
+  return repeatMaterial(tracks, sel.a, extractTime(tracks, { ...sel, rows: [...sel.rows, ...extra] }, ctx), ctx, repeatOf)
+}
+
+/** ⌘D izbranih clipov, z vso avtomatizacijo pod njimi (LOCK: glej duplicateTime). Kopija se začne,
+ *  kjer se zadnji izbrani konča. */
+export function duplicateCues(tracks: Track[], cueIds: string[], ctx: EditCtx, repeatOf: RepeatOf) {
+  const all = { ...ctx, lockEnvelopes: false }
+  const starts = tracks.flatMap(t => isLayer(t) ? t.clips.filter(c => cueIds.includes(c.id)).map(c => smpteToFrames(c.time, ctx.fps)) : [])
+  return repeatMaterial(tracks, starts.length ? Math.min(...starts) : 0, extractCues(tracks, cueIds, all), ctx, repeatOf)
 }
 
 /** Novi clipi (spust iz brskalnika) na layer: kar je tam, kjer pristanejo, odstopi prostor

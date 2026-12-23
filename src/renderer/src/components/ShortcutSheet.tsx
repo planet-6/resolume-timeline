@@ -18,7 +18,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
   { title: 'Edit', rows: [
     ['⌘Z  ·  ⇧⌘Z', 'Undo · Redo (timeline and rundown)'],
     ['⌘C  ⌘X  ⌘V', 'Copy · Cut · Paste the selection (TEMPO open: its tempo changes too)'],
-    ['⌘D', 'Duplicate the selection after itself'],
+    ['⌘D', 'Repeat the selection right after itself, on the beat: a clip with all its automation, a lane alone'],
     ['⌘E', 'Split clips at the insert marker or the selection edges'],
     ['⌘A', 'Select all'],
     ['Delete', 'Delete the selection'],
