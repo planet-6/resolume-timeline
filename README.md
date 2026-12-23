@@ -71,7 +71,7 @@ The timeline, edited like Ableton Live's Arrangement View.
   - Trim, split, duplicate, copy and paste them; fade handles on the clip edges.
   - A clip follows the playhead: stop pauses it, scrubbing moves it. A background can run free instead.
 - **Automation lanes:** one lane per Arena parameter. Curves include linear, hold, ease and Resolume's
-  curve families, and a segment can be bent with Option-drag. Lanes can also be recorded live from Arena (AUTO-KEY).
+  curve families, and a segment can be bent with Option-drag. With AUTO-KEY on, turning a parameter in Arena writes the keyframe at the playhead, and makes the lane if there is none.
 - **Time selection:** select a span across rows, then cut, copy, paste, duplicate or delete the time.
   Snap to the bar grid or to timecode.
 - **Markers:** right-click the marker strip. Name a marker or give it a song part (INTRO, VERSE, CHORUS,

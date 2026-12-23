@@ -58,7 +58,7 @@ import { frameKeyframes } from '../../shared/automation'
 import { PPF_MIN, PPF_MAX, DEFAULT_LANE_H, DEFAULT_AUTO_H, MIN_LANE_H, MIN_AUTO_H, rowsAutoStore, autoRowHeights, ADD_MARKER_EVENT, A_MODE_MIN_H, EMPTY_AUTO_ROW_H, hasEmptyAutoRow } from './layout'
 import { TOUCH, UI_SIZE_SUPPORTED, uiSizeStore } from './touch'
 import { tempoOf, rulerModeOf, snapOf, gridSnapOf, formatSnapStep, snapGridsFor, type SnapGrid } from './grid'
-import { sameRef, normalize, resolveRef, oscAddress, CLIP_OPACITY_PATH, type ParamInfo } from '../../shared/paramTree'
+import { type FreeTarget, listParams, sameRef, normalize, resolveRef, oscAddress, CLIP_OPACITY_PATH, type ParamInfo } from '../../shared/paramTree'
 
 const api = (window as any).timeline
 // A browser on the app's tablet server: edits the same session, but LTC, the audio track,
@@ -337,6 +337,10 @@ function withKeyUpdates(k: Keyframe, updates: Partial<Keyframe>): Keyframe {
   if ('bend' in updates && updates.bend === undefined) delete next.bend
   return next
 }
+
+// AUTO-KEY sam ne naredi steze za krmiljenje predvajanja in za stikala layerja (B, S, A / B): te
+// Arena, engine ali operater premikajo med delom, ne da bi jih kdo hotel avtomatizirati (◇ jih še)
+const NO_AUTO_LANE = new Set(['transport', 'transition', 'bypassed', 'solo', 'crossfadergroup'])
 
 let entryUid = 1
 const newEntryId = () => `e${Date.now()}-${entryUid++}`
@@ -1196,14 +1200,32 @@ export default function App() {
   const [overrides, setOverrides] = useState<Record<string, number>>({})
   const [recordArmed, setRecordArmed] = useState(false)
   useEffect(() => api.onOverrides((m: Record<string, number>) => setOverrides(m)), [])
-  useEffect(() => { if (!REMOTE) api.setRecordArmed(recordArmed) }, [recordArmed])
-  useEffect(() => REMOTE ? undefined : api.onRecord(({ laneId, value, option }: { laneId: string; value: number; option?: string }) => {
+  // SHOW: brez zapisovanja (gumb tam ni viden; premik v Areni je v SHOW vedno MANUAL)
+  useEffect(() => { if (!REMOTE) api.setRecordArmed(recordArmed && !showMode) }, [recordArmed, showMode])
+  useEffect(() => REMOTE ? undefined : api.onRecord(({ laneId, value, option, paramId, wait }: { laneId: string; value: number; option?: string; paramId?: number; wait?: boolean }) => {
+    if (showModeRef.current) return
+    if (wait) {
+      const p = freeParamsRef.current.get(paramId ?? 0)
+      if (p) infoStore.set(`AUTO-KEY: let go of ${p.info.ref.label} for a moment, then turn it again`)
+      return
+    }
+    if (paramId !== undefined) { recordFreeRef.current(paramId, value, option); return }
     showRef.current.tracks.forEach((t, ti) => {
       if (t.type !== 'layer' && t.type !== 'group') return
       const ai = (t as LayerTrack | GroupTrack).automations.findIndex(a => a.id === laneId)
-      if (ai >= 0) handleAddKeyframe(ti, ai, frameStore.get(), value, option)
+      if (ai < 0) return
+      if ((t as LayerTrack).locked) { infoStore.set(`AUTO-KEY: ${t.name} is locked, no key written`); return }
+      // Parameter clipa zunaj njegovih kosov: točka tam ne bi igrala in je ne bi bilo videti
+      const lane = (t as LayerTrack).automations[ai]
+      if (t.type === 'layer' && followsClips(lane) && lane.ref?.scope === 'clip'
+        && !cueAtFrame((t as LayerTrack).clips, frameStore.get(), showRef.current.frameRate, lane.ref.clipId)) {
+        infoStore.set('AUTO-KEY: the playhead is not over this clip, no key written')
+        return
+      }
+      handleAddKeyframe(ti, ai, frameStore.get(), value, option)
     })
   }), [])
+  const recordFreeRef = useRef<(paramId: number, value: number, option?: string) => void>(() => {})
   const handleReenable = useCallback((ids?: string[]) => { api.reenableAutomation(ids) }, [])
 
   // Resolume's composition tempo (BPM link)
@@ -2639,6 +2661,101 @@ export default function App() {
   const clipJsonOfRef = useRef(clipJsonOf)
   clipJsonOfRef.current = clipJsonOf
 
+  // ── AUTO-KEY na parametru brez steze: prvi premik v Areni naredi stezo ───────
+  // Engine posluša parametre layerjev, skupin in clipov pod playheadom, ki steze še nimajo. Seznam
+  // se osveži, ko playhead ustavljen obmiruje (med predvajanjem se steze ne delajo).
+  const freeParamsRef = useRef(new Map<number, { trackId: string; info: ParamInfo; cueId?: string }>())
+  const freeSentRef = useRef('')
+  const freeCreatingRef = useRef(new Set<number>())   // steza narejena, okno je še ni izrisalo
+  const freePendingRef = useRef(new Map<number, { value: number; option?: string }>())
+  const autoLane = recordArmed && !showMode && !REMOTE
+  const syncFreeParams = () => {
+    const found: { trackId: string; info: ParamInfo; cueId?: string }[] = []
+    const targets: FreeTarget[] = []
+    const cur = showRef.current, f = frameStore.get()
+    const target = (i: ParamInfo): FreeTarget => ({ paramId: i.id, kind: i.kind, min: i.min, max: i.max, options: i.options })
+    const add = (t: LayerTrack | GroupTrack, json: any, scope: 'layer' | 'group' | 'clip', cue?: ClipCue) => {
+      if (!json) return
+      const all = listParams(json, scope, cue?.clipId)
+      for (const info of all) {
+        const path = info.ref.path, link = path[0] === 'dashboard'
+        if (NO_AUTO_LANE.has(String(path[0]))) continue
+        if (t.automations.some(a => sameRef(a.ref, info.ref))) {
+          // Izklopljena steza Linka: engine je ne posluša, povezani parametri pa steze ne smejo dobiti
+          if (link) targets.push({ ...target(info), block: true })
+          continue
+        }
+        const last = path[path.length - 1]
+        const twin = last === 'Position X' ? 'Position Y' : last === 'Position Y' ? 'Position X' : null
+        const pair = twin && all.find(x => sameRef(x.ref, { ...info.ref, path: [...path.slice(0, -1), twin] }))
+        found.push({ trackId: t.id, info, cueId: cue?.id })
+        targets.push({ ...target(info), ...(link ? { lead: true } : {}), ...(pair ? { pairWith: pair.id } : {}) })
+      }
+    }
+    // Dashboard kompozicije steze ne more imeti, premika pa parametre povsod
+    const compDash = (composition as any)?.dashboard
+    if (compDash) for (const info of listParams({ dashboard: compDash }, 'layer')) targets.push({ ...target(info), block: true })
+    const mutedGroups = new Set(cur.tracks.flatMap(t => t.type === 'group' && t.muted ? [t.resolumeGroupId] : []))
+    for (const t of cur.tracks) {
+      if (t.type === 'group') { if (!t.muted) add(t, composition?.layergroups?.find((g: any) => g?.id === t.resolumeGroupId), 'group'); continue }
+      if (t.type !== 'layer' || t.locked || t.muted || (t.groupId !== undefined && mutedGroups.has(t.groupId))) continue
+      add(t, composition?.layers?.find(l => l?.id === t.resolumeLayerId), 'layer')
+      // Clip, ki ga engine kaže: pri starih prekritih clipih tisti, ki se je začel zadnji
+      // (kot clipAt v scheduler.ts)
+      let top: ClipCue | undefined, topF = -1
+      for (const c of t.clips) { const s = smpteToFrames(c.time, cur.frameRate); if (s <= f && s > topF) { top = c; topF = s } }
+      const cue = top && cueAtFrame([top], f, cur.frameRate)
+      if (!cue || cue.clipId == null) continue
+      const json = clipJsonOf(t, cue), now = Date.now()
+      if (json) add(t, json, 'clip', cue)
+      else if (now - (clipFetchAtRef.current.get(cue.clipId) ?? 0) > 2000) {
+        const id = cue.clipId
+        clipFetchAtRef.current.set(id, now)
+        api.getClipById(id).then((j: any) => { if (j?.id === id) { rememberClip(j); setClipCacheTick(n => n + 1) } }).catch(() => {})
+      }
+    }
+    freeCreatingRef.current.clear(); freePendingRef.current.clear()
+    for (const p of found) freeParamsRef.current.set(p.info.id, p)
+    const key = JSON.stringify(targets)
+    if (key !== freeSentRef.current) { freeSentRef.current = key; api.setRecordParams?.(targets) }
+  }
+  const syncFreeRef = useRef(syncFreeParams)
+  syncFreeRef.current = syncFreeParams
+  useEffect(() => {
+    if (!autoLane) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const later = () => { clearTimeout(timer); if (!engineRef.current.playing) timer = setTimeout(() => syncFreeRef.current(), 200) }
+    later()
+    const unsub = frameStore.subscribe(later)
+    return () => { clearTimeout(timer); unsub() }
+  }, [autoLane, show, composition, clipCacheTick, engineState.playing])
+  useEffect(() => {
+    if (autoLane) return
+    freeParamsRef.current.clear(); freePendingRef.current.clear(); freeCreatingRef.current.clear()
+    if (freeSentRef.current) { freeSentRef.current = ''; if (!REMOTE) api.setRecordParams?.([]) }
+  }, [autoLane])
+  recordFreeRef.current = (paramId, value, option) => {
+    const p = freeParamsRef.current.get(paramId)
+    const cur = showRef.current, f = frameStore.get()
+    const ti = p ? cur.tracks.findIndex(t => t.id === p.trackId) : -1
+    if (!p || ti < 0) return
+    const t = cur.tracks[ti] as LayerTrack
+    if (t.locked || (p.cueId && !cueAtFrame(t.clips, f, cur.frameRate, p.info.ref.clipId))) return
+    const ai = t.automations.findIndex(a => sameRef(a.ref, p.info.ref))
+    if (ai >= 0) { handleAddKeyframe(ti, ai, f, value, option); return }
+    // Steza je narejena, a je v tem izrisu še ni: vrednost počaka nanjo
+    if (freeCreatingRef.current.has(paramId)) { freePendingRef.current.set(paramId, { value, option }); return }
+    freeCreatingRef.current.add(paramId)
+    handleAddParam(ti, p.info, p.cueId ? { cueId: p.cueId } : 'layer', { frame: f, value, option })
+    infoStore.set(`AUTO-KEY: new lane ${t.name} \u203a ${p.info.ref.label}`)
+  }
+  useEffect(() => {
+    if (!freePendingRef.current.size) return
+    const waiting = [...freePendingRef.current]
+    freePendingRef.current.clear()
+    for (const [id, v] of waiting) recordFreeRef.current(id, v.value, v.option)
+  }, [show])
+
   const clipOpacityInfo = useCallback((trackIdx: number, cueIdx: number): ParamInfo | null => {
     const lt = showRef.current.tracks[trackIdx] as LayerTrack | undefined
     const cue = lt?.clips?.[cueIdx]
@@ -3220,8 +3337,11 @@ export default function App() {
         if (same(auto.keyframes[there[0]])) return prev
         auto.keyframes = [...auto.keyframes.slice(0, there[0] + 1), kf, ...auto.keyframes.slice(there[0] + 1)]
       } else {
-        // A keyframe already at this frame is replaced, not duplicated
-        auto.keyframes = [...auto.keyframes.filter(k => k.time !== time), kf].sort(
+        // A keyframe already at this frame takes the new value and keeps its curve
+        const old = there.length ? auto.keyframes[there[0]] : undefined
+        if (old && same(old)) return prev
+        const next = old ? withKeyUpdates(old, { value, ...(option !== undefined ? { option } : {}) }) : kf
+        auto.keyframes = [...auto.keyframes.filter(k => k.time !== time), next].sort(
           (a, b) => smpteToFrames(a.time, prev.frameRate) - smpteToFrames(b.time, prev.frameRate)
         )
       }

@@ -226,6 +226,7 @@ if (!w.timeline) {
     getParamById: (id: number) => rpc('getParamById', id),
     setTargets: (map: Record<string, unknown>) => rpc('setTargets', map),
     reenableAutomation: (ids?: string[]) => rpc('reenableAutomation', ids),
+    setRecordParams: (targets: unknown[]) => rpc('setRecordParams', targets),
     setRecordArmed: (armed: boolean) => rpc('setRecordArmed', armed),
     onOverrides: on('engine:overrides'),
     onRecord: on('engine:record'),

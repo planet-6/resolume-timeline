@@ -105,14 +105,15 @@ const api = {
   getParamById: (id: number): Promise<any> => ipcRenderer.invoke('resolume:getParamById', id),
   setTargets: (map: Record<string, unknown>) => ipcRenderer.invoke('engine:setTargets', map),
   reenableAutomation: (ids?: string[]) => ipcRenderer.invoke('engine:reenable', ids),
+  setRecordParams: (targets: unknown[]) => ipcRenderer.invoke('engine:setRecordParams', targets),
   setRecordArmed: (armed: boolean) => ipcRenderer.invoke('engine:setRecordArmed', armed),
   onOverrides: (cb: (map: Record<string, number>) => void) => {
     const h = (_: unknown, m: Record<string, number>) => cb(m)
     ipcRenderer.on('engine:overrides', h)
     return () => ipcRenderer.removeListener('engine:overrides', h)
   },
-  onRecord: (cb: (e: { laneId: string; value: number; option?: string }) => void) => {
-    const h = (_: unknown, e: { laneId: string; value: number; option?: string }) => cb(e)
+  onRecord: (cb: (e: { laneId: string; value: number; option?: string; paramId?: number; wait?: boolean }) => void) => {
+    const h = (_: unknown, e: { laneId: string; value: number; option?: string; paramId?: number; wait?: boolean }) => cb(e)
     ipcRenderer.on('engine:record', h)
     return () => ipcRenderer.removeListener('engine:record', h)
   },

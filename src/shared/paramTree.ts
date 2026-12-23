@@ -238,4 +238,8 @@ export function sameRef(a: ParamRef | undefined, b: ParamRef | undefined): boole
 }
 
 /** Resolved Resolume parameter for an automation lane (runtime; renderer → engine). */
+/** Parameter brez steze, ki ga AUTO-KEY posluša. lead: Dashboard Link (ima prednost pred povezanimi);
+ *  block: Link, ki steze ne more dobiti, a zadrži povezane; pairWith: Position X <-> Y istega
+ *  efekta (vlečenje slike premakne oba, oba dobita stezo). */
+export interface FreeTarget extends LaneTarget { lead?: true; block?: true; pairWith?: number }
 export interface LaneTarget { paramId: number; kind: LaneKind; min?: number; max?: number; options?: string[] }

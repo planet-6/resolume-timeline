@@ -152,7 +152,7 @@ export function TransportBar({
         <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className={`tr-recbtn autokey ${recordArmed ? 'on' : ''}`}
           onClick={onToggleRecord} disabled={remote} aria-pressed={recordArmed}
           title={remote ? 'AUTO-KEY records on the computer running the app' : recordArmed
-            ? 'AUTO-KEY on: changes to automated parameters in Resolume are written as keyframes at the playhead'
+            ? 'AUTO-KEY on: turn a parameter in Resolume and it is written as a keyframe at the playhead. Stopped, a parameter without a lane gets one'
             : 'AUTO-KEY: record changes you make in Resolume as keyframes: not a video recording (that is REC ARENA)'}>
           <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M5 0.5L9.5 5L5 9.5L0.5 5Z" fill="currentColor" /></svg>
           <span className="tr-recbtn-label">AUTO-KEY</span><span className="tr-recbtn-short">KEYS</span>

@@ -10,7 +10,7 @@ import { ArenaRecorder } from './recorder'
 import { Transport, smpteToFrames } from './transport'
 import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
-import { Scheduler, type LaneTarget } from './scheduler'
+import { Scheduler, type LaneTarget, type FreeTarget } from './scheduler'
 import { rv } from '../shared/resolume'
 import { isValidRundown, isValidShow, type RundownEntry } from '../shared/concert'
 import { applyDelta, applyShowDelta } from '../shared/sessionDelta'
@@ -513,6 +513,7 @@ export class EngineHost {
     },
     setTargets: (map: Record<string, LaneTarget>) => { this.scheduler.setTargets(map); return null },
     reenableAutomation: (ids?: string[]) => { this.scheduler.reenable(ids); return null },
+    setRecordParams: (targets: FreeTarget[]) => { this.scheduler.setRecordParams(targets); return null },
     setRecordArmed: (armed: boolean) => { this.scheduler.setRecordArmed(armed); return null },
     connectResolume: async (host: string, oscPort: number, restPort: number) => {
       this.osc.connect(host, oscPort)

@@ -4,15 +4,21 @@ import { ResolumeRest } from './resolume-rest'
 import { ResolumeWs } from './resolume-ws'
 import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue } from '../shared/show'
 import { frameKeyframes, lowerBound, sampleLane } from '../shared/automation'
-import { toRestValue, normalize, type LaneTarget } from '../shared/paramTree'
+import { toRestValue, normalize, type LaneTarget, type FreeTarget } from '../shared/paramTree'
 import { rv, layerTransitionParam } from '../shared/resolume'
 import { continuesFrom, mediaStartOf, cutBefore, xfadeSeconds } from '../shared/cues'
 import { beatsAtFrame, tempoAt, tempoChangeFrames, tempoMapOf, type TempoMap } from '../shared/tempo'
 
-export type { LaneTarget }
+export type { LaneTarget, FreeTarget }
 
 const SEEK_THRESHOLD = 30
 const ECHO_MS = 600        // how long a value we sent may still come back from Resolume
+// AUTO-KEY: Arena, ki zastane (nalaganje clipa), vrne naše vrednosti pozneje. Do prvega dotika po
+// skoku natanko taka vrednost še vedno ni premik (sicer bi premik playheada sam zapisal točko)
+const LATE_ECHO_MS = 3000
+const QUIET_MS = 600       // AUTO-KEY, parameter brez steze: toliko mora mirovati, preden premik šteje za roko
+const HAND_MS = 300        // ... in toliko po premiku drugega parametra ta ne začne nove steze (povezan z njim)
+const FREE_STEP = 1e-4     // ... in najmanjši premik (delež razpona), ki naredi stezo
 const AUTOMATION_MS = 16   // playing: lanes are sampled and sent this often (≈ 60 a second)
 const AUTOMATION_STEP = 1e-5   // smallest change sent (normalised; 0.3 px of Position X)
 const RELEASE_MS = 600     // REC: no operator change for this long = parameter released
@@ -41,9 +47,9 @@ const GROUP_ADDR = /^\/composition\/groups\/(\d+)(?=\/)/
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 // Equal within half a percent of the range (Resolume rounds floats), exact for discrete values
-function sameValue(a: number | string | boolean, b: number | string | boolean, t: LaneTarget): boolean {
+function sameValue(a: number | string | boolean, b: number | string | boolean, t: LaneTarget, tol = 0.005): boolean {
   if (typeof a === 'number' && typeof b === 'number')
-    return Math.abs(a - b) <= Math.max(1e-6, 0.005 * Math.abs((t.max ?? 1) - (t.min ?? 0)))
+    return Math.abs(a - b) <= Math.max(1e-6, tol * Math.abs((t.max ?? 1) - (t.min ?? 0)))
   return a === b
 }
 
@@ -156,6 +162,17 @@ export class Scheduler {
   private recentSent = new Map<number, { value: number | string | boolean; at: number }[]>()
   private touchedAt = new Map<string, number>()      // REC: lane held by the operator (until release)
   private lastSeen = new Map<string, number | string | boolean>()
+  // AUTO-KEY: parametri brez steze, ki jih okno posluša (layerji, skupine, clip pod playheadom).
+  // Prvi premik v Areni jim naredi stezo (okno, onRecord). last = zadnja vrednost, movedAt = zadnja
+  // sprememba, ki ni bila roka (naročilo, predvajanje, Arenina animacija), heldAt = zadnji premik roke
+  // Dashboard Link premakne tudi parametre, ki so nanj povezani: novo stezo dobi en parameter
+  // naenkrat (hand), Link pred povezanimi (lead). Kar se premakne tik po pošiljanju enginea ali okna
+  // (sentAt: skok, urejanje, fader), je posledica in ne roka.
+  private hand = { id: 0, at: 0 }
+  private sentAt = 0
+  private freeParams = new Map<number, { target: FreeTarget; last?: number | string | boolean; movedAt: number; heldAt: number; held: boolean; runAt: number; told: boolean }>()
+  private echoedAt = new Map<number, number>()       // AUTO-KEY: parameter → kdaj je bila poslana zadnja vrednost, ki jo je Arena že vrnila
+  private seenParam = new Map<string, number>()      // steza → parameter, za katerega velja lastSeen
   private overridden = new Map<string, number>()   // lane id → operator's value, normalized
   private recordArmed = false
   private watchHandle: NodeJS.Timeout | null = null
@@ -665,7 +682,77 @@ export class Scheduler {
     if (this.arenaTempo) ids.add(this.arenaTempo.id)
     // Prehodi layerjev z lastnimi časi rezov: operaterjeva sprememba v Areni pride takoj
     for (const lid of this.xfadeLayers) { const e = this.layerTr.get(lid); if (e) ids.add(e.id) }
+    for (const id of this.freeParams.keys()) ids.add(id)
     this.ws.setParams(ids)
+  }
+
+  /** AUTO-KEY: parametri brez steze, ki jih je treba poslušati ([] = nobenega). */
+  setRecordParams(targets: FreeTarget[]) {
+    const now = Date.now()
+    const next: typeof this.freeParams = new Map()
+    if (this.recordArmed) for (const t of targets) {
+      const old = this.freeParams.get(t.paramId)
+      next.set(t.paramId, old ? { ...old, target: t } : { target: t, movedAt: now, heldAt: 0, held: false, runAt: now, told: true })
+    }
+    // Parameter, ki ga roka ravno drži, je pravkar dobil stezo: ostane, dokler je engine ne dobi
+    // (indexLanes prevzame prijem), sicer bi steza roki poslala nazaj prvo zapisano vrednost
+    if (this.recordArmed) for (const [id, p] of this.freeParams) if (!next.has(id) && p.held && now - p.heldAt < 2000) next.set(id, p)
+    this.freeParams = next
+    this.syncWsParams()
+  }
+
+  /** Dashboard Link (id) se je oglasil: parametri brez steze, ki so se začeli premikati v istem hipu
+   *  in še niso zapisani, so povezani z njim. true = kaj je odpadlo. */
+  private dropFollowers(id: number): boolean {
+    let dropped = false
+    for (const [key, r] of [...this.recordPending]) {
+      const p = r.paramId !== undefined && r.paramId !== id ? this.freeParams.get(r.paramId) : undefined
+      if (!p || p.target.lead) continue
+      this.recordPending.delete(key)
+      p.held = false; p.movedAt = Date.now()
+      dropped = true
+    }
+    return dropped
+  }
+
+  /** Sprememba parametra brez steze. Samo ustavljeno: med predvajanjem Arena marsikaj premakne sama. */
+  private observeFree(id: number, value: number | string | boolean, initial: boolean) {
+    const p = this.freeParams.get(id)
+    if (!p || this.lanesByParam.has(id)) return
+    const now = Date.now(), last = p.last
+    if (p.held && now - p.heldAt > RELEASE_MS) p.held = false
+    if (initial || last === undefined || !this.recordArmed || this.detached || this.transport.playing) {
+      p.last = value; p.movedAt = now; p.held = false
+      return
+    }
+    // Fader v Inspectorju, ponastavitev: tudi odmev, ki pride pozno
+    const sent = this.recentSent.get(id), newest = sent?.at(-1)
+    const late = !p.held && !!sent?.some(e => now - e.at < LATE_ECHO_MS && e.at >= (this.echoedAt.get(id) ?? 0) && sameValue(e.value, value, p.target, AUTOMATION_STEP))
+    if (newest && late && this.echoedAt.get(id) !== newest.at && sameValue(newest.value, value, p.target, AUTOMATION_STEP)) {
+      this.echoedAt.set(id, newest.at)
+      this.sentAt = now
+    }
+    if (late || this.isEcho(id, value, p.target)) { p.last = value; return }
+    if (p.target.block) { p.last = value; this.hand = { id, at: now }; this.dropFollowers(id); return }
+    if (!p.held) {
+      // Še ne miruje: parameter, ki ga Arena premika sama (animacija, zvok), ne miruje nikoli
+      const early = now - p.movedAt < QUIET_MS
+      if (!early && sameValue(last, value, p.target, FREE_STEP)) return
+      const other = this.hand.id !== id && this.hand.id !== p.target.pairWith && now - this.hand.at < HAND_MS
+        && !(p.target.lead && this.dropFollowers(id))
+      if (early || other || now - this.sentAt < QUIET_MS) {
+        if (!early) { p.runAt = now; p.told = other }
+        else if (other) p.told = true
+        // Roka je začela prehitro po skoku in ne spusti: okno pove, da je treba za hip spustiti
+        else if (!p.told && now - p.runAt > QUIET_MS) { p.told = true; this.eventCb?.('engine:record', { laneId: '', value: 0, paramId: id, wait: true }) }
+        p.last = value; p.movedAt = now
+        return
+      }
+      p.held = true
+    }
+    p.last = value; p.heldAt = now
+    this.hand = { id, at: now }
+    this.queueRecord(`param:${id}`, normalize(p.target, value), p.target.kind === 'choice' ? String(value) : undefined, id)
   }
 
   // Playing over a bar line resyncs Arena's beat, so clips the operator triggers by hand
@@ -697,6 +784,12 @@ export class Scheduler {
   /** Resolved targets from the renderer's resolver (lane id → Resolume parameter). */
   setTargets(map: Record<string, LaneTarget>) {
     this.targets = new Map(Object.entries(map))
+    // Steza kaže na drug parameter (znova naložena kompozicija): prejšnja vrednost ni njegova in
+    // razlika ni operaterjev premik
+    for (const [id, t] of this.targets) if (this.seenParam.get(id) !== t.paramId) {
+      if (this.seenParam.has(id)) { this.lastSeen.delete(id); this.touchedAt.delete(id) }
+      this.seenParam.set(id, t.paramId)
+    }
     this.dropGoneLanes()
     this.syncWsParams()
     this.indexLanes()
@@ -713,6 +806,7 @@ export class Scheduler {
     for (const t of this.show?.tracks ?? []) if (t.type === 'layer' || t.type === 'group')
       for (const a of (t as LayerTrack | GroupTrack).automations) ids.add(a.id)
     for (const id of [...this.lastSeen.keys()]) if (!ids.has(id)) this.lastSeen.delete(id)
+    for (const id of [...this.seenParam.keys()]) if (!ids.has(id) && !this.targets.has(id)) this.seenParam.delete(id)
     // Zmagovalec izbrisane steze ali prejšnjega timelinea ne velja več (ne ob vsakem urejanju:
     // to bi ob vlečenju vsakič znova poslalo vse parametre)
     for (const [k, id] of [...this.paramWinner]) if (!ids.has(id)) this.paramWinner.delete(k)
@@ -1108,6 +1202,7 @@ export class Scheduler {
   /** REC armed: operator changes in Resolume become keyframes instead of overrides. */
   setRecordArmed(armed: boolean) {
     this.recordArmed = armed
+    if (!armed && this.freeParams.size) { this.freeParams.clear(); this.syncWsParams() }
     if (!armed && this.recordTimer) { clearTimeout(this.recordTimer); this.recordTimer = null; this.recordPending.clear() }
   }
 
@@ -1172,6 +1267,7 @@ export class Scheduler {
   forgetParam(paramId: number) {
     for (const [laneId, t] of this.targets) if (t.paramId === paramId) { this.lastSent.delete(laneId); this.wasInside.delete(laneId); this.lastSeen.delete(laneId) }
     this.resetAt.set(paramId, Date.now())
+    this.sentAt = Date.now()   // z njim se premaknejo povezani parametri
   }
   // Parameters the app reset to their default: the change that follows is ours, not the operator's
   private resetAt = new Map<number, number>()
@@ -1195,7 +1291,8 @@ export class Scheduler {
   /** Value set by the app itself (engine or inspector fader): not an operator change. */
   noteSent(paramId: number, value: number | string | boolean) {
     const now = Date.now()
-    const list = (this.recentSent.get(paramId) ?? []).filter(e => now - e.at < ECHO_MS)
+    this.sentAt = now
+    const list = (this.recentSent.get(paramId) ?? []).filter(e => now - e.at < (this.recordArmed ? LATE_ECHO_MS : ECHO_MS))
     list.push({ value, at: now })
     this.recentSent.set(paramId, list)
   }
@@ -1245,8 +1342,20 @@ export class Scheduler {
     if (this.detached) return   // Arena is the operator's while detached
     const seen = this.lastSeen.get(auto.id)
     this.lastSeen.set(auto.id, value)
-    if (seen === undefined || sameValue(seen, value, target)) return
+    // Arena je vrnila zadnjo poslano vrednost: starejših odmevov ne bo več, enaka vrednost je klik
+    const newest = this.recentSent.get(target.paramId)?.at(-1)
+    if (this.recordArmed && newest && sameValue(newest.value, value, target, AUTOMATION_STEP) && this.echoedAt.get(target.paramId) !== newest.at) {
+      this.echoedAt.set(target.paramId, newest.at)
+      // Šele zdaj je skok prišel v Areno (lahko pozno): povezani parametri se premaknejo z njim
+      this.sentAt = Date.now()
+      if (auto.ref?.path[0] === 'dashboard') this.dropFollowers(target.paramId)
+    }
+    // AUTO-KEY šteje vsak premik: s toleranco pol odstotka na posamezno sporočilo počasno vrtenje
+    // ni zapisalo ničesar (lastSeen gre sproti za roko), Position X pa ne premika do 164 px
+    if (seen === undefined || sameValue(seen, value, target, this.recordArmed ? AUTOMATION_STEP : undefined)) return
     if (this.isEcho(target.paramId, value, target)) return
+    if (this.recordArmed && !this.touchedAt.has(auto.id) && (this.recentSent.get(target.paramId) ?? [])
+      .some(e => Date.now() - e.at < LATE_ECHO_MS && e.at >= (this.echoedAt.get(target.paramId) ?? 0) && sameValue(e.value, value, target, AUTOMATION_STEP))) return
     const v = normalize({ kind: target.kind, min: target.min, max: target.max, options: target.options }, value)
     if (this.recordArmed) {
       // REC piše samo v stezo, ki ta trenutek velja za parameter (F1): prej je dobila točko vsaka
@@ -1257,11 +1366,26 @@ export class Scheduler {
       if (winner && winner !== auto.id && (this.lanesByParam.get(target.paramId) ?? []).some(([a]) => a.id === winner && a.keyframes.length > 0)) return
       // Touch: the lane stops sending while the operator holds the parameter
       this.touchedAt.set(auto.id, Date.now())
+      this.hand = { id: target.paramId, at: Date.now() }
+      if (auto.ref?.path[0] === 'dashboard') this.dropFollowers(target.paramId)
+      // Steza je bila v MANUAL (parameter premaknjen, preden je bil AUTO-KEY vklopljen): zapisana
+      // vrednost je spet njena, sicer bi po zapisu molčala do Back to timeline
+      if (this.overridden.has(auto.id) && this.keyWritable(auto)) { this.overridden.delete(auto.id); this.emitOverrides() }
       this.queueRecord(auto.id, v, target.kind === 'choice' ? String(value) : undefined)
     } else {
       this.overridden.set(auto.id, v)
       this.emitOverrides()
     }
+  }
+
+  /** Ali okno za to stezo zdaj res zapiše točko (App, onRecord): layer ni zaklenjen in playhead je
+   *  pri parametru clipa nad tem clipom. Sicer MANUAL ostane. */
+  private keyWritable(auto: AutomationSubTrack): boolean {
+    const t = this.show?.tracks.find(x => (x.type === 'layer' || x.type === 'group')
+      && (x as LayerTrack).automations.some(a => a.id === auto.id)) as LayerTrack | GroupTrack | undefined
+    if (!t || (t as LayerTrack).locked) return false
+    return t.type !== 'layer' || auto.ref?.scope !== 'clip'
+      || this.followedCueAt(auto, t.clips, this.transport.now(), this.show!.frameRate) !== -2
   }
 
   // Pushes arrive at frame rate (our own sends echo back too): look lanes up by parameter id
@@ -1271,19 +1395,25 @@ export class Scheduler {
     for (const [auto, target] of this.watchedLanes()) {
       const list = this.lanesByParam.get(target.paramId)
       if (list) list.push([auto, target]); else this.lanesByParam.set(target.paramId, [[auto, target]])
+      // Nova steza parametra, ki ga roka drži (observeFree): prijem in zadnja vrednost gresta nanjo
+      const p = this.freeParams.get(target.paramId)
+      if (p?.held && p.last !== undefined && Date.now() - p.heldAt < RELEASE_MS && !this.lastSeen.has(auto.id)) {
+        this.lastSeen.set(auto.id, p.last)
+        this.touchedAt.set(auto.id, p.heldAt)
+      }
     }
   }
 
   // REC: WebSocket pushes come per fader step; the renderer writes one keyframe per lane per
   // RECORD_MS (the latest value), so a recorded move doesn't rebuild the show 60 times a second
-  private recordPending = new Map<string, { value: number; option?: string }>()
+  private recordPending = new Map<string, { value: number; option?: string; paramId?: number }>()
   private recordTimer: NodeJS.Timeout | null = null
-  private queueRecord(laneId: string, value: number, option?: string) {
-    this.recordPending.set(laneId, { value, option })
+  private queueRecord(laneId: string, value: number, option?: string, paramId?: number) {
+    this.recordPending.set(laneId, { value, option, paramId })
     if (this.recordTimer) return
     this.recordTimer = setTimeout(() => {
       this.recordTimer = null
-      for (const [id, r] of this.recordPending) this.eventCb?.('engine:record', { laneId: id, value: r.value, option: r.option })
+      for (const [id, r] of this.recordPending) this.eventCb?.('engine:record', { laneId: id, value: r.value, option: r.option, paramId: r.paramId })
       this.recordPending.clear()
     }, RECORD_MS)
   }
@@ -1297,6 +1427,7 @@ export class Scheduler {
       if (initial) { if (!this.lastSeen.has(auto.id)) this.lastSeen.set(auto.id, value) }
       else this.observe(auto, target, value)
     }
+    this.observeFree(id, value, initial)
   }
 
   /** Reconnect the WebSocket now (Resolume host changed / reconnect pressed). */
@@ -1690,6 +1821,10 @@ export class Scheduler {
     // Re-send automation at the new position (lanes whose span contains it, or 'hold' lanes)
     this.lastSent.clear()
     this.wasInside.clear()
+    for (const p of this.freeParams.values()) p.held = false
+    this.sentAt = Date.now()
+    this.recordPending.clear()   // vrednost s prejšnjega mesta ne sodi na novo
+    this.touchedAt.clear()   // drugo mesto: prijem s prejšnjega ne zadrži vrednosti na novem
     this.updateAllAutomation(T, true)
   }
 
