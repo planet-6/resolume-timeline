@@ -112,6 +112,12 @@ const api = {
     ipcRenderer.on('engine:overrides', h)
     return () => ipcRenderer.removeListener('engine:overrides', h)
   },
+  // Clip skritega decka, ki ga je engine pravkar sprožil: njegovi veljavni id-ji parametrov
+  onClip: (cb: (clip: any) => void) => {
+    const h = (_: unknown, c: any) => cb(c)
+    ipcRenderer.on('engine:clip', h)
+    return () => ipcRenderer.removeListener('engine:clip', h)
+  },
   onRecord: (cb: (e: { laneId: string; value: number; option?: string; paramId?: number; wait?: boolean }) => void) => {
     const h = (_: unknown, e: { laneId: string; value: number; option?: string; paramId?: number; wait?: boolean }) => cb(e)
     ipcRenderer.on('engine:record', h)

@@ -55,6 +55,8 @@ export async function handleTl(host: EngineHost, req: IncomingMessage, res: Serv
     const send = (channel: string, payload: unknown) => {
       // LTC iz CoreAudio pomočnika (25 sličic/s) potrebuje samo okno, ki vodi LTC, ne tablice
       if (channel === 'ltc:native' && key !== undefined) return
+      // Id-je parametrov clipa rabi samo okno, ki enginu pošilja cilje stez, ne tablice
+      if (channel === 'engine:clip' && key !== undefined) return
       // Samo tablice na omrežju (key); okno v brskalniku na tem računalniku dobi vse (QA, urejanje)
       if (channel === 'resolume:compositionUpdate' && key !== undefined) {
         const key = compositionKey(payload), now = Date.now()

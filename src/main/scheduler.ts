@@ -16,6 +16,9 @@ const ECHO_MS = 600        // how long a value we sent may still come back from 
 // AUTO-KEY: Arena, ki zastane (nalaganje clipa), vrne naše vrednosti pozneje. Do prvega dotika po
 // skoku natanko taka vrednost še vedno ni premik (sicer bi premik playheada sam zapisal točko)
 const LATE_ECHO_MS = 3000
+// Med nalaganjem decka Arena branje odgovori takoj, naš zapis pa obdela do 200 ms pozneje (izmerjeno
+// 26. 12.): odgovor na poizvedbo tako kmalu po našem pošiljanju je lahko še stara vrednost
+const STALE_READ_MS = 300
 const QUIET_MS = 600       // AUTO-KEY, parameter brez steze: toliko mora mirovati, preden premik šteje za roko
 const HAND_MS = 300        // ... in toliko po premiku drugega parametra ta ne začne nove steze (povezan z njim)
 const FREE_STEP = 1e-4     // ... in najmanjši premik (delež razpona), ki naredi stezo
@@ -906,6 +909,7 @@ export class Scheduler {
         // prisvoji, prejšnji clip na njem pa ostane naš (review 22. 12.)
         this.ownCue.set(layer, cue)
         await this.rest.connectClip(idx, this.slotOf(layer, cue))
+        void this.announceClip(layer, cue)
       }
     }).catch(() => {}).then(async () => {
       if (--this.deckJobs > 0) return
@@ -920,6 +924,19 @@ export class Scheduler {
         }
       } finally { this.deckReturning = false; this.deckSettledAt = Date.now() }
     })
+  }
+
+  // Arena da parametrom clipa ob vsakem nalaganju njegovega decka nove id-je (izmerjeno 26. 12.).
+  // Okno decka, ki ga engine prikaže samo za connect, ne vidi: id-ji, ki si jih je zapomnilo, so
+  // mrtvi in steze clipa ne bi prišle v Areno. Clip, ki igra, svoje id-je obdrži: okno jih dobi od
+  // tu takoj po connectu in še pozneje, če se je deck nalagal dolgo.
+  private async announceClip(layer: number, cue: ClipCue) {
+    for (const wait of [20, 80, 400, 1500]) {
+      await sleep(wait)
+      if (this.detached || this.activeCue.get(layer) !== cue.id) return
+      const c = await this.rest.getJson(`/composition/clips/by-id/${cue.clipId}`)
+      if (c?.id === cue.clipId && String(rv(c.connected, '')).startsWith('Connected')) this.eventCb?.('engine:clip', c)
+    }
   }
 
   // The cue's clip: by its id, else the clip in its slot. Arena gives every clip a new id when it
@@ -1454,7 +1471,10 @@ export class Scheduler {
         if (!p || p.value === undefined) continue
         // Odgovor na poizvedbo, med katero smo parameter že poslali (skok, preklop steze), je star:
         // ni operaterjev premik (prej je ob hitrih skokih steza sama šla v MANUAL)
-        if ((this.recentSent.get(target.paramId) ?? []).some(e => e.at >= asked)) continue
+        // Enako velja za vrednost, poslano tik pred poizvedbo (STALE_READ_MS): bil je lažni MANUAL
+        if ((this.recentSent.get(target.paramId) ?? []).some(e => e.at >= asked - STALE_READ_MS)) continue
+        // Steza je med poizvedbo dobila drug parameter (deck se je naložil znova): odgovor ni njen
+        if (this.targets.get(auto.id)?.paramId !== target.paramId) continue
         this.observe(auto, target, p.value as number | string | boolean)
       }
     } finally {

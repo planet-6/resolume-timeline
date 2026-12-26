@@ -1394,6 +1394,8 @@ export default function App() {
   const sentTargetsRef = useRef('')
   const [clipCacheTick, setClipCacheTick] = useState(0)
   const clipFetchAtRef = useRef(new Map<number, number>())
+  // Clip s skritega decka je v etru: njegove steze dobijo parametre, ki v Areni zdaj res veljajo
+  useEffect(() => REMOTE ? undefined : api.onClip?.((c: any) => { rememberClip(c); setClipCacheTick(n => n + 1) }), [])
   useEffect(() => {
     const { status, targets, updates } = resolveShow(show, composition)
     if (updates.length) {

@@ -33,7 +33,7 @@ let hideAfterFs = false
 host.addSink((channel, payload) => {
   // The main window and the mini show window both show the engine
   // Mini okno kompozicije ne uporablja (F2: 1 MB kopija vsaki 2 s manj)
-  for (const w of channel === 'resolume:compositionUpdate' || channel === 'ltc:native' ? [win] : [win, miniWindow()]) {
+  for (const w of channel === 'resolume:compositionUpdate' || channel === 'engine:clip' || channel === 'ltc:native' ? [win] : [win, miniWindow()]) {
     if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) {
       try { w.webContents.send(channel, payload) } catch {}
     }

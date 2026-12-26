@@ -10,6 +10,7 @@ import { ArenaRecorder } from './recorder'
 import { Transport, smpteToFrames } from './transport'
 import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
+import { CompositionGate } from './composition-gate'
 import { Scheduler, type LaneTarget, type FreeTarget } from './scheduler'
 import { rv } from '../shared/resolume'
 import { isValidRundown, isValidShow, type RundownEntry } from '../shared/concert'
@@ -175,6 +176,8 @@ export class EngineHost {
   private pollStartedAt = -Infinity
   private hintTimer: NodeJS.Timeout | null = null
   private hintWaiting = false
+  private gate = new CompositionGate()   // mešanica dveh deckov med preklopom ne gre naprej
+  private lastComp: Awaited<ReturnType<ResolumeRest['getComposition']>> = null   // zadnja ustaljena
   private pollCounts = true   // poizvedba, ki teče, šteje za redno (tudi če jo je sprožil namig)
   private disposed = false
   private async checkResolume(hint = false) {
@@ -200,7 +203,15 @@ export class EngineHost {
       // dve zapored ja; med predvajanjem se nič ne zapre (Scheduler.linkAllowed).
       this.pollFails = ok ? 0 : this.pollFails + 1
       if (ok || this.pollFails >= 2) this.scheduler.noteArena(ok, startedAt)
-      if (comp) this.applyComposition(comp, polledAt, startedAt)
+      if (comp) {
+        if (this.gate.accept(comp, startedAt)) this.applyComposition(comp, polledAt, startedAt)
+        else {
+          // Deck se še nalaga. Kateri je izbran, je res že zdaj (star podatek bi cue sprožil na
+          // napačnem decku); clipi in parametri šele, ko se ustali: beremo kmalu znova
+          this.noteDecks(comp, polledAt)
+          this.compositionHint()
+        }
+      }
     } finally {
       this.polling = false
       if (this.hintWaiting) { this.hintWaiting = false; this.compositionHint() }
@@ -219,6 +230,7 @@ export class EngineHost {
 
   private applyComposition(comp: NonNullable<Awaited<ReturnType<ResolumeRest['getComposition']>>>, polledAt: number, startedAt: number) {
     // Najprej mesta layerjev in clipov: vse, kar engine pošlje od zdaj, gre na mesta te kompozicije
+    this.lastComp = comp
     this.scheduler.noteLayout(comp, startedAt)
     // Pred oddajo: layer, na katerem ta hip velja lastni čas reza, v odgovoru kaže svoj čas prehoda
     this.scheduler.noteLayerTransitions((comp as any).layers ?? [], polledAt)
@@ -226,10 +238,14 @@ export class EngineHost {
     // Decki pred stanji clipov: stanja se berejo glede na deck, ki ga kaže TA kompozicija. Prej je
     // prva poizvedba po tem, ko je operater odprl drug deck, clip timelinea imela za odklopljen
     // (v kompoziciji ga ni več) in engine je layer spustil: clip se ob svojem koncu ni več ugasnil
-    this.scheduler.setDecks((comp.decks ?? []).map(d => ({ id: d.id, name: rv(d.name, ''), selected: !!rv(d.selected, false) })), polledAt)
+    this.noteDecks(comp, polledAt)
     this.scheduler.noteClipStates((comp as any).layers ?? [], polledAt)
     const tc = (comp as any).tempocontroller?.tempo
     this.scheduler.setArenaTempo(tc?.id != null ? { id: tc.id, value: Number(rv(tc, 0)) } : null)
+  }
+
+  private noteDecks(comp: NonNullable<Awaited<ReturnType<ResolumeRest['getComposition']>>>, polledAt: number) {
+    this.scheduler.setDecks((comp.decks ?? []).map(d => ({ id: d.id, name: rv(d.name, ''), selected: !!rv(d.selected, false) })), polledAt)
   }
 
   loadShow(show: Show) {
@@ -469,9 +485,17 @@ export class EngineHost {
     // Kompozicija, ki jo okno prebere samo (zagon, timeline pride v ospredje), je lahko novejša od
     // zadnje redne poizvedbe: engine iz nje vzame mesta layerjev, da ni za oknom
     getComposition: async () => {
-      const startedAt = performance.now(), polledAt = Date.now()
-      const comp = await this.rest.getComposition()
+      let startedAt = performance.now(), polledAt = Date.now()
+      let comp = await this.rest.getComposition()
+      // Med preklopom decka počakamo na ustaljeno (dlje, kot zapornica najdlje zadrži), sicer zadnja ustaljena
+      for (const t0 = startedAt; comp && !this.gate.accept(comp, startedAt);) {
+        if (startedAt - t0 > 3500) return this.lastComp
+        await new Promise(r => setTimeout(r, 200))
+        startedAt = performance.now(); polledAt = Date.now()
+        comp = await this.rest.getComposition()
+      }
       if (comp) {
+        this.lastComp = comp
         this.scheduler.noteLayout(comp, startedAt)
         // Kot redna poizvedba: lastni čas reza, ki ta hip velja, okno vidi kot operaterjev čas layerja
         this.scheduler.noteLayerTransitions((comp as any).layers ?? [], polledAt)

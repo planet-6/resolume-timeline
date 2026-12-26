@@ -230,6 +230,7 @@ if (!w.timeline) {
     setRecordArmed: (armed: boolean) => rpc('setRecordArmed', armed),
     onOverrides: on('engine:overrides'),
     onRecord: on('engine:record'),
+    onClip: on('engine:clip'),
     connectResolume: (host: string, oscPort: number, restPort: number) =>
       rpc('connectResolume', host, oscPort, restPort),
 
