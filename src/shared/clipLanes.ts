@@ -29,6 +29,13 @@ function toSmpte(frames: number, fps: number): string {
 export const followsClips = (a: AutomationSubTrack): boolean =>
   !a.layerBound && (a.ref?.scope === 'clip' || !!a.followsClips || !!a.clipId)
 
+/** Vrstni red stez istega parametra po nastanku (čas in števec v id-ju, `auto-<ms>-<n>`), da ob popolnem
+ *  izenačenju ne odloča vrstni red v seznamu: ta je stvar pogleda (laneOrder.ts). Neznana oblika id-ja: 0. */
+export function byLaneAge(a: AutomationSubTrack, b: AutomationSubTrack): number {
+  const x = /^auto-?(\d{13})-(\d+)$/.exec(a.id), y = /^auto-?(\d{13})-(\d+)$/.exec(b.id)
+  return x && y ? Number(x[1]) - Number(y[1]) || Number(x[2]) - Number(y[2]) : 0
+}
+
 /** Ali steza sledi temu cueu: parameter clipa samo kosom svojega clipa v Areni, parameter
  *  layerja vsem clipom layerja. Stara steza kosa samo svojemu cueu. */
 export function followsCue(a: AutomationSubTrack, cue: ClipCue): boolean {

@@ -1,4 +1,4 @@
-import { memo, useRef, useEffect, useCallback, useState, useMemo } from 'react'
+import { memo, useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { frameStore } from '../frameStore'
 import type { Track, LayerTrack, GroupTrack, ClipCue, Keyframe, Show, AutomationSubTrack, LaneKind, Marker } from '../../../shared/show'
@@ -2542,6 +2542,20 @@ function TimelineCanvasImpl({
     ghostClipRef.current = null; ghostDurRef.current = null; snapGuideRef.current = null
   }
   const abortDrag = () => { resetDrag(); draw() }
+
+  // Steza je dobila drugo mesto (premik gor / dol, brisanje, tudi iz drugega okna): kar kaže na točko po
+  // mestu steze (tapnjena točka za Del, vlečenje, odprt meni), bi zadelo drugo stezo
+  const lanePlacesRef = useRef(new Map<string, string>())
+  useLayoutEffect(() => {
+    const places = new Map<string, string>()
+    tracksProp.forEach((t, ti) => { if (t.type === 'layer' || t.type === 'group') (t as LayerTrack).automations.forEach((a, ai) => places.set(`${t.id}|${a.id}`, `${ti}:${ai}`)) })
+    const shifted = [...lanePlacesRef.current].some(([id, at]) => places.get(id) !== at)
+    lanePlacesRef.current = places
+    if (!shifted) return
+    tappedKfRef.current = null
+    setHoverKf(null); setContextMenu(null); setValueMenu(null)
+    if (kfDragRef.current || bendDragRef.current) resetDrag()
+  }, [tracksProp])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // While a drag is active, follow the mouse on the window so leaving the canvas
   // neither drops nor freezes the drag.

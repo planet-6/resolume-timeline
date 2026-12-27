@@ -41,7 +41,7 @@ async function freePort() {
   throw new Error('no free port')
 }
 
-function makeComposition() {
+function makeComposition(opts = {}) {
   let pid = 1               // zacasni id-ji parametrov; prave dobijo ob nalaganju (reg)
   const P = (valuetype, value, extra = {}) => ({ id: pid++, valuetype, value, ...extra })
   const R = (min, max, value) => P('ParamRange', value, { min, max, in: min, out: max })
@@ -85,7 +85,7 @@ function makeComposition() {
     bypassed: P('ParamBoolean', false),
     solo: P('ParamBoolean', false),
     master: R(0, 1, 1),
-    video: { opacity: R(0, 1, 1), effects: [] },
+    video: { opacity: R(0, 1, 1), effects: opts.layerEffect ? [{ id: 700 + l, name: opts.layerEffect, display_name: opts.layerEffect, mixer: null, params: { Amount: R(0, 1, 0) } }] : [] },
     transition: { duration: R(0, 10, 0), blend_mode: C('Alpha', ['Add', 'Alpha']) },
     clips: Array.from({ length: SLOTS }, (_, s) => clipJson(deckN, l, s + 1)),
   })
@@ -114,7 +114,7 @@ async function start(opts = {}) {
   const load = opts.load ?? [200, 200], wsStall = opts.wsStall ?? 0
   const isVideo = opts.video ?? ((d, l, s) => s <= 2)       // reze 1-2 so video clipi, 3-4 generatorji
   const videoIds = new Set(); for (let d = 1; d <= DECKS; d++) for (let l = 1; l <= LAYERS; l++) for (let s = 1; s <= SLOTS; s++) if (isVideo(d, l, s)) videoIds.add(clipId(d, l, s))
-  const { base, store } = makeComposition()
+  const { base, store } = makeComposition(opts)
   for (const [id, v] of Object.entries(opts.opacity ?? {})) for (const d of Object.keys(store)) for (const cl of store[d]) for (const k of cl) if (k.id === Number(id)) k.video.opacity.value = v
 
   let nextId = 9e9

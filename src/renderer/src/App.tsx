@@ -41,6 +41,7 @@ import { MidiSheet } from './components/MidiSheet'
 import { DockRail, DockTabBar } from './components/DockRail'
 import { TimelineToolbar, type LanesState } from './components/TimelineToolbar'
 import { isMergedFollower, laneIndexAt, cueAtFrame } from './laneMerge'
+import { moveLaneRow } from './laneOrder'
 import { aLaneIndex } from './autoLook'
 import { Setlist } from './components/Setlist'
 import { Splitter } from './components/Splitter'
@@ -3539,6 +3540,15 @@ export default function App() {
     })
   }, [setShow])
 
+  // Vrstica steze gor / dol v levem stolpcu (vlečenje, Move up / Move down)
+  const handleMoveLane = useCallback((trackId: string, row: string, before: string | null) => {
+    if (showModeRef.current) return
+    const move = (t: Track): Track => t.id !== trackId || (t.type !== 'layer' && t.type !== 'group') || t.locked ? t
+      : moveLaneRow(t as LayerTrack, row, before)
+    if (showRef.current.tracks.every(t => move(t) === t)) return   // nič ne spremeni: brez koraka undo
+    setShow(prev => ({ ...prev, tracks: prev.tracks.map(move) }))
+  }, [setShow])
+
   const handleEditAutomationTarget = useCallback((trackIdx: number, autoIdx: number, newTarget: string) => {
     if (!newTarget) return
     setShow(prev => {
@@ -3942,7 +3952,7 @@ export default function App() {
               onToggleExpand={handleToggleExpand}
               onResizeLayer={handleResizeLayer}
               onResizeAutoLane={handleResizeAutoLane}
-              onDeleteAutomation={handleDeleteAutomation}
+              onDeleteAutomation={handleDeleteAutomation} onMoveLane={handleMoveLane}
               onToggleLayerBound={handleToggleLayerBound}
               onEditAutomationTarget={handleEditAutomationTarget}
               composition={composition}

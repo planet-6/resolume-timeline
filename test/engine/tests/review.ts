@@ -70,7 +70,7 @@ async function main() {
       const start = n === 1 ? 3 : 0
       if (n === 1) { api.locate(sec(start - 1)); api.play(); await sleep(1000 + at); arena.select(3) }
       else { setTimeout(() => arena.select(3), 160 + at); api.locate(sec(10)); api.play() }
-      const tAt = await until(() => arena.isPlaying(id), 4000, 300); times.push(tAt); 
+      const tAt = await until(() => arena.isPlaying(id), 4000, 300); times.push(tAt);
       if (tAt < 0 || tAt > 2500) bad.push(`${at} ms (${tAt})`)
     }
     return { ok: !bad.length, detail: bad.length ? `clipa ni v etru pri kliku ${bad.join(', ')}` : `v etru po ${times.join(", ")} ms` }

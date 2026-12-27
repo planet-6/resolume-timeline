@@ -1160,6 +1160,21 @@ html:not(.touch) .ah-row:hover .ah-l2 .ah-chip { display: none; }
 .ah-row .ah-back { margin-left: 2px; }
 .lane-row.auto-row.ah-row.lane-selected { background: #2a2a26 !important; }
 
+/* Premik steze gor / dol: ročaj v levem robu, črta na mestu, kamor pade */
+.ah-grip { position: absolute; left: 4px; top: 0; bottom: 0; width: 18px; cursor: grab; touch-action: none; }
+.ah-grip::before {
+  content: ''; position: absolute; left: 5px; top: 50%; width: 7px; height: 14px; margin-top: -7px; opacity: 0;
+  background: radial-gradient(circle, var(--text-faint) 1.2px, transparent 1.5px) 0 0 / 5px 5px;
+}
+.ah-row:hover .ah-grip::before, html.touch .ah-grip::before { opacity: 1; }
+.ah-row.lane-moving { opacity: .5; }
+.ah-row.drop-before::after, .ah-row.drop-after::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 3px; background: var(--select); pointer-events: none; z-index: 3;
+}
+.ah-row.drop-before::after { top: -1px; }
+.ah-row.drop-after::after { bottom: 0; }
+body.lane-dragging, body.lane-dragging * { cursor: grabbing !important; user-select: none !important; }
+
 /* Prazna vrstica odprtega layerja brez stez */
 .lane-row.ah-empty { align-items: center; gap: 10px; padding-left: 22px; background: var(--bg-lane-child); cursor: default; }
 .ah-add {

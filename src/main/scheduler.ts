@@ -6,6 +6,7 @@ import { logEvent } from './event-log'
 import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue, ParamRef } from '../shared/show'
 import { frameKeyframes, lowerBound, sampleLane } from '../shared/automation'
 import { toRestValue, normalize, resolveRef, sameRef, type LaneTarget, type FreeTarget } from '../shared/paramTree'
+import { byLaneAge } from '../shared/clipLanes'
 import { rv, layerTransitionParam } from '../shared/resolume'
 import { continuesFrom, mediaStartOf, sameClipName, cutBefore, xfadeSeconds } from '../shared/cues'
 import { beatsAtFrame, tempoAt, tempoChangeFrames, tempoMapOf, type TempoMap } from '../shared/tempo'
@@ -2220,7 +2221,8 @@ export class Scheduler {
     // Steza, ki jo operater drži (MANUAL, REC), tekmuje enako: če zmaga, ne pošlje nihče
     this.arbAll.push({ auto, inside: T >= first && T <= last })
     const cur = this.arbCands.get(key)
-    if (!cur || prio > cur.prio || (prio === cur.prio && rank > cur.rank)) this.arbCands.set(key, { auto, track, prio, rank })
+    // Popolno izenačenje (dve stezi istega parametra): starejša, ne glede na vrstni red na zaslonu
+    if (!cur || prio > cur.prio || (prio === cur.prio && (rank > cur.rank || (rank === cur.rank && byLaneAge(auto, cur.auto) < 0)))) this.arbCands.set(key, { auto, track, prio, rank })
   }
 
   /** Začetek clipa pod T, ki mu steza sledi (parameter clipa: kos njegovega clipa, parameter

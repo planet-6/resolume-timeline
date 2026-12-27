@@ -1,4 +1,5 @@
 import { isMergedFollower, mergedCount, laneIndexAt, laneLeaders } from '../laneMerge'
+import { laneRows } from '../laneOrder'
 import { followsClips } from '../../../shared/clipLanes'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Track, LayerTrack, GroupTrack, Show, AutomationSubTrack, Keyframe, LaneKind, ClipCue, ParamRef } from '../../../shared/show'
@@ -62,6 +63,7 @@ interface Props {
   onUpdateAutomation: (trackIdx: number, autoIdx: number, updates: Partial<AutomationSubTrack>) => void
   onSnapshot: (trackIdx: number, autoIdx: number) => void
   onDeleteAutomation: (trackIdx: number, autoIdx: number) => void
+  onMoveLane: (trackId: string, row: string, before: string | null) => void   // vrstica pred `before`, null = na konec
   onToggleLayerBound: (trackIdx: number, autoIdx: number) => void
   onEditAutomationTarget: (trackIdx: number, autoIdx: number, newTarget: string) => void
   onScrollY: (delta: number) => void
@@ -230,7 +232,7 @@ export function LaneHeaders({
   composition, fps, laneStatus, overrides, onReenable, onToggleGroupCollapsed,
   onSelect, onToggleExpand, onToggleMute, onToggleLock, onResizeLayer, onResizeAutoLane,
   onAddParam, onRetarget, onUpdateAutomation, onSnapshot,
-  onDeleteAutomation, onToggleLayerBound, onEditAutomationTarget, onScrollY,
+  onDeleteAutomation, onMoveLane, onToggleLayerBound, onEditAutomationTarget, onScrollY,
   onLoadAudio, onUpdateAudio, onDropAudio, onRemoveAudio, onAudioStartAtPlayhead, audioMissing, audioLoaded, audioOff, hasTempo, tempo, tempoLaneOpen, tempoChanges, onToggleTempoLane,
   laneClipboard, onCopyLane, onPasteLane, pasteLaneUnavailable, onPasteCurve, onSetTransition,
   automationMode = false, onChooseALane,
@@ -299,6 +301,79 @@ export function LaneHeaders({
       document.removeEventListener('pointercancel', onUp)
     }
   }, [resizing, onResizeLayer, onResizeAutoLane])
+
+  // Vrstica steze gor / dol znotraj svojega layerja: z miško za ime, s prstom za ročaj levo (drugje prst
+  // pomika stolpec). Črta kaže, kam pade; Esc prekliče, ob robu stolpca se pogled pomika.
+  const [laneDrag, setLaneDrag] = useState<{ track: string; row: string; startY: number; pointer: number } | null>(null)
+  const [dropAt, setDropAt] = useState<{ row: string; after: boolean } | null>(null)
+  const startLaneDrag = (e: React.PointerEvent, track: string, row: string) => {
+    const el = e.target as HTMLElement, grip = !!el.closest('.ah-grip')
+    if (e.button !== 0 || laneDrag || (e.pointerType !== 'mouse' && !grip) || (!grip && el.closest('button, input, .auto-osc, .lane-resize-handle'))) return
+    if (grip) { e.stopPropagation(); e.preventDefault() }
+    // Odprto polje (OSC pot) se zapiše zdaj, v svojo stezo: ročaj mu fokusa ne vzame, po premiku pa bi mesto pripadalo drugi
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    setLaneDrag({ track, row, startY: e.clientY, pointer: e.pointerId })
+  }
+  const laneDragCb = useRef({ onMoveLane, onScrollY }); laneDragCb.current = { onMoveLane, onScrollY }
+  useEffect(() => {
+    if (!laneDrag) return
+    const { track, row, pointer } = laneDrag
+    let y = laneDrag.startY, moved = false, before: string | null | undefined
+    const place = () => {
+      const rows = [...(innerRef.current?.querySelectorAll<HTMLElement>('.ah-row[data-lane]') ?? [])].filter(r => r.dataset.track === track)
+      const ids = rows.map(r => r.dataset.lane!), at = ids.indexOf(row)
+      if (at < 0) { before = undefined; setDropAt(null); return }
+      const hit = rows.findIndex(r => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2 })
+      const to = hit < 0 ? ids.length : hit
+      if (to === at || to === at + 1) { before = undefined; setDropAt(null); return }   // na svojem mestu
+      before = ids[to] ?? null
+      const line = to < ids.length ? { row: ids[to], after: false } : { row: ids[ids.length - 1], after: true }
+      setDropAt(d => d?.row === line.row && d.after === line.after ? d : line)
+    }
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return   // drug prst
+      y = e.clientY
+      if (!moved && Math.abs(y - laneDrag.startY) < 5) return
+      if (!moved) { moved = true; document.body.classList.add('lane-dragging') }
+      place()
+    }
+    const end = () => setLaneDrag(null)
+    const noClick = (e: MouseEvent) => { e.stopPropagation(); e.preventDefault() }
+    const onCancel = (e: PointerEvent) => { if (e.pointerId === pointer) end() }
+    const onUp = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return
+      if (moved) {
+        // Klik po spustu ne sme izbrati vrstice pod kazalcem
+        window.addEventListener('click', noClick, { capture: true, once: true })
+        window.setTimeout(() => window.removeEventListener('click', noClick, true), 0)
+        if (before !== undefined) laneDragCb.current.onMoveLane(track, row, before)
+      }
+      end()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end() } }
+    const timer = window.setInterval(() => {
+      const v = moved ? viewportRef.current?.getBoundingClientRect() : undefined
+      if (!v) return
+      if (y < v.top + 24) laneDragCb.current.onScrollY(-10)
+      else if (y > v.bottom - 24) laneDragCb.current.onScrollY(10)
+      place()
+    }, 30)
+    document.addEventListener('pointermove', onMove)
+    document.addEventListener('pointerup', onUp)
+    document.addEventListener('pointercancel', onCancel)
+    window.addEventListener('blur', end)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.clearInterval(timer)
+      document.body.classList.remove('lane-dragging')
+      setDropAt(null)
+      document.removeEventListener('pointermove', onMove)
+      document.removeEventListener('pointerup', onUp)
+      document.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('blur', end)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [laneDrag])
 
   // The picker is anchored to a screen rect; scrolling the lanes would leave it floating
   useEffect(() => { setPicker(null) }, [scrollY])
@@ -457,6 +532,7 @@ export function LaneHeaders({
       </div>
     )
     // Izbran clip na tem layerju: njegove steze (parameter clipa, ⛓ layer) so označene
+    const canMove = !readOnly && !lt.locked && laneRows(lt).length > 1
     const selCue = !isGroup && selectedCueId ? lt.clips?.find(c => c.id === selectedCueId) : undefined
     return (
     <div className="auto-block" style={{ ['--parent-color' as any]: parentColor }}>
@@ -501,10 +577,13 @@ export function LaneHeaders({
                   ].filter(Boolean).join('\n')
                   return (
                     <div key={lead.id}
-                      className={`lane-row auto-row ah-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${autoH < 52 ? 'short' : ''}${rowSelected ? ' lane-selected' : ''}${selCue && followsCue(auto, selCue) ? ' lane-of-clip' : ''}`}
+                      className={`lane-row auto-row ah-row ${broken ? 'broken' : ''} ${enabled ? '' : 'disabled'} ${autoH < 52 ? 'short' : ''}${rowSelected ? ' lane-selected' : ''}${selCue && followsCue(auto, selCue) ? ' lane-of-clip' : ''}${laneDrag?.row === lead.id && dropAt ? ' lane-moving' : ''}${dropAt?.row === lead.id ? dropAt.after ? ' drop-after' : ' drop-before' : ''}`}
+                      data-lane={lead.id} data-track={lt.id}
+                      onPointerDown={canMove ? e => startLaneDrag(e, lt.id, lead.id) : undefined}
                       style={{ height: autoH, ['--own' as any]: st.color }}
                       onClick={() => onSelectLane?.(i, auto.id)}
                       onContextMenu={e => openMenu(e, i, ai)}>
+                      {canMove && <span className="ah-grip" title="Drag: move this lane up or down" aria-hidden />}
                       <div className="lane-body ah-body">
                         {isEditingThis ? (
                           <input
@@ -1016,6 +1095,10 @@ export function LaneHeaders({
         const label = lane ? (lane.ref?.label ?? lane.name) : ''
         const run = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); setMenu(null) }
         const pasteNo = pasteLaneUnavailable(menu.ti)
+        // Vrstica za Move up / Move down
+        const rows = lane && t ? laneRows(t) : []
+        const rowId = lane && t ? laneLeaders(t).get(lane.id) ?? lane.id : ''
+        const rowAt = rows.indexOf(rowId)
         // Koliko kosov izbriše Delete automation (vse kose clipa, ki si delijo stezo)
         const parts = lane && t ? laneParts((t as Track).type === 'layer' ? t : null, lane) : 0
         return (
@@ -1052,6 +1135,11 @@ export function LaneHeaders({
                   title="Before the first and after the last key nothing is sent: Arena keeps the value it has"
                   onClick={run(() => { if (lane.outside === 'hold') onUpdateAutomation(menu.ti, menu.ai!, { outside: 'release' }) })}>
                   Leave Arena alone{lane.outside !== 'hold' && <span className="dropdown-key on">✓</span>}</button>
+                <div className="dropdown-sep" />
+                <button className="dropdown-item" disabled={locked || rowAt < 1} onClick={run(() => onMoveLane(t!.id, rowId, rows[rowAt - 1]))}
+                  title="Move this lane one row up (or drag its name). Only the order here changes, not what plays.">Move up</button>
+                <button className="dropdown-item" disabled={locked || rowAt < 0 || rowAt === rows.length - 1} onClick={run(() => onMoveLane(t!.id, rowId, rows[rowAt + 2] ?? null))}
+                  title="Move this lane one row down (or drag its name). Only the order here changes, not what plays.">Move down</button>
                 <div className="dropdown-sep" />
                 <button className="dropdown-item" onClick={run(() => onUpdateAutomation(menu.ti, menu.ai!, { visible: false }))}
                   title="Hide the lane: it keeps playing. ▸ lanes / the eye chip shows it again.">

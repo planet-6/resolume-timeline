@@ -8,7 +8,7 @@
 // "Vodja" skupine je prva vidna steza v vrstnem redu layerja; ostale dobijo njegovo vrstico.
 import type { AutomationSubTrack, LayerTrack, ClipCue, ParamRef } from '../../shared/show'
 import { sameRef } from '../../shared/paramTree'
-import { followsClips, followsCue } from '../../shared/clipLanes'
+import { byLaneAge, followsClips, followsCue } from '../../shared/clipLanes'
 import { smpteToFrames } from './components/timeUtils'
 
 /** Kos clipa (cue) layerja pod sličico f; pri parametru clipa samo kos istega clipa v Areni. */
@@ -28,9 +28,12 @@ export function cueAtFrame(clips: ClipCue[] | undefined, f: number, fps: number,
 export function laneIndexAt(lt: Pick<LayerTrack, 'automations'> & { clips?: ClipCue[] }, ref: ParamRef, f: number, fps: number): number {
   let inKeys = -1, fixed = -1, first = -1, follow = -1
   const under = (c: ClipCue) => { const s = smpteToFrames(c.time, fps), d = smpteToFrames(c.duration, fps); return d > 0 && f >= s && f < s + d }
-  for (let i = 0; i < lt.automations.length; i++) {
+  // Več stez istega parametra: po starosti kot v enginu, ne po vrstnem redu na zaslonu
+  const same: number[] = []
+  lt.automations.forEach((a, i) => { if (sameRef(a.ref, ref)) same.push(i) })
+  if (same.length > 1) same.sort((x, y) => byLaneAge(lt.automations[x], lt.automations[y]))
+  for (const i of same) {
     const a = lt.automations[i]
-    if (!sameRef(a.ref, ref)) continue
     if (first < 0) first = i
     const legacy = a.clipId ? lt.clips?.find(c => c.id === a.clipId) : undefined
     if (legacy) { if (under(legacy)) return i }
