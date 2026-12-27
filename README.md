@@ -70,8 +70,12 @@ The timeline, edited like Ableton Live's Arrangement View.
   - Drag clips in from the Clips panel.
   - Trim, split, duplicate, copy and paste them; fade handles on the clip edges.
   - A clip follows the playhead: stop pauses it, scrubbing moves it. A background can run free instead.
+    Start anywhere: the clip under the playhead goes on air at its right place.
+  - Move a clip to another layer or deck in Arena, and **Health › Move cues…** moves its cues with the
+    clip's own automation. Layer automation stays on its layer (Copy lane / Paste lane copies it to another).
 - **Automation lanes:** one lane per Arena parameter. Curves include linear, hold, ease and Resolume's
   curve families, and a segment can be bent with Option-drag. With AUTO-KEY on, turning a parameter in Arena writes the keyframe at the playhead, and makes the lane if there is none.
+  Drag a lane's name up or down to reorder the lanes of a layer.
 - **Time selection:** select a span across rows, then cut, copy, paste, duplicate or delete the time.
   Snap to the bar grid or to timecode.
 - **Markers:** right-click the marker strip. Name a marker or give it a song part (INTRO, VERSE, CHORUS,
@@ -211,6 +215,7 @@ npm run web         # the same engine in the Vite dev server, UI at http://127.0
 TL_USB=1 npm run web   # the same, and a USB tablet is linked to it (the dev server has no access key)
 npx tsc --noEmit -p tsconfig.web.json && npx tsc --noEmit -p tsconfig.node.json   # typecheck
 npm run test:ltc    # LTC decoder test
+npm run test:engine # engine tests against a simulated Arena (about 13 minutes)
 ```
 
 Run only one engine at a time (the app or `npm run web`): both would send to Resolume.

@@ -1,6 +1,6 @@
 {
   "name": "resolume-timeline",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "description": "Standalone timeline/cue sequencer for Resolume Arena",
   "main": "out/main/index.js",
   "engines": {
