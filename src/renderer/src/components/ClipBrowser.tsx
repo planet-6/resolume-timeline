@@ -119,10 +119,12 @@ export function ClipBrowser({ tracks, liveComposition, onDragStart, onDragEnd, o
     tracks.filter(t => t.type === 'layer').map(t => (t as LayerTrack).resolumeLayerId)
   )
 
+  // Deck, čigar clipi so na seznamu: ob kliku na drug deck je ta označen takoj, clipi pa še stari
+  const listedDeck = decksOf(composition).find(d => d.selected)
   const dragData = (layer: ResolumeLayer, clip: ResolumeClip, li: number, ci: number): DragClipData => ({
     layerIndex: li + 1, layerId: layer.id,
     clipIndex: ci + 1, clipId: clip.id, clipName: rv(clip.name, `Slot ${ci + 1}`),
-    ...(shownDeck ? { deckId: shownDeck.id, deckIndex: shownDeck.index, deckName: shownDeck.name } : {}),
+    ...(listedDeck ? { deckId: listedDeck.id, deckIndex: listedDeck.index, deckName: listedDeck.name } : {}),
   })
 
   // Click selects a clip, ⌘-click adds / removes one, Shift-click a range (within one layer)

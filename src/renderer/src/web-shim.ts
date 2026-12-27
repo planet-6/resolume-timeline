@@ -222,7 +222,7 @@ if (!w.timeline) {
     selectDeck: (index: number) => rpc('selectDeck', index),
     setParamById: (id: number, value: number | string | boolean) => rpc('setParamById', id, value),
     resetParam: (id: number) => rpc('resetParam', id),
-    resetParams: (ids: number[]) => rpc('resetParams', ids),
+    resetParams: (ids: number[], refs?: unknown[]) => rpc('resetParams', ids, refs),
     getParamById: (id: number) => rpc('getParamById', id),
     setTargets: (map: Record<string, unknown>) => rpc('setTargets', map),
     reenableAutomation: (ids?: string[]) => rpc('reenableAutomation', ids),

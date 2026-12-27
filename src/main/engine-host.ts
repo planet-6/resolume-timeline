@@ -11,6 +11,7 @@ import { Transport, smpteToFrames } from './transport'
 import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
 import { CompositionGate } from './composition-gate'
+import { openEventLog } from './event-log'
 import { Scheduler, type LaneTarget, type FreeTarget } from './scheduler'
 import { rv } from '../shared/resolume'
 import { isValidRundown, isValidShow, type RundownEntry } from '../shared/concert'
@@ -19,7 +20,7 @@ import { cachedStringify } from '../shared/cachedJson'
 import { NativeLtc, listInputs, type NativeLtcMsg } from './ltc-native'
 import { LtcFollower, decodedLtcInput, isLtcSource, LTC_LOST_FALLBACK_MS } from '../shared/ltcFollow'
 import { SHOWFILE_EXT, SHOWFILE_FORMAT, isShowfile, showfileData, showfileFileName, completeSettings, withProject, type ShowfileMeta, type ProjectSettings } from '../shared/showfile'
-import type { Show, CueEvent, ClipCue } from '../shared/show'
+import type { Show, CueEvent, ClipCue, ParamRef } from '../shared/show'
 
 /** Per-user data folder, the same for the packaged app and the dev bridge. */
 export function appDataDir(): string {
@@ -129,8 +130,10 @@ export class EngineHost {
       this.rest.setBase(r.host, r.restPort as number)
     }
     this.rest.quiet = () => !this.scheduler.linkAllowed()
+    openEventLog(appDataDir())
     this.scheduler.onEvent((channel, payload) => this.emit(channel, payload))
     this.scheduler.onStructureHint(() => this.compositionHint())
+    this.scheduler.onDeckSwitch(() => this.gate.deckSwitched())
     this.scheduler.onTick(() => this.emit('engine:tick', this.state()))
     this.scheduler.start()
     this.osc.connect()
@@ -204,7 +207,7 @@ export class EngineHost {
       this.pollFails = ok ? 0 : this.pollFails + 1
       if (ok || this.pollFails >= 2) this.scheduler.noteArena(ok, startedAt)
       if (comp) {
-        if (this.gate.accept(comp, startedAt)) this.applyComposition(comp, polledAt, startedAt)
+        if (this.gate.accept(comp, startedAt, performance.now())) this.applyComposition(comp, polledAt, startedAt)
         else {
           // Deck se še nalaga. Kateri je izbran, je res že zdaj (star podatek bi cue sprožil na
           // napačnem decku); clipi in parametri šele, ko se ustali: beremo kmalu znova
@@ -240,6 +243,7 @@ export class EngineHost {
     // (v kompoziciji ga ni več) in engine je layer spustil: clip se ob svojem koncu ni več ugasnil
     this.noteDecks(comp, polledAt)
     this.scheduler.noteClipStates((comp as any).layers ?? [], polledAt)
+    this.scheduler.settleShownClips((comp as any).layers ?? [], polledAt)
     const tc = (comp as any).tempocontroller?.tempo
     this.scheduler.setArenaTempo(tc?.id != null ? { id: tc.id, value: Number(rv(tc, 0)) } : null)
   }
@@ -487,8 +491,9 @@ export class EngineHost {
     getComposition: async () => {
       let startedAt = performance.now(), polledAt = Date.now()
       let comp = await this.rest.getComposition()
-      // Med preklopom decka počakamo na ustaljeno (dlje, kot zapornica najdlje zadrži), sicer zadnja ustaljena
-      for (const t0 = startedAt; comp && !this.gate.accept(comp, startedAt);) {
+      // Med preklopom decka počakamo na ustaljeno (dlje od običajnega preklopa), sicer zadnja
+      // ustaljena: mešanico zapornica zadrži še dlje, okno je ne sme dobiti
+      for (const t0 = startedAt; comp && !this.gate.accept(comp, startedAt, performance.now());) {
         if (startedAt - t0 > 3500) return this.lastComp
         await new Promise(r => setTimeout(r, 200))
         startedAt = performance.now(); polledAt = Date.now()
@@ -526,12 +531,23 @@ export class EngineHost {
     },
     getParamById: (id: number) => this.rest.readForWindow(`/parameter/by-id/${id}`),
     resetParam: (id: number) => { this.scheduler.forgetParam(id); return this.rest.resetParam(id) },
-    // Several at once (a timeline switch): all requests in flight together
-    resetParams: async (ids: number[]) => {
-      for (const id of ids) this.scheduler.forgetParam(id)
+    // Several at once (a timeline switch): all requests in flight together. refs: which clip parameter
+    // each id was. Clip skritega decka ima lahko mrtev id (404) ali vrednost ob ugasnitvi izgubi: engine
+    // si vrnitev zapomni in jo naredi, ko je njegov deck naložen (id 0 = parameter, ki ga okno ne vidi)
+    resetParams: async (ids: number[], refs?: (ParamRef | null)[]) => {
+      for (const id of ids) if (id) this.scheduler.forgetParam(id)
       // A few at a time: they land together with the new timeline's first cues
       let ok = true, next = 0
-      const worker = async () => { while (next < ids.length) { if (!(await this.rest.resetParam(ids[next++]))) ok = false } }
+      const worker = async () => {
+        while (next < ids.length) {
+          const i = next++, id = ids[i], ref = refs?.[i]
+          const done = id ? await this.rest.resetParam(id) : false
+          // Steza novega timelinea je lahko vrednost poslala pred vrnitvijo: pošlje jo znova
+          if (id) this.scheduler.forgetParam(id)
+          if (ref) this.scheduler.oweReset(ref, done ? id : 0)
+          if (!done) ok = false
+        }
+      }
       await Promise.all(Array.from({ length: Math.min(6, ids.length) }, worker))
       return ok
     },

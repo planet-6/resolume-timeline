@@ -47,6 +47,26 @@ export class ResolumeRest {
     } catch { return null }
   }
 
+  /** Sproži clip po id-ju: true = sprejeto, false = Arena ga nima med naloženimi (drug deck, deck se
+   *  še nalaga, clipa ni več), null = povezave ni. Zastoj (ni odgovora v 2 s) šteje za poslano: Arena
+   *  zahtevo ima, drug connect bi clip zagnal znova; ali je res v etru, preveri engine. Po mestu tik po menjavi decka Arena odgovori
+   *  204 in ne sproži ničesar ali pa clip drugega decka (izmerjeno 27. 12. 2026). */
+  async connectClipById(id: number): Promise<boolean | null> {
+    try {
+      const res = await fetch(`${this.base}/composition/clips/by-id/${id}/connect`, { method: 'POST', signal: AbortSignal.timeout(2000) })
+      return res.ok ? true : res.status === 404 ? false : null
+    } catch (e) { return (e as Error)?.name === 'TimeoutError' ? true : null }
+  }
+
+  /** Clip po id-ju: false = Arena ga nima med naloženimi (404), null = ni odgovora. */
+  async clipById(id: number): Promise<any | false | null> {
+    try {
+      const res = await fetch(`${this.base}/composition/clips/by-id/${id}`, { signal: AbortSignal.timeout(2000) })
+      // Kot getJson: Arena v imenih včasih pošlje surov kontrolni znak
+      return res.ok ? JSON.parse((await res.text()).replace(/[\u0000-\u001f]/g, ' ')) : res.status === 404 ? false : null
+    } catch { return null }
+  }
+
   /** Trigger the clip in a slot of the shown deck (layer/slot 1-based). */
   async connectClip(layer: number, slot: number): Promise<boolean> {
     try {

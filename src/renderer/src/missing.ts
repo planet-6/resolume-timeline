@@ -7,6 +7,7 @@
 import { createContext } from 'react'
 import type { GroupTrack, LayerTrack, Show, Track } from '../../shared/show'
 import { rv, type ResolumeComposition } from '../../shared/resolume'
+import { sameClipName } from '../../shared/cues'
 import { decksOf, deckOfCue } from './decks'
 
 export interface Missing {
@@ -76,7 +77,7 @@ export function missingOf(show: Show, comp: ResolumeComposition | null): Missing
         // Another clip in the slot (the same name under a new id is relinked by App's layer sync):
         // it fires that one
         const now = rv(slot.name, '')
-        if (c.clipName && now !== c.clipName) changed.add(`L${lt.resolumeLayerIndex} ${c.clipName} → ${now || `slot ${c.clipIndex}`}`)
+        if (c.clipName && !sameClipName(now, c.clipName)) changed.add(`L${lt.resolumeLayerIndex} ${c.clipName} → ${now || `slot ${c.clipIndex}`}`)
         continue
       }
       cues.add(c.id)

@@ -99,7 +99,7 @@ const api = {
   setParamById: (id: number, value: number | string | boolean): Promise<boolean> =>
     ipcRenderer.invoke('resolume:setParamById', id, value),
   resetParam: (id: number): Promise<boolean> => ipcRenderer.invoke('resolume:resetParam', id),
-  resetParams: (ids: number[]): Promise<boolean> => ipcRenderer.invoke('resolume:resetParams', ids),
+  resetParams: (ids: number[], refs?: unknown[]): Promise<boolean> => ipcRenderer.invoke('resolume:resetParams', ids, refs),
   // VIEW › Scale in the app window: the page zoom (pointer coordinates stay consistent)
   setUiZoom: (factor: number) => webFrame.setZoomFactor(factor),
   getParamById: (id: number): Promise<any> => ipcRenderer.invoke('resolume:getParamById', id),

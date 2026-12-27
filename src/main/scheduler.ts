@@ -2,11 +2,12 @@ import { Transport, smpteToFrames } from './transport'
 import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
 import { ResolumeWs } from './resolume-ws'
-import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue } from '../shared/show'
+import { logEvent } from './event-log'
+import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue, ParamRef } from '../shared/show'
 import { frameKeyframes, lowerBound, sampleLane } from '../shared/automation'
-import { toRestValue, normalize, type LaneTarget, type FreeTarget } from '../shared/paramTree'
+import { toRestValue, normalize, resolveRef, sameRef, type LaneTarget, type FreeTarget } from '../shared/paramTree'
 import { rv, layerTransitionParam } from '../shared/resolume'
-import { continuesFrom, mediaStartOf, cutBefore, xfadeSeconds } from '../shared/cues'
+import { continuesFrom, mediaStartOf, sameClipName, cutBefore, xfadeSeconds } from '../shared/cues'
 import { beatsAtFrame, tempoAt, tempoChangeFrames, tempoMapOf, type TempoMap } from '../shared/tempo'
 
 export type { LaneTarget, FreeTarget }
@@ -29,6 +30,11 @@ const RETURN_OWED_MS = 30000   // vrnitev na deck, ki ni uspela (Arena je izgini
 const RECORD_MS = 40       // REC: at most one keyframe per lane per 40 ms (one frame at 25 fps)
 const PREROLL_MS = 150     // cross-deck cues: deck switch starts this early (deck load ~100 ms)
 const DRIFT_FRAMES = 2            // drift guard: a playing clip further off than this is corrected
+const DECK_LOAD_MS = 2000        // toliko čaka connect, da Arena naloži deck (izmerjeno 100 do 300 ms)
+const AIR_CHECK_MS = 200         // med predvajanjem: ali clip pod playheadom v Areni res igra (superviseClips)
+const AIR_GRACE_MS = 400         // toliko časa ima connect, da se v Areni pokaže
+const PRIME_MS = 400             // priprava clipa pred connectom sme trajati največ toliko (sicer 1-5 ms)
+const AIR_TRIES = 3              // toliko ponovnih connectov na cue, potem do skoka ali Play nič več
 const DRIFT_CHECK_MS = 2000       // ... checked this often (and after any small jump of the clock)
 const TAKEOVER_FRAMES = 2         // a clip starting this soon after the previous one ends replaces it (no clear)
 const AWAY_RESTORE_MS = 150      // a prepared connect puts the clip's playmodeaway back after this
@@ -194,7 +200,32 @@ export class Scheduler {
   private deckQueue: Promise<void> = Promise.resolve()
   // Bumped by stop, jumps and a new timeline: a queued cross-deck connect checks it is still wanted
   private epoch = 0
-  private prerolled = new Set<string>()
+  private prerolled = new Map<string, number>()   // cue → žeton njegovega connecta
+  // Naročilo connecta po layerjih: velja zadnji žeton. Prej je naročilo v vrsti preklical vsak skok
+  // (epoch), tudi skok v isti clip: ta je veljal za povezanega in se ni sprožil nikoli (27. 12. 2026:
+  // LTC, ki se začne sredi clipa skritega decka, vlečenje playheada, skok in takoj Play)
+  private tokenSeq = 0
+  private connectToken = new Map<number, number>()   // layer → žeton
+  private connecting = new Map<number, number>()     // layer → žeton connecta, ki še čaka v vrsti deckov
+  // Ali clip pod playheadom res igra (superviseClips). on = Arena ga je po našem connectu pokazala
+  // povezanega: če pozneje izgine, ga je ugasnil operater (airTaken) in ga pustimo pri miru
+  private air = new Map<number, { cueId: string; on: boolean; tries: number; at: number }>()
+  private airTaken = new Map<number, string>()       // layer → cue, ki ga je operater ugasnil ali zamenjal
+  private airWant = new Map<number, { sig: string; since: number }>()
+  private airClip = new Map<number, { cueId: string; id: number }>()   // clip, ki je res v reži cuea
+  private airBusy = new Set<number>()
+  private airAt = 0
+  // Steze, katerih parameter še nima njihove vrednosti (nov id parametra: deck ali kompozicija
+  // naložena znova). Pošljejo jo, ko je njihov clip pod playheadom, tudi če so svoje točke že končale
+  private owed = new Set<string>()
+  // Vrnitve na default, ki še niso prišle v deck: clip skritega decka ima mrtve id-je parametrov ali pa
+  // se vrednost ob ugasnitvi clipa izgubi. Naredijo se, ko je deck clipa spet naložen (flushResets)
+  private owedResets = new Map<number, Map<string, { ref: ParamRef; id: number }>>()   // id clipa → parametri
+  // Vrednost, ki je v parametru skočila (skok playheada, nov id): še nekaj časa lahko pride iz Arene
+  // stara, ki je nismo poslali tik prej. To ni roka (ujeto 27. 12. 2026: lažni MANUAL 9 ms po pošiljanju)
+  private leapAt = new Map<number, { at: number; was: number | string | boolean | undefined }>()   // id parametra → kdaj in s katere vrednosti (undefined = ni znana)
+  private pausedFrom = new Map<number, string>()   // clip → smer predvajanja, preden smo ga prvič ustavili
+  private deckChangedAt = 0                         // Date.now() zadnje menjave prikazanega decka
   private eventCb: ((channel: string, payload: unknown) => void) | null = null
   private tickHandle: NodeJS.Timeout | null = null
   private tickCb: ((frame: number) => void) | null = null
@@ -272,6 +303,9 @@ export class Scheduler {
 
   /** Izid poizvedbe kompozicije (startedAt = kdaj se je začela, performance.now()): odpre ali zapre WebSocket. */
   noteArena(ok: boolean, startedAt: number) {
+    // Arena je spet tu (znova zagnana): kar je igralo, ne igra več, in tega ni ugasnil operater
+    // (samo če je zaprla tudi vtičnico: ob motnji ostane, kar je operater ugasnil)
+    if (ok && !this.arenaOk) { if (this.wsLostAt > this.arenaOkAt) this.forgetAir(); else { this.air.clear(); this.airWant.clear() } }
     this.arenaOk = ok
     if (ok) this.arenaOkAt = startedAt
     this.ws.check()
@@ -322,6 +356,11 @@ export class Scheduler {
       if (byDeck.size > 1) for (const d of [...byDeck.keys()]) if (d !== deck && !decks.some(x => x.id === d)) byDeck.delete(d)
     })
     for (const id of [...this.clipSlots.keys()]) if (!pos.has(id)) this.clipSlots.delete(id)
+    // Clip je na enem mestu: kar je na prikazanem decku, ni več tam, kjer smo ga videli prej (prestavljen
+    // z drugega decka). Sicer bi ga stari cue sprožil po id-ju na layerju, ki ga ne vodi
+    const here = new Set<number>()
+    for (const byDeck of this.clipSlots.values()) for (const id of byDeck.get(deck)?.keys() ?? []) here.add(id)
+    for (const byDeck of this.clipSlots.values()) for (const [d, m] of byDeck) if (d !== deck) for (const id of m.keys()) if (here.has(id)) m.delete(id)
     const groups = new Map<number, number>()
     if (Array.isArray(c?.layergroups)) (c!.layergroups as any[]).filter(Boolean).forEach((g, gi) => { if (typeof g.id === 'number' && !groups.has(g.id)) groups.set(g.id, gi + 1) })
     if (this.layoutSig && sig !== this.layoutSig) console.log(`[scheduler] Arena layers changed: ${pos.size} layers now`)
@@ -792,6 +831,8 @@ export class Scheduler {
     for (const [id, t] of this.targets) if (this.seenParam.get(id) !== t.paramId) {
       if (this.seenParam.has(id)) { this.lastSeen.delete(id); this.touchedAt.delete(id) }
       this.seenParam.set(id, t.paramId)
+      this.lastSent.delete(id)
+      this.owed.add(id)
     }
     this.dropGoneLanes()
     this.syncWsParams()
@@ -809,6 +850,7 @@ export class Scheduler {
     for (const t of this.show?.tracks ?? []) if (t.type === 'layer' || t.type === 'group')
       for (const a of (t as LayerTrack | GroupTrack).automations) ids.add(a.id)
     for (const id of [...this.lastSeen.keys()]) if (!ids.has(id)) this.lastSeen.delete(id)
+    for (const id of [...this.owed]) if (!ids.has(id)) this.owed.delete(id)
     for (const id of [...this.seenParam.keys()]) if (!ids.has(id) && !this.targets.has(id)) this.seenParam.delete(id)
     // Zmagovalec izbrisane steze ali prejšnjega timelinea ne velja več (ne ob vsakem urejanju:
     // to bi ob vlečenju vsakič znova poslalo vse parametre)
@@ -838,6 +880,7 @@ export class Scheduler {
         this.returnHome(owed.until)
         return
       }
+      if (sel !== this.shownDeck) this.deckChangedAt = Date.now()
       this.homeDeck = sel; this.shownDeck = sel
     }
   }
@@ -850,7 +893,7 @@ export class Scheduler {
       try {
         if (this.homeDeck && this.shownDeck !== this.homeDeck) {
           const from = this.shownDeck
-          if (await this.rest.selectDeck(this.homeDeck)) this.shownDeck = this.homeDeck
+          if (await this.rest.selectDeck(this.homeDeck)) { this.shownDeck = this.homeDeck; this.noteDeckSwitch() }
           else this.returnOwed = { home: this.homeDeck, from, until: owedUntil }
         }
       } finally { this.deckReturning = false; this.deckSettledAt = Date.now() }
@@ -863,6 +906,14 @@ export class Scheduler {
   private deckBusy(polledAt: number) {
     return this.deckJobs > 0 || this.deckReturning || polledAt < this.deckSettledAt
   }
+
+  // Engine je zamenjal deck: kompozicija je nekaj časa mešanica (CompositionGate), odmevi zamujajo
+  private noteDeckSwitch() {
+    this.deckChangedAt = Date.now()
+    this.deckSwitchCb?.()
+  }
+  private deckSwitchCb: (() => void) | null = null
+  onDeckSwitch(cb: () => void) { this.deckSwitchCb = cb }
 
   /** The app selected a deck itself (clip browser tabs). */
   noteDeckSelected(index: number) {
@@ -884,34 +935,109 @@ export class Scheduler {
   // the slot shows the clip, connects over REST and (by default) returns to the operator's deck;
   // the clip keeps playing. While such a job runs, every other clip trigger joins the same queue
   // so it cannot hit the wrong deck. `atMs` delays the connect for cues queued ahead of time.
-  private connectCue(layer: number, cue: ClipCue, releaseMs: number, atMs?: number) {
+  // `fire` = sprožitev z roko (inšpektor), sicer cue timelinea. `queued`: žeton naročila, ki ga
+  // connectShown preda vrsti deckov (clipa ni med naloženimi, čeprav naj bi bil deck prikazan).
+  private connectCue(layer: number, cue: ClipCue, releaseMs: number, atMs?: number, opts: { fire?: boolean; queued?: number } = {}): number {
     const target = this.deckIndexOf(cue)
-    if (this.deckJobs === 0 && (!target || target === this.shownDeck || !this.decks.length)) {
-      this.oscConnect(layer, cue, releaseMs)
-      return
+    const token = opts.queued ?? ++this.tokenSeq
+    // Preroll prevzame layer šele ob začetku clipa (fireBetween), do takrat velja prejšnji žeton
+    if (!opts.fire && atMs === undefined) this.connectToken.set(layer, token)
+    // Preroll (atMs) gre vedno v vrsto: tam počaka na svoj trenutek in ve, da cue še ni na vrsti
+    if (!opts.queued && atMs === undefined && this.deckJobs === 0 && !this.deckReturning && (!target || target === this.shownDeck || !this.decks.length)) {
+      void this.connectShown(layer, cue, releaseMs, token, !!opts.fire)
+      return token
     }
     this.deckJobs++
+    if (!opts.fire) this.connecting.set(layer, token)
     const epoch = this.epoch
+    // Še hočemo ta clip? Preroll in sprožitev z roko prekliče Stop ali skok (epoch); cue velja, dokler
+    // je njegov clip tisti, ki ga timeline hoče na layerju (skok v isti clip ga ne prekliče)
+    const wanted = () => opts.fire || this.prerolled.get(cue.id) === token ? epoch === this.epoch
+      : this.stillWanted(layer, cue, token)
     this.deckQueue = this.deckQueue.then(async () => {
+      if (!wanted()) return   // med čakanjem v vrsti je playhead že drugje: decka ne preklapljamo zastonj
       const want = target || this.homeDeck
-      if (want && want !== this.shownDeck) {
-        if (await this.rest.selectDeck(want)) {
-          this.shownDeck = want
-          await this.waitForSlot(layer, cue)
-        }
+      let slot: any = null
+      let before: number | undefined   // clip v reži pred menjavo decka: dokler je tam, se deck še nalaga
+      let old: Set<number> | undefined // clipi layerja pred menjavo, ko te reže ni (stolpec, izbrisan v Areni)
+      const load = async () => {
+        before ??= (slot ?? await this.slotJson(layer, cue))?.id
+        if (before === undefined) old ??= new Set((await this.layerClips(layer) ?? []).map(k => k?.id))
+        if (!want || !(await this.rest.selectDeck(want))) return
+        this.shownDeck = want
+        this.noteDeckSwitch()
+        slot = await this.waitForSlot(layer, cue, before, old)
+      }
+      if (want && want !== this.shownDeck) await load()
+      else {
+        // Deck naj bi bil že prikazan. Operater ga je lahko pravkar zamenjal, poizvedba pa tega še ni
+        // povedala: v reži je clip druge pesmi
+        slot = await this.slotJson(layer, cue)
+        if (!this.isCueClip(layer, cue, slot) && !this.onCueDeck(layer, cue, slot)) await load()
       }
       if (atMs !== undefined) { const d = atMs - Date.now(); if (d > 0) await sleep(d) }
-      // Stop, a jump or another timeline while it waited (deck load, preroll): not on air now
-      if (epoch !== this.epoch) return
+      // Another clip or timeline, or (preroll) Stop or a jump while it waited: not on air now
+      if (!wanted()) return
+      // Vrednosti stez v clip, preden se pokaže: sicer začne s tem, kar je shranjeno v decku
+      // Clip, ki ga v reži ni, je lahko v Areni premaknjen: v drug stolpec (isti clip) ali na drug layer
+      let away = false
+      if (slot?.id !== cue.clipId) {
+        const clips = await this.layerClips(layer)
+        const moved = clips?.find(c => c?.id === cue.clipId)
+        if (moved) slot = moved
+        else away = !!clips
+      }
+      if (!opts.fire && slot?.id === cue.clipId) {
+        // Priprava ne sme zadržati ali preprečiti sprožitve: zastoj ali napaka = clip gre v eter brez nje
+        const prepare = async () => {
+          await this.flushResets(slot)
+          await this.unfreeze(cue, slot)
+          await this.primeLanes(cue, slot)
+        }
+        await Promise.race([prepare().catch(e => logEvent(`clip "${cue.clipName}" not prepared: ${(e as Error)?.message ?? e}`)), sleep(PRIME_MS)])
+      }
+      if (!wanted()) return
       const idx = this.indexOf(layer)
       if (idx >= 1) {
         // Šele zdaj je layer naš: preroll, ki ga je preklic (Stop, skok) ustavil pred tem, layerja ne
         // prisvoji, prejšnji clip na njem pa ostane naš (review 22. 12.)
         this.ownCue.set(layer, cue)
-        await this.rest.connectClip(idx, this.slotOf(layer, cue))
+        // Po id-ju; po mestu samo clip, ki ga je v Areni zamenjal drug (id cuea ne obstaja več)
+        // (clip, ki je zdaj na drugem layerju, ni cuejev: po id-ju bi ostal v etru na layerju, ki ga cue ne vodi)
+        let ok = away ? false : await this.rest.connectClipById(cue.clipId)
+        // V reži je bil, connect pa ga ne najde: Arena ravno nalaga drug deck (operaterjev klik). Deck
+        // izbere še enkrat in poskuša, dokler ni naložen
+        if (ok === false && slot?.id === cue.clipId && want && wanted() && (await this.rest.selectDeck(want))) {
+          this.shownDeck = want
+          this.noteDeckSwitch()
+          for (const t0 = Date.now(); ok === false && Date.now() - t0 < DECK_LOAD_MS / 2 && wanted();) {
+            await sleep(25)
+            ok = await this.rest.connectClipById(cue.clipId)
+          }
+          if (!wanted()) return
+        }
+        // Prestavljen clip (drug layer): kar je zdaj v njegovi stari reži, ni cuejevo
+        const moved = this.movedAway(layer, cue)
+        let real = !moved && this.isCueClip(layer, cue, slot) ? slot : null
+        if (ok === false && slot?.id !== cue.clipId && wanted()) {
+          if (!real && !moved && cue.deckId !== undefined && !this.clipSlots.get(layer)?.has(cue.deckId)) real = await this.confirmSlot(layer, cue)
+          // Po id-ju, ki je res v reži: med tem zamenjan deck da 404 in ne clipa druge pesmi
+          if (real && wanted()) ok = await this.rest.connectClipById(real.id)
+        }
+        if (!ok) {
+          // Deck je naložen, clipa pa ni: nadzor ga ne poskuša znova (vsak poskus bi zadržal druge cue)
+          const gone = moved || (slot?.id !== cue.clipId && this.onCueDeck(layer, cue, slot))
+          if (gone && !opts.fire) this.air.set(layer, { cueId: cue.id, on: false, tries: AIR_TRIES, at: Date.now() })
+          logEvent(`clip "${cue.clipName}" not triggered: ${gone ? 'it is not in its slot in Arena' : 'its deck is not loaded in Arena'}`)
+        }
+        if (!opts.fire) {
+          this.connectedAt.set(layer, Date.now())
+          if (ok && real) this.airClip.set(layer, { cueId: cue.id, id: real.id })
+        }
         void this.announceClip(layer, cue)
       }
     }).catch(() => {}).then(async () => {
+      if (this.connecting.get(layer) === token) this.connecting.delete(layer)
       if (--this.deckJobs > 0) return
       this.deckReturning = true
       try {
@@ -919,11 +1045,222 @@ export class Scheduler {
         if (this.homeDeck && this.shownDeck !== this.homeDeck) {
           await sleep(30)
           const from = this.shownDeck
-          if (await this.rest.selectDeck(this.homeDeck)) this.shownDeck = this.homeDeck
+          if (await this.rest.selectDeck(this.homeDeck)) { this.shownDeck = this.homeDeck; this.noteDeckSwitch() }
           else this.returnOwed = { home: this.homeDeck, from, until: Date.now() + RETURN_OWED_MS }
         }
       } finally { this.deckReturning = false; this.deckSettledAt = Date.now() }
     })
+    return token
+  }
+
+  // Connect na deck, ki naj bi bil prikazan. Po id-ju: zadnja poizvedba je lahko stara do 2 s in po
+  // mestu bi se sprožil clip druge pesmi v isti reži (operater je pravkar odprl drug deck). Clipa ni
+  // med naloženimi: v vrsto deckov, ki njegov deck izbere.
+  private async connectShown(layer: number, cue: ClipCue, releaseMs: number, token: number, fire: boolean) {
+    const epoch = this.epoch
+    if (!fire) this.connecting.set(layer, token)
+    const ok = this.movedAway(layer, cue) ? false : releaseMs > 0 ? await this.rest.connectClipById(cue.clipId) : null
+    if (this.connecting.get(layer) === token) this.connecting.delete(layer)
+    const wanted = fire ? epoch === this.epoch : this.stillWanted(layer, cue, token)
+    if (ok === null) { if (!wanted) return; this.oscConnect(layer, cue, releaseMs) }   // REST ne odgovarja ali clip, ki ga gumb drži
+    if (ok === false) {
+      if (wanted) this.connectCue(layer, cue, releaseMs, undefined, { fire, queued: token })
+      return
+    }
+    // Med čakanjem na Areno je playhead že zapustil clip: čiščenje (OSC) je lahko prehitelo connect (REST)
+    if (!fire && this.unowned(layer)) { this.clearLayer(layer); return }
+    if (!fire) this.connectedAt.set(layer, Date.now())
+    void this.announceClip(layer, cue)
+  }
+
+  // Layerja ne vodi noben cue timelinea: clip, ki je pravkar prišel v eter, bi tam ostal
+  private unowned(layer: number): boolean {
+    return !this.detached && !this.activeCue.has(layer) && !this.ownCue.has(layer)
+  }
+
+  // Clipi layerja, kot jih Arena kaže zdaj; null = ni odgovora
+  private async layerClips(layer: number): Promise<any[] | null> {
+    const clips = (await this.rest.getJson(`/composition/layers/${this.indexOf(layer)}`) as any)?.clips
+    return Array.isArray(clips) ? clips : null
+  }
+
+  // Cue je še v timelineu, na layerju, ki ni utišan, in nanj čaka to naročilo. Prejšnji timeline, ki
+  // tega layerja ne vodi več, ne sme sprožiti ničesar
+  private stillWanted(layer: number, cue: ClipCue, token: number): boolean {
+    if (this.detached || !this.show || this.activeCue.get(layer) !== cue.id || this.connectToken.get(layer) !== token) return false
+    const mutedGroups = mutedGroupIds(this.show)
+    return this.show.tracks.some(t => t.type === 'layer' && !isMuted(t as LayerTrack, mutedGroups) && this.keyOf(t as LayerTrack) === layer
+      && (t as LayerTrack).clips.some(c => c.id === cue.id))
+  }
+
+  // Reža kaže clip (ali prazno mesto) cuejevega decka, kot ga poznamo iz kompozicije
+  private onCueDeck(layer: number, cue: ClipCue, c: any): boolean {
+    return c?.id != null && cue.deckId !== undefined && !!this.clipSlots.get(layer)?.get(cue.deckId)?.has(c.id)
+  }
+
+  // Clip pod drugim id-jem na decku, ki ga še nismo videli: velja, ko je deck cuea res izbran in je v reži
+  // dlje, kot traja nalaganje, isti clip z enakim imenom
+  private async confirmSlot(layer: number, cue: ClipCue): Promise<any> {
+    const read = async () => {
+      const comp = await this.rest.getJson('/composition') as any
+      const deck = (comp?.decks ?? []).find((d: any) => rv(d?.selected, false))
+      const c = comp?.layers?.[this.indexOf(layer) - 1]?.clips?.[this.slotOf(layer, cue) - 1]
+      return deck?.id === cue.deckId && c?.id != null && rv(c.connected, '') !== 'Empty'
+        && !this.onOtherDeck(layer, cue, c) && sameClipName(String(rv(c.name, '')), cue.clipName) ? c : null
+    }
+    const a = await read()
+    if (!a) return null
+    await sleep(400)
+    const b = await read()
+    return b?.id === a.id ? b : null
+  }
+
+  // Clip cuea je v Areni zdaj na drugem layerju (premaknjen med urejanjem; id obdrži)
+  private movedAway(layer: number, cue: ClipCue): boolean {
+    let away = false
+    for (const [l, decks] of this.clipSlots) for (const m of decks.values()) if (m.has(cue.clipId)) { if (l === layer) return false; away = true }
+    return away
+  }
+
+  private onOtherDeck(layer: number, cue: ClipCue, c: any): boolean {
+    for (const [d, m] of this.clipSlots.get(layer) ?? []) if (d !== cue.deckId && m.has(c?.id)) return true
+    return false
+  }
+
+  private slotJson(layer: number, cue: ClipCue): Promise<any> {
+    const idx = this.indexOf(layer)
+    return idx >= 1 ? this.rest.getJson(`/composition/layers/${idx}/clips/${this.slotOf(layer, cue)}`) : Promise.resolve(null)
+  }
+
+  // Ali je clip iz reže res cuejev: isti id, ali clip, ki ga je na istem decku zamenjal drug. Clip
+  // drugega decka v isti reži ni (Arena kaže drug deck ali se deck še nalaga)
+  private isCueClip(layer: number, cue: ClipCue, c: any): boolean {
+    if (c?.id == null || rv(c.connected, '') === 'Empty') return false
+    if (c.id === cue.clipId) return true
+    const decks = this.clipSlots.get(layer)
+    const own = cue.deckId !== undefined ? decks?.get(cue.deckId) : undefined
+    // Deck, ki smo ga že videli: velja samo, kar je na njem (isto ime v isti reži drugega decka ni dovolj)
+    if (own) return own.has(c.id)
+    if (cue.deckId === undefined || !this.decks.length) return true
+    return false   // deck, ki ga še nismo videli: enako ime ni dokaz (confirmSlot)
+  }
+
+  // Cue pavziranega clipa (Arena pavzo videa shrani v deck in v kompozicijo: ustavljeno sredi pesmi,
+  // potem odprt drug deck): clip, ki ga sproži timeline, teče. Prej je video ostal zamrznjen.
+  private async unfreeze(cue: ClipCue, c: any) {
+    const p = c?.transport?.controls?.playdirection
+    if (!follows(cue) || p?.id == null || String(p.value) !== '||' || this.pausedDir.has(cue.clipId)) return
+    logEvent(`clip "${cue.clipName}" was stored paused in Arena: set to play`)
+    p.value = this.pausedFrom.get(cue.clipId) ?? '>'
+    await this.rest.setParamById(p.id, p.value)
+  }
+
+  /** Kompozicija z naloženim deckom (EngineHost): clipi timelinea, ki so v decku ostali pavzirani, in
+   *  vrnitve na default, ki do njih še niso prišle. */
+  settleShownClips(layers: { clips?: any[] }[], polledAt: number) {
+    if (this.detached || this.deckBusy(polledAt)) return
+    let cues: Map<number, { cue: ClipCue; layer: number }> | null = null
+    for (const l of layers) for (const c of l?.clips ?? []) {
+      if (c?.id == null) continue
+      if (this.owedResets.has(c.id)) void this.flushResets(c).catch(() => {})
+      if (String(rv(c.transport?.controls?.playdirection, '')) !== '||' || String(rv(c.connected, '')).startsWith('Connected')) continue
+      if (!cues) {
+        cues = new Map()
+        for (const t of this.show?.tracks ?? []) if (t.type === 'layer') for (const cue of (t as LayerTrack).clips) cues.set(cue.clipId, { cue, layer: this.keyOf(t as LayerTrack) })
+      }
+      const k = cues.get(c.id)
+      // Clip, ki ga ta hip pripravljamo za connect, ustavimo sami
+      if (k && !this.linkRunning.has(k.layer) && !this.linkPending.has(k.layer) && polledAt > (this.connectedAt.get(k.layer) ?? 0) + 200) void this.unfreeze(k.cue, c)
+    }
+  }
+
+  /** Parameter clipa, ki naj gre na default, ko bo njegov deck naložen (id = parameter, ki ga je Arena
+   *  že vrnila na default, 0 = ni uspelo). */
+  oweReset(ref: ParamRef, id: number) {
+    if (ref.scope !== 'clip' || ref.clipId == null || !Array.isArray(ref.path)) return
+    let m = this.owedResets.get(ref.clipId)
+    // Clip prikazanega decka: vrnitev velja in se shrani z deckom. Dolg bi pozneje povozil vrednost,
+    // ki jo operater nastavi z roko
+    const deck = this.decks[this.shownDeck - 1]?.id
+    if (id && deck !== undefined && [...this.clipSlots.values()].some(d => d.get(deck)?.has(ref.clipId!))) {
+      m?.delete(JSON.stringify(ref.path))
+      return
+    }
+    if (!m) this.owedResets.set(ref.clipId, m = new Map())
+    m.set(JSON.stringify(ref.path), { ref, id })
+  }
+
+  private async flushResets(clip: any) {
+    const owed = this.owedResets.get(clip?.id)
+    if (!owed || !this.show) return
+    this.owedResets.delete(clip.id)
+    const fps = this.show.frameRate, T = this.automationFrame()
+    const mutedGroups = mutedGroupIds(this.show)
+    await Promise.all([...owed.values()].map(async ({ ref, id }) => {
+      const info = resolveRef(clip, ref)
+      if (!info || info.id === id) return   // isti parameter kot ob vrnitvi: je že na defaultu
+      const lanes: AutomationSubTrack[] = []
+      for (const t of this.show?.tracks ?? []) {
+        if (t.type !== 'layer' || isMuted(t as LayerTrack, mutedGroups)) continue
+        for (const a of (t as LayerTrack).automations) {
+          if (a.enabled === false || !a.keyframes.length || !sameRef(a.ref, ref)) continue
+          // Steza zdajšnjega timelinea ga že vodi: njegova vrednost je njena
+          const first = frameKeyframes(a.keyframes, fps, t => smpteToFrames(t, fps))[0].frame
+          if (this.followedCueAt(a, (t as LayerTrack).clips, T, fps) !== -2 && (T >= first || a.outside === 'hold')) return
+          lanes.push(a)
+        }
+      }
+      this.forgetParam(info.id)
+      const ok = await this.rest.resetParam(info.id)
+      this.forgetParam(info.id)
+      for (const a of lanes) this.owed.add(a.id)
+      if (!ok) this.oweReset(ref, 0)
+    }))
+  }
+
+  // Clip drugega decka tik pred connectom: njegove steze dobijo id-je parametrov iz pravkar
+  // naloženega decka (stari so mrtvi) in v clip gre vrednost na playheadu. Prej je clip, sprožen
+  // sredi pesmi po koncu fade-ina, ostal na opacity, ki je bila shranjena v decku (skoraj črn).
+  private async primeLanes(cue: ClipCue, clip: any) {
+    if (!this.show) return
+    const fps = this.show.frameRate, mutedGroups = mutedGroupIds(this.show)
+    const T = Math.max(this.automationFrame(), smpteToFrames(cue.time, fps))
+    const found: { auto: AutomationSubTrack; target: LaneTarget }[] = []
+    const perParam = new Map<number, number>()
+    for (const t of this.show.tracks) {
+      if (t.type !== 'layer' || isMuted(t as LayerTrack, mutedGroups)) continue
+      for (const auto of (t as LayerTrack).automations) {
+        if (auto.enabled === false || !auto.keyframes.length || auto.ref?.scope !== 'clip' || auto.ref.clipId !== cue.clipId) continue
+        const info = resolveRef(clip, auto.ref)
+        if (!info) continue
+        found.push({ auto, target: { paramId: info.id, kind: info.kind, min: info.min, max: info.max, options: info.options } })
+        perParam.set(info.id, (perParam.get(info.id) ?? 0) + 1)
+      }
+    }
+    const sent: Promise<unknown>[] = []
+    for (const { auto, target } of found) {
+      this.targets.set(auto.id, target)
+      this.seenParam.set(auto.id, target.paramId)
+      this.lastSeen.delete(auto.id)
+      this.lastSent.delete(auto.id)
+      this.owed.add(auto.id)
+      // Več stez istega parametra: katera velja, odloči updateAllAutomation (owed)
+      if (perParam.get(target.paramId)! > 1 || this.overridden.has(auto.id) || this.touchedAt.has(auto.id)) continue
+      const kind = auto.kind ?? 'range'
+      const kfs = frameKeyframes(auto.keyframes, fps, t => smpteToFrames(t, fps))
+      if (T < kfs[0].frame && auto.outside !== 'hold') continue
+      const v = sampleLane(kfs, T, kind)
+      if (!v) continue
+      const real = toRestValue(target.kind ?? kind, v.value, target, v.option)
+      this.leapAt.set(target.paramId, { at: Date.now(), was: undefined })
+      this.noteSent(target.paramId, real)
+      this.lastSeen.set(auto.id, real)
+      sent.push(this.rest.setParamById(target.paramId, real))
+    }
+    if (!found.length) return
+    this.syncWsParams()
+    this.indexLanes()
+    await Promise.all(sent)
   }
 
   // Arena da parametrom clipa ob vsakem nalaganju njegovega decka nove id-je (izmerjeno 26. 12.).
@@ -931,11 +1268,21 @@ export class Scheduler {
   // mrtvi in steze clipa ne bi prišle v Areno. Clip, ki igra, svoje id-je obdrži: okno jih dobi od
   // tu takoj po connectu in še pozneje, če se je deck nalagal dolgo.
   private async announceClip(layer: number, cue: ClipCue) {
+    let shown = false
     for (const wait of [20, 80, 400, 1500]) {
       await sleep(wait)
-      if (this.detached || this.activeCue.get(layer) !== cue.id) return
+      if (this.detached) return
       const c = await this.rest.getJson(`/composition/clips/by-id/${cue.clipId}`)
-      if (c?.id === cue.clipId && String(rv(c.connected, '')).startsWith('Connected')) this.eventCb?.('engine:clip', c)
+      if (c?.id !== cue.clipId || !String(rv(c.connected, '')).startsWith('Connected')) continue
+      this.eventCb?.('engine:clip', c)
+      const first = !shown   // Connected se pokaže šele 4 do 48 ms po connectu, lahko torej po prvem čakanju
+      shown = true
+      // Na prikazanem decku je bil v Areni shranjen pavziran: steče in gre na playhead
+      if (first && this.transport.playing && this.activeCue.get(layer) === cue.id && follows(cue) && !this.linkRunning.has(layer)
+        && String(rv(c.transport?.controls?.playdirection, '')) === '||' && !this.pausedDir.has(cue.clipId)) {
+        await this.unfreeze(cue, c)
+        this.linkClip(layer, cue)
+      }
     }
   }
 
@@ -943,25 +1290,44 @@ export class Scheduler {
   // loads the composition again; OSC connects by slot, so without this the clip went on air
   // unpaused (stopped timeline, clip looping in Arena) and nothing could position it
   private async clipJsonOf(layer: number, cue: ClipCue): Promise<any> {
-    const byId = await this.rest.getJson(`/composition/clips/by-id/${cue.clipId}`)
+    const byId = this.movedAway(layer, cue) ? null : await this.rest.getJson(`/composition/clips/by-id/${cue.clipId}`)
     // An old id can still answer as an empty slot (of another deck): not the cue's clip
     if (byId?.transport?.position && rv(byId.connected, '') !== 'Empty') return byId
     const deck = this.deckIndexOf(cue)
     if (deck && deck !== this.shownDeck) return null   // the slot shows another deck's clip
-    const idx = this.indexOf(layer)
-    return idx >= 1 ? this.rest.getJson(`/composition/layers/${idx}/clips/${this.slotOf(layer, cue)}`) : null
+    const c = await this.slotJson(layer, cue)
+    return this.isCueClip(layer, cue, c) ? c : null
   }
 
-  // Until the slot reports the expected clip (deck loaded), at most 400 ms
-  private async waitForSlot(layer: number, cue: ClipCue) {
+  // Until the slot reports the cue's clip (deck loaded), at most DECK_LOAD_MS. Returns the slot's clip
+  // as last seen: the cue's, or the one that replaced it in Arena (isCueClip), or another deck's when
+  // the deck is still not there
+  private async waitForSlot(layer: number, cue: ClipCue, before?: number, old?: Set<number>): Promise<any> {
     const t0 = Date.now()
-    while (Date.now() - t0 < 400) {
-      const idx = this.indexOf(layer)
-      if (idx < 1) return
-      const c = await this.rest.getJson(`/composition/layers/${idx}/clips/${this.slotOf(layer, cue)}`)
-      if (c?.id === cue.clipId) return
+    let c: any = null, again = false
+    while (Date.now() - t0 < DECK_LOAD_MS) {
+      if (this.indexOf(layer) < 1) return null
+      c = await this.slotJson(layer, cue)
+      if (c?.id === cue.clipId) return c
+      // Reža je dobila drug clip, kot je bil pred menjavo: deck je naložen, cuejevega clipa pa ni
+      // (clip drugega znanega decka: operater je vmes kliknil drugam, spodaj izbere še enkrat)
+      // Reže ni (izbrisan stolpec): deck je naložen, ko layer kaže njegove clipe ali nobenega od prejšnjih.
+      // Brez tega bi vrsta čakala 2 s in zadržala cuee vseh layerjev. Cue brez decka nima česa čakati
+      if (cue.deckId === undefined) { if (c?.id != null || await this.layerClips(layer)) return c }
+      else if (c?.id == null) {
+        const clips = await this.layerClips(layer), own = this.clipSlots.get(layer)?.get(cue.deckId)
+        if (clips && (clips.some(k => own?.has(k?.id)) || (!!old?.size && !clips.some(k => old.has(k?.id))))) return c
+      }
+      if (c?.id != null && (this.onCueDeck(layer, cue, c) || (before !== undefined && c.id !== before && !this.onOtherDeck(layer, cue, c)))) return c
+      // Operater je med nalaganjem kliknil drug deck: še enkrat izbere pravega
+      if (!again && Date.now() - t0 > DECK_LOAD_MS / 3) {
+        again = true
+        const want = this.deckIndexOf(cue)
+        if (want && (await this.rest.selectDeck(want))) this.noteDeckSwitch()
+      }
       await sleep(8)
     }
+    return c
   }
 
   // Every clip the timeline connects goes through here: the layer's clip is ours from now on
@@ -979,6 +1345,7 @@ export class Scheduler {
     this.ownCue.set(layer, cue)
     this.connectedAt.set(layer, Date.now())
     if (prepared) {
+      this.connectToken.set(layer, ++this.tokenSeq)
       this.linkPending.set(layer, { cue, delayMs: 0, check: false, connectMs: releaseMs })
       if (!this.linkRunning.has(layer)) void this.runLinks(layer)
     } else this.connectCue(layer, cue, releaseMs, atMs)
@@ -1037,6 +1404,8 @@ export class Scheduler {
         this.linkPending.delete(layer)
         if (this.deckJobs > 0) await this.deckQueue      // cross-deck connect still running
         if (job.delayMs > 0) await sleep(job.delayMs)    // Resolume restarts a clip on connect
+        // The shown deck didn't have the clip: connected from the queue, and Resolume restarts it then
+        if (this.deckJobs > 0) { await this.deckQueue; if (job.delayMs > 0) await sleep(job.delayMs) }
         if (this.linkPending.has(layer)) continue
         await this.syncClip(layer, job.cue, job.check, job.connectMs)
       }
@@ -1048,9 +1417,9 @@ export class Scheduler {
     if (!this.show || this.detached || this.activeCue.get(layer) !== cue.id) return   // another clip took the layer
     const t0 = this.transport.exactFrame()
     const c = await this.clipJsonOf(layer, cue)
-    if (this.detached) return   // detached while Resolume answered
+    if (this.detached || this.activeCue.get(layer) !== cue.id) return   // detached, or another clip took the layer, while Resolume answered
     const pos = c?.transport?.position, dirP = c?.transport?.controls?.playdirection
-    if (connectMs !== undefined && (!pos || !dirP)) { this.oscConnect(layer, cue, connectMs); return }
+    if (connectMs !== undefined && (!pos || !dirP)) { this.connectCue(layer, cue, connectMs); if (follows(cue)) this.linkClip(layer, cue, LINK_AFTER_CONNECT_MS); return }
     if (!pos || !dirP || this.activeCue.get(layer) !== cue.id) return
     const fps = this.show.frameRate
     const playing = this.transport.playing
@@ -1061,9 +1430,10 @@ export class Scheduler {
       if (playing) {
         const p = this.pausedDir.get(cue.clipId)
         this.pausedDir.delete(cue.clipId)
-        if (p && dir === '||') await this.rest.setParamById(p.paramId, p.value)
+        if (p && dir === '||') await this.rest.setParamById(dirP.id, p.value)   // id iz clipa: shranjeni je po novem nalaganju decka mrtev
       } else if (dir !== '||') {   // a clip the operator paused stays theirs
         this.pausedDir.set(cue.clipId, { layer, paramId: dirP.id, value: dir })
+        this.pausedFrom.set(cue.clipId, dir)
         await this.rest.setParamById(dirP.id, '||')
       }
     }
@@ -1098,6 +1468,9 @@ export class Scheduler {
     const fps = this.show!.frameRate
     const pos = c.transport.position, dirP = c.transport.controls.playdirection
     const awayP = c.transport.controls.playmodeaway
+    // Pavziran že v decku: kot da bi ga ustavili mi, Play ga požene
+    if (follows(cue) && String(dirP.value) === '||' && !this.pausedDir.has(cue.clipId))
+      this.pausedDir.set(cue.clipId, { layer, paramId: dirP.id, value: this.pausedFrom.get(cue.clipId) ?? '>' })
     const dir = String(dirP.value)
     const away = awayP ? String(awayP.value) : null
     const hold = !this.transport.playing && follows(cue)
@@ -1118,17 +1491,128 @@ export class Scheduler {
       restoreAway()
       return
     }
-    this.oscConnect(layer, cue, releaseMs)
+    // Po id-ju: med pripravo je lahko cue drugega layerja zamenjal deck, po mestu bi se sprožil tuj clip
+    const ok = this.movedAway(layer, cue) ? false : releaseMs > 0 ? await this.rest.connectClipById(cue.clipId) : null
+    // UNLINK ali drug clip, medtem ko je Arena odgovarjala: pavza je naša, clip teče naprej
+    if (this.detached || this.activeCue.get(layer) !== cue.id) {
+      if (hold && dir !== '||') void this.rest.setParamById(dirP.id, dir)
+      restoreAway()
+      if (ok && this.unowned(layer)) this.clearLayer(layer)
+      return
+    }
+    if (ok === null) this.oscConnect(layer, cue, releaseMs)
+    else if (ok === false) {
+      if (hold && dir !== '||') void this.rest.setParamById(dirP.id, dir)
+      restoreAway()
+      this.connectCue(layer, cue, releaseMs)
+      this.linkClip(layer, cue, LINK_AFTER_CONNECT_MS)
+      return
+    }
     this.connectedAt.set(layer, Date.now())   // the poll's grace counts from the real connect
     restoreAway()
     if (hold) {
-      if (dir !== '||') this.pausedDir.set(cue.clipId, { layer, paramId: dirP.id, value: dir })
+      if (dir !== '||') { this.pausedDir.set(cue.clipId, { layer, paramId: dirP.id, value: dir }); this.pausedFrom.set(cue.clipId, dir) }
       return
     }
     // Playing (or running free): a clip we had paused before gets its direction back
     const p = this.pausedDir.get(cue.clipId)
     this.pausedDir.delete(cue.clipId)
     if (dir === '||' && p) await this.rest.setParamById(dirP.id, p.value)
+  }
+
+  // Kar vemo o clipih v Areni, ne velja več (Play, skok, Arena znova zagnana): preveri znova
+  private forgetAir() {
+    this.air.clear()
+    this.airTaken.clear()
+    this.airWant.clear()
+  }
+
+  // Med predvajanjem: clip pod playheadom mora v Areni igrati, ne glede na to, kako se je playhead
+  // znašel v njem. Prej je clip sprožil samo prehod čez njegov začetek (ali Play in skok): po unmute,
+  // clipu, postavljenem pod playhead, in connectu, ki se je izgubil, ni bilo do naslednjega cuea nič.
+  // Operater ima prednost: clip, ki je že igral in ga je ugasnil ali zamenjal, ostane ugasnjen do
+  // skoka, Play ali naslednjega cuea.
+  private superviseClips(T: number) {
+    if (!this.show || !this.arenaOk) return
+    const fps = this.show.frameRate, now = Date.now()
+    const mutedGroups = mutedGroupIds(this.show)
+    for (const track of this.show.tracks) {
+      if (track.type !== 'layer') continue
+      const lt = track as LayerTrack, layer = this.keyOf(lt)
+      if (!layer || this.indexOf(layer) < 1) continue
+      const clip = isMuted(lt, mutedGroups) ? null : clipAt(lt, T, fps)
+      if (!clip) { this.airWant.delete(layer); continue }
+      if (this.airTaken.get(layer) === clip.id || !this.deckKnown(clip)) continue
+      if (this.airBusy.has(layer) || this.connecting.has(layer) || this.linkRunning.has(layer) || this.linkPending.has(layer)) continue
+      const a = this.air.get(layer)
+      const known = a?.cueId === clip.id ? a : null
+      if (known && (known.tries >= AIR_TRIES || now < known.at + Math.max(1, known.tries) * 700)) continue
+      if (this.activeCue.get(layer) === clip.id) {
+        if (known?.on || now < (this.connectedAt.get(layer) ?? 0) + AIR_GRACE_MS) continue
+      } else {
+        // Clip, ki ga roka ravno vleče čez playhead, se ne sproži sproti
+        const sig = `${linkSig(clip)}|${clip.duration}`, w = this.airWant.get(layer)
+        if (w?.sig !== sig) { this.airWant.set(layer, { sig, since: now }); continue }
+        if (now - w.since < AIR_CHECK_MS) continue
+      }
+      void this.checkAir(layer, clip)
+    }
+  }
+
+  // Deck cuea je v kompoziciji, ki jo ima Arena (ne ugibamo po mestu: druga kompozicija, nalaganje)
+  private deckKnown(cue: ClipCue) {
+    return cue.deckId === undefined || !this.decks.length || this.decks.some(d => d.id === cue.deckId || (!!cue.deckName && d.name === cue.deckName))
+  }
+
+  private async checkAir(layer: number, cue: ClipCue) {
+    this.airBusy.add(layer)
+    try {
+      const real = this.airClip.get(layer)
+      let c: any = await this.rest.clipById(real?.cueId === cue.id ? real.id : cue.clipId)
+      const deck = this.deckIndexOf(cue)
+      if (c === false && (!deck || deck === this.shownDeck)) {
+        // Clip pod drugim id-jem v isti reži (zamenjan v Areni)
+        const s = await this.slotJson(layer, cue)
+        c = s === null ? null : this.isCueClip(layer, cue, s) ? s : false
+      }
+      // Arena ni odgovorila: to ne pove, da clip ne igra. Preveri pozneje
+      if (c === null) {
+        const w = this.air.get(layer)
+        this.air.set(layer, { cueId: cue.id, on: false, tries: w?.cueId === cue.id ? w.tries : 0, at: Date.now() })
+        return
+      }
+      // Medtem ko je Arena odgovarjala: ustavljeno, drug clip, operater, connect že na poti
+      if (!this.show || this.detached || !this.arenaOk || !this.transport.playing || this.airTaken.get(layer) === cue.id || this.connecting.has(layer)) return
+      const lt = this.show.tracks.find(t => t.type === 'layer' && this.keyOf(t as LayerTrack) === layer) as LayerTrack | undefined
+      if (!lt || isMuted(lt, mutedGroupIds(this.show)) || clipAt(lt, this.transport.now(), this.show.frameRate)?.id !== cue.id) return
+      const was = this.air.get(layer), tries = was?.cueId === cue.id ? was.tries : 0
+      const ours = this.activeCue.get(layer) === cue.id
+      if (ours && Date.now() < (this.connectedAt.get(layer) ?? 0) + AIR_GRACE_MS) return   // connect je pravkar odšel
+      if (String(rv(c && c.connected, '')).startsWith('Connected')) {
+        this.air.set(layer, { cueId: cue.id, on: true, tries, at: Date.now() })
+        // Že igra (aplikacija znova zagnana sredi showa): prevzame ga brez novega connecta
+        if (!ours) {
+          this.restoreLayer(layer, cue.clipId)
+          this.activeCue.set(layer, cue.id)
+          this.ownCue.set(layer, cue)
+          this.linkClip(layer, cue)
+        }
+        return
+      }
+      // 'Play Once & Clear', ki se je že odvrtel: Arena ga je sama ugasnila, ne sproži se znova
+      const pos = c?.transport?.position
+      const ms = pos && rv(c.transport.controls?.playmode, '') === 'Play Once & Clear' ? mediaMsAt(cue, c, this.transport.exactFrame(), this.show.frameRate) : null
+      if (ms !== null && ms >= Number(pos.out ?? pos.max)) {
+        this.air.set(layer, { cueId: cue.id, on: false, tries: AIR_TRIES, at: Date.now() })
+        return
+      }
+      this.air.set(layer, { cueId: cue.id, on: false, tries: tries + 1, at: Date.now() })
+      logEvent(`clip "${cue.clipName}" is not on air at the playhead: connecting it (${tries + 1})`)
+      if (!ours) { if (!this.connectLayer(layer, cue, 50)) this.linkClip(layer, cue, LINK_AFTER_CONNECT_MS); return }
+      this.connectedAt.set(layer, Date.now())
+      this.connectCue(layer, cue, 50)
+      this.linkClip(layer, cue, LINK_AFTER_CONNECT_MS)
+    } finally { this.airBusy.delete(layer) }
   }
 
   // Drift guard over every following clip the playhead is in (playing only)
@@ -1160,6 +1644,8 @@ export class Scheduler {
     for (const [layer, cueId] of this.activeCue) {
       const cue = cues.get(cueId)
       if (!cue || this.polledOn(layer, cue, layers, polledAt) !== false) continue
+      const a = this.air.get(layer)
+      if (a?.cueId === cueId && a.on) this.airTaken.set(layer, cueId)   // že je igral: ugasnil ga je operater
       this.activeCue.delete(layer)
       this.ownCue.delete(layer)
       this.restoreLayer(layer)
@@ -1263,6 +1749,7 @@ export class Scheduler {
     // Which clip is on air is not known any more (the operator may have triggered others):
     // the next Play / move connects the timeline's clips again instead of only moving them
     this.activeCue.clear()
+    this.forgetAir()
   }
 
   /** Tempo timelinea takoj v Areno (RELINK): timeline z BPM je spet master, tudi ustavljen in
@@ -1309,15 +1796,20 @@ export class Scheduler {
   noteSent(paramId: number, value: number | string | boolean) {
     const now = Date.now()
     this.sentAt = now
-    const list = (this.recentSent.get(paramId) ?? []).filter(e => now - e.at < (this.recordArmed ? LATE_ECHO_MS : ECHO_MS))
+    const list = (this.recentSent.get(paramId) ?? []).filter(e => now - e.at < this.echoMs(now))
     list.push({ value, at: now })
     this.recentSent.set(paramId, list)
   }
 
+  // Koliko časa šteje vrednost, ki jo Arena vrne, za naš odmev: med nalaganjem decka lahko zamuja
+  private echoMs(now: number) { return this.recordArmed || now - this.deckChangedAt < LATE_ECHO_MS ? LATE_ECHO_MS : ECHO_MS }
+
   private isEcho(paramId: number, value: number | string | boolean, t: LaneTarget): boolean {
     const now = Date.now()
     if (now - (this.resetAt.get(paramId) ?? 0) < ECHO_MS) return true
-    return (this.recentSent.get(paramId) ?? []).some(e => now - e.at < ECHO_MS && sameValue(e.value, value, t))
+    return (this.recentSent.get(paramId) ?? []).some(e => { const age = now - e.at
+      // Pozen odmev mora biti natanko poslana vrednost, sicer bi počasen premik roke štel za našega
+      return age < ECHO_MS ? sameValue(e.value, value, t) : !this.recordArmed && age < this.echoMs(now) && sameValue(e.value, value, t, AUTOMATION_STEP) })
   }
 
   private emitOverrides() { this.eventCb?.('engine:overrides', Object.fromEntries(this.overridden)) }
@@ -1371,6 +1863,10 @@ export class Scheduler {
     // ni zapisalo ničesar (lastSeen gre sproti za roko), Position X pa ne premika do 164 px
     if (seen === undefined || sameValue(seen, value, target, this.recordArmed ? AUTOMATION_STEP : undefined)) return
     if (this.isEcho(target.paramId, value, target)) return
+    // Tik po preskoku: stara vrednost. Kar smo videli prej, ostane, da ročno premaknjen parameter ujame
+    // naslednje sporočilo ali poizvedba
+    const leap = this.leapAt.get(target.paramId)
+    if (!this.recordArmed && leap && Date.now() - leap.at < STALE_READ_MS && (leap.was === undefined || sameValue(leap.was, value, target))) { this.lastSeen.set(auto.id, seen); return }
     if (this.recordArmed && !this.touchedAt.has(auto.id) && (this.recentSent.get(target.paramId) ?? [])
       .some(e => Date.now() - e.at < LATE_ECHO_MS && e.at >= (this.echoedAt.get(target.paramId) ?? 0) && sameValue(e.value, value, target, AUTOMATION_STEP))) return
     const v = normalize({ kind: target.kind, min: target.min, max: target.max, options: target.options }, value)
@@ -1390,6 +1886,7 @@ export class Scheduler {
       if (this.overridden.has(auto.id) && this.keyWritable(auto)) { this.overridden.delete(auto.id); this.emitOverrides() }
       this.queueRecord(auto.id, v, target.kind === 'choice' ? String(value) : undefined)
     } else {
+      if (!this.overridden.has(auto.id)) logEvent(`MANUAL: ${auto.name ?? auto.ref?.label ?? auto.id} (parameter ${target.paramId}) is ${value} in Arena, was ${seen}; last sent ${newest ? `${newest.value} ${Date.now() - newest.at} ms ago` : 'nothing'}; deck changed ${Date.now() - this.deckChangedAt} ms ago`)
       this.overridden.set(auto.id, v)
       this.emitOverrides()
     }
@@ -1506,8 +2003,10 @@ export class Scheduler {
       this.linkedPlaying = this.transport.playing
       // Stopped: queued cross-deck connects are off, and their preroll marks with them
       if (!this.transport.playing) { this.epoch++; this.dropPrerolled(); this.dropArmedTransitions() }
+      this.forgetAir()
       this.linkTransport(T)
     }
+    if (this.transport.playing && Date.now() - this.airAt >= AIR_CHECK_MS) { this.airAt = Date.now(); this.superviseClips(T) }
     // Stopped = the next frame change starts playback (the first frames after Play may not move)
     if (T === this.lastFrame) {
       if (!this.transport.playing) { this.wasPlaying = false; return }
@@ -1616,20 +2115,28 @@ export class Scheduler {
           const sf = timeF(clip, fps)
           const target = this.deckIndexOf(clip)
           const crossDeck = target !== 0 && target !== this.homeDeck && this.decks.length > 0
-          if (crossDeck && sf - pre > lo && sf - pre <= hi && !this.prerolled.has(clip.id)) {
-            this.prerolled.add(clip.id)   // layer postane naš šele ob connectu (connectCue), ne že zdaj
-            this.connectCue(layer, clip, clip.release ? 40 : 0, Date.now() + ((sf - hi) / fps) * 1000)
+          // Razrezan clip, ki teče naprej, se ne pripravlja (connect bi ga zagnal znova)
+          const act = lt.clips.find(c => c.id === this.activeCue.get(layer))
+          const goesOn = !!act && act !== clip && continuesFrom(act, clip, t => smpteToFrames(t, fps))
+          if (crossDeck && !goesOn && sf - pre > lo && sf - pre <= hi && !this.prerolled.has(clip.id)) {
+            // Layer postane naš šele ob connectu (connectCue), ne že zdaj
+            this.prerolled.set(clip.id, this.connectCue(layer, clip, clip.release ? 40 : 0, Date.now() + ((sf - hi) / fps) * 1000))
           }
           if (sf > lo && sf <= hi) {
             let prepared = false
             const prev = lt.clips.find(c => c.id === this.activeCue.get(layer))
             if (prev && continuesFrom(prev, clip, t => smpteToFrames(t, fps)) && this.transport.playing) {
               // The same clip carrying on (an editor split): it keeps playing, no retrigger
+              const a = this.air.get(layer)
+              if (a?.cueId === prev.id) this.air.set(layer, { ...a, cueId: clip.id })
               this.activeCue.set(layer, clip.id)
               this.ownCue.set(layer, clip)
               continue
             }
-            if (this.prerolled.delete(clip.id)) {
+            const preToken = this.prerolled.get(clip.id)
+            if (preToken !== undefined) {
+              this.prerolled.delete(clip.id)
+              this.connectToken.set(layer, preToken)
               this.restoreLayer(layer, clip.clipId)
               this.activeCue.set(layer, clip.id)
               this.ownCue.set(layer, clip)
@@ -1735,6 +2242,8 @@ export class Scheduler {
 
   private updateLane(auto: AutomationSubTrack, track: LayerTrack | GroupTrack, T: number, fps: number, force: boolean) {
     if (auto.enabled === false || !auto.keyframes.length || this.overridden.has(auto.id)) return
+    // Parameter še nima naše vrednosti (nov id): pošlje jo kot ob skoku, ko je clip pod playheadom
+    if (!force && this.owed.has(auto.id) && (track.type !== 'layer' || this.followedCueAt(auto, (track as LayerTrack).clips, T, fps) !== -2)) force = true
     // REC touch: released after RELEASE_MS without a new operator change
     const touched = this.touchedAt.get(auto.id)
     if (touched !== undefined) {
@@ -1763,6 +2272,7 @@ export class Scheduler {
     if (!force && last !== undefined && (typeof key === 'string' || typeof last === 'string'
       ? key === last : Math.abs(key - last) <= AUTOMATION_STEP)) return
     this.lastSent.set(auto.id, key)
+    this.owed.delete(auto.id)
     this.dispatchLane(auto, track, kind, sample.value, sample.option)
   }
 
@@ -1773,6 +2283,9 @@ export class Scheduler {
     const target = this.targets.get(auto.id)
     if (target) {
       const real = toRestValue(target.kind ?? kind, v, target, option)
+      const seen = this.lastSeen.get(auto.id)
+      if (seen === undefined || (typeof seen === 'number' && typeof real === 'number' ? Math.abs(seen - real) > 0.02 * Math.abs((target.max ?? 1) - (target.min ?? 0)) : seen !== real))
+        this.leapAt.set(target.paramId, { at: Date.now(), was: seen })
       this.noteSent(target.paramId, real)
       this.lastSeen.set(auto.id, real)
       if (!this.ws.set(target.paramId, real)) this.restSend(target.paramId, real)
@@ -1807,6 +2320,7 @@ export class Scheduler {
   private recallStateAt(T: number) {
     if (!this.show) return
     this.epoch++   // a jump: what was queued for the old position is not wanted any more
+    this.forgetAir()
     this.resyncedSinceStart = false   // a jump: the next bar line resyncs Arena's beat
     this.dropPrerolled()
     void this.restoreTransitions()   // skok ni rez: clipi se povežejo s časom prehoda layerja
@@ -1872,9 +2386,9 @@ export class Scheduler {
     for (const t of this.show?.tracks ?? []) {
       if (t.type !== 'layer' || !(t as LayerTrack).clips.some(c => c.id === cue.id)) continue
       const key = this.keyOf(t as LayerTrack)
-      if (key) this.connectCue(key, cue, 40)
+      if (key) this.connectCue(key, cue, 40, undefined, { fire: true })
       return
     }
-    this.connectCue(-layer, cue, 40)
+    this.connectCue(-layer, cue, 40, undefined, { fire: true })
   }
 }

@@ -5,6 +5,7 @@ import type { ResolumeComposition } from '../../shared/resolume'
 import { isValidRundown, type RundownEntry, type ShowEntry, type BreakEntry } from '../../shared/concert'
 import { showfileData, showfileKey, rundownViewKey, isShowfile, settingsFromShow, completeSettings, withProject, type ShowfileMeta, type ShowfileData, type ProjectSettings } from '../../shared/showfile'
 import { rv, layerDisplayName, resolumeColor, layerTransition } from '../../shared/resolume'
+import { sameClipName } from '../../shared/cues'
 import { TransportBar } from './components/TransportBar'
 import { shortDuration } from './components/CardRow'
 import { LaneHeaders } from './components/LaneHeaders'
@@ -186,6 +187,9 @@ function syncLayers(show: Show, comp: ResolumeComposition): Show {
   const groupOf = new Map<number, number>()   // layer id → group index in comp.layergroups
   groups.forEach((g, gi) => (g.layers ?? []).forEach(l => l && groupOf.set(l.id, gi)))
   const matched = new Set<string>()
+  // Clip, ki je zdaj na drugem layerju, je živ: njegov cue ne dobi clipa, ki je v stari reži
+  const alive = new Set<number>()
+  for (const l of layers) for (const c of l.clips ?? []) if (c?.id != null && rv(c.connected as any, '') !== 'Empty') alive.add(c.id)
   const out: Track[] = []
   const emitted = new Set<number>()
 
@@ -221,31 +225,36 @@ function syncLayers(show: Show, comp: ResolumeComposition): Show {
     }
     matched.add(existing.id)
     // Clip slots can be moved in Resolume; follow the clip by its stable id (and its colour tag)
-    const clipById = new Map((layer.clips ?? []).map((c, ci) => [c?.id, { slot: ci + 1, tag: resolumeColor(c?.colorid) }]))
+    const clipById = new Map((layer.clips ?? []).map((c, ci) => [c?.id, { slot: ci + 1, tag: resolumeColor(c?.colorid), name: rv(c?.name, '') }]))
     // Arena gives every clip a new id when it loads the composition again: the same clip
     // (same name) still in the cue's slot of the deck shown is the cue's clip under a new id
     const slotClip = (c: ClipCue, sameName = true) => {
       const deck = deckOfCue(shownDecks, c)
       const slot = layer.clips?.[c.clipIndex - 1]
+      // Id, ki ga že nosi cue drugega decka, je clip tistega decka, ne novi id tega clipa
+      if (slot && c.deckId !== undefined && existing.clips.some(x => x.clipId === slot.id && x.deckId !== undefined && x.deckId !== c.deckId)) return undefined
       if ((deck && !deck.selected) || !slot || rv(slot.connected as any, '') === 'Empty') return undefined
-      return !sameName || rv(slot.name, '') === c.clipName ? slot : undefined
+      return !sameName || sameClipName(rv(slot.name, ''), c.clipName) ? slot : undefined
     }
     // Stari id -> novi, enkrat za cel layer: cuei in steze parametrov clipa gredo skupaj
-    const relinks = clipRelinks(existing.clips, c => clipById.has(c.clipId) ? undefined : slotClip(c)?.id)
+    const relinks = clipRelinks(existing.clips, c => clipById.has(c.clipId) || alive.has(c.clipId) ? undefined : slotClip(c)?.id)
     let clipsChanged = false
     const clips = existing.clips.map(c => {
       const rc = clipById.get(c.clipId)
       if (!rc) {
+        if (alive.has(c.clipId)) return c
         let slot = slotClip(c)
         // Kos istega clipa (isti stari id, ista reža), ki nosi staro ime clipa, gre z ostalimi
         if (!slot && relinks.has(c.clipId)) { const s = slotClip(c, false); if (s?.id === relinks.get(c.clipId)) slot = s }
         if (!slot) return c
         clipsChanged = true
-        return { ...c, clipId: slot.id, resolumeColor: resolumeColor(slot.colorid) }
+        return { ...c, clipId: slot.id, clipName: rv(slot.name, '') || c.clipName, resolumeColor: resolumeColor(slot.colorid) }
       }
-      if (rc.slot === c.clipIndex && rc.tag === c.resolumeColor) return c
+      // Tudi ime: clip, preimenovan v Areni, bi sicer po novem nalaganju kompozicije veljal za drugega
+      const clipName = rc.name || c.clipName
+      if (rc.slot === c.clipIndex && rc.tag === c.resolumeColor && clipName === c.clipName) return c
       clipsChanged = true
-      return { ...c, clipIndex: rc.slot, resolumeColor: rc.tag }
+      return { ...c, clipIndex: rc.slot, clipName, resolumeColor: rc.tag }
     })
     // Stari id, ki ga še nosi cue decka, ki ni prikazan, je lahko živ clip tistega decka: steze ostanejo
     if (relinks.size) for (const c of clips) {
@@ -1516,8 +1525,9 @@ export default function App() {
       // (resetting them at once would bring a faded-out clip back for the blend)
       const startsOn = (layerId: number) => show.tracks.find(t => t.type === 'layer' && (t as LayerTrack).resolumeLayerId === layerId &&
         (t as LayerTrack).clips.some(c => smpteToFrames(c.time, show.frameRate) === 0)) as LayerTrack | undefined
-      const later = new Map<number, number[]>()   // delay (ms) → parameter ids
-      const reset = (paramId: number, delay: number) => later.set(delay, [...(later.get(delay) ?? []), paramId])
+      // delay (ms) → parameters; id 0 = a clip parameter of a deck not shown, the engine resets it later
+      const later = new Map<number, { id: number; ref: ParamRef | null }[]>()
+      const reset = (id: number, ref: ParamRef | undefined, delay: number) => later.set(delay, [...(later.get(delay) ?? []), { id, ref: ref?.scope === 'clip' ? ref : null }])
       const done = new Set<number>()
       for (const t of prev.show.tracks) {
         if (t.type !== 'layer' && t.type !== 'group') continue
@@ -1528,23 +1538,24 @@ export default function App() {
         const next = t.type === 'layer' ? startsOn(lt.resolumeLayerId) : undefined
         for (const a of lt.automations) {
           if (!before.has(a.id)) continue
-          const paramId = paramOf(a.id)
-          if (paramId === undefined || held.has(paramId) || done.has(paramId)) continue
+          const paramId = paramOf(a.id) ?? (status[a.id]?.state === 'elsewhere' && a.ref?.scope === 'clip' ? 0 : undefined)
+          if (paramId === undefined || (paramId && (held.has(paramId) || done.has(paramId)))) continue
           done.add(paramId)
           // Still showing after the switch: the new timeline's clip on this layer, or the layer it starts one on
           const showing = a.ref?.scope === 'clip' ? next?.clips.some(c => c.clipId === a.ref!.clipId && smpteToFrames(c.time, show.frameRate) === 0)
             : t.type === 'group' || !!next
-          reset(paramId, showing || !blendMs ? 0 : blendMs + BLEND_SETTLE_MS)
+          reset(paramId, a.ref, showing || !blendMs ? 0 : blendMs + BLEND_SETTLE_MS)
         }
       }
-      for (const [delay, ids] of later) {
-        if (!delay) { api.resetParams(ids); continue }
+      const send = (ps: { id: number; ref: ParamRef | null }[]) => api.resetParams(ps.map(p => p.id), ps.map(p => p.ref))
+      for (const [delay, params] of later) {
+        if (!delay) { send(params); continue }
         // After the blend: unless the timeline selected by then (the operator may have switched
         // again, even back) drives the parameter at its playhead
         setTimeout(() => {
           const keep = heldBy(showNowRef.current, frameStore.get())
-          const go = ids.filter(id => !keep.has(id))
-          if (go.length) api.resetParams(go)
+          const go = params.filter(p => !p.id || !keep.has(p.id))
+          if (go.length) send(go)
         }, delay)
       }
       return
@@ -1558,7 +1569,7 @@ export default function App() {
       const paramId = released ? paramOf(id) : undefined
       if (paramId === undefined) continue
       held ??= heldBy(show, T)   // only when something was let go (edits run at drag rate)
-      if (!held.has(paramId)) api.resetParam(paramId)
+      if (!held.has(paramId)) api.resetParams([paramId], [old.ref?.scope === 'clip' ? old.ref : null])
     }
   }, [show, activeId])
 
@@ -2471,7 +2482,11 @@ export default function App() {
   // can't be read is trigger-only when dropped alone, DROP_FALLBACK_S long in a row.
   const handleDropClip = useCallback(async (trackIdx: number, frame: number, clips: DragClipData[]) => {
     const durations = await Promise.all(clips.map(async c => {
-      try { return Math.round(resolveClipDuration(await api.getClipRaw(c.layerIndex, c.clipIndex)) * fps) } catch { return 0 }
+      try {
+        // Med nalaganjem decka je v reži lahko še clip drugega: dolžina mora biti od pravega
+        const raw = await api.getClipRaw(c.layerIndex, c.clipIndex)
+        return Math.round(resolveClipDuration(raw?.id === c.clipId ? raw : await api.getClipById(c.clipId)) * fps)
+      } catch { return 0 }
     }))
     setShow(prev => {
       const tracks = [...prev.tracks]

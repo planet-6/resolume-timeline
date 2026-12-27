@@ -20,6 +20,14 @@ export function continuesFrom(prev: ClipCue, next: ClipCue, toFrames: (smpte: st
 export const trimModeFields = (mode: 'loop' | 'edit'): Partial<ClipCue> =>
   mode === 'loop' ? { trim: undefined, mediaStart: undefined } : { trim: 'edit' }
 
+/** Isto ime clipa v Areni: velike in male črke ter presledki ne štejejo (clip "bild", narejen znova
+ *  kot "Bild" v isti reži, je isti clip pod novim id-jem). */
+export function sameClipName(a: string, b: string): boolean {
+  if (a === b) return true
+  const n = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+  return n(a) !== '' && n(a) === n(b)
+}
+
 /** Najdaljši prehod layerja, ki ga Arena pozna (layer.transition.duration, sekunde). */
 export const XFADE_MAX_S = 10
 

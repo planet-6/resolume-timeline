@@ -12,6 +12,7 @@
     "preview": "electron-vite preview",
     "web": "vite --config web.vite.config.ts",
     "test:ltc": "node scripts/ltc-test.mjs",
+    "test:engine": "node test/engine/run.mjs",
     "postinstall": "install-electron",
     "dist": "npm run build:native && electron-vite build && electron-builder --mac",
     "dist:dir": "npm run build:native && electron-vite build && electron-builder --mac dir",

@@ -765,7 +765,8 @@ export function putKeys(lane: AutomationSubTrack, keys: FKey[], spans: [number, 
     const { bend: _b, seg: _s, ...rest } = k.kf
     const kf: Keyframe = old
       ? { ...rest, ease: old.ease, ...(old.bend ? { bend: old.bend } : {}), ...(old.seg ? { seg: old.seg } : {}) }
-      : { ...rest, ease: discrete ? k.kf.ease : gapBefore(k.f) && !joins(k.f) ? 'hold' : 'linear' }
+      // Za zadnjo točko 'hold' steza drži: dva razpona tam ne smeta dobiti rampe med seboj
+      : { ...rest, ease: discrete ? k.kf.ease : (gapBefore(k.f) && !joins(k.f)) || (ks.some(x => x.f < k.f) && curveOf(easeAt(ks, k.f)) === 'hold') ? 'hold' : 'linear' }
     return { f: k.f, kf }
   })
   const taken = new Set(add.map(k => k.f))
