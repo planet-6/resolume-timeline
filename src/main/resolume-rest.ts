@@ -2,6 +2,10 @@ import type { ResolumeComposition } from '../shared/resolume'
 
 export type { ResolumeComposition }
 
+/** Id-ji in mesta pridejo iz showfila ali okna (tablica): v naslov zahtevka gre samo celo število, sicer
+ *  bi besedilo kot "../.." zadelo drug ukaz Arene. */
+const isId = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
+
 export class ResolumeRest {
   host: string
   port: number
@@ -40,6 +44,7 @@ export class ResolumeRest {
   // Resolume sometimes puts raw control characters into strings (clip names, paths), which
   // strict JSON parsers reject; blank them before parsing.
   async getJson<T = any>(path: string): Promise<T | null> {
+    if (!/^\/[\w/-]+$/.test(path)) return null   // brez pik in %: glej isId
     try {
       const res = await fetch(`${this.base}${path}`, { signal: AbortSignal.timeout(3000) })
       if (!res.ok) return null
@@ -52,6 +57,7 @@ export class ResolumeRest {
    *  zahtevo ima, drug connect bi clip zagnal znova; ali je res v etru, preveri engine. Po mestu tik po menjavi decka Arena odgovori
    *  204 in ne sproži ničesar ali pa clip drugega decka (izmerjeno 27. 12. 2026). */
   async connectClipById(id: number): Promise<boolean | null> {
+    if (!isId(id)) return false
     try {
       const res = await fetch(`${this.base}/composition/clips/by-id/${id}/connect`, { method: 'POST', signal: AbortSignal.timeout(2000) })
       return res.ok ? true : res.status === 404 ? false : null
@@ -60,6 +66,7 @@ export class ResolumeRest {
 
   /** Clip po id-ju: false = Arena ga nima med naloženimi (404), null = ni odgovora. */
   async clipById(id: number): Promise<any | false | null> {
+    if (!isId(id)) return false
     try {
       const res = await fetch(`${this.base}/composition/clips/by-id/${id}`, { signal: AbortSignal.timeout(2000) })
       // Kot getJson: Arena v imenih včasih pošlje surov kontrolni znak
@@ -69,6 +76,7 @@ export class ResolumeRest {
 
   /** Trigger the clip in a slot of the shown deck (layer/slot 1-based). */
   async connectClip(layer: number, slot: number): Promise<boolean> {
+    if (!isId(layer) || !isId(slot)) return false
     try {
       const res = await fetch(`${this.base}/composition/layers/${layer}/clips/${slot}/connect`, { method: 'POST', signal: AbortSignal.timeout(2000) })
       return res.ok
@@ -77,6 +85,7 @@ export class ResolumeRest {
 
   /** Select a deck (1-based index). Only the selected deck's clips can be triggered. */
   async selectDeck(index: number): Promise<boolean> {
+    if (!isId(index)) return false
     try {
       const res = await fetch(`${this.base}/composition/decks/${index}/select`, { method: 'POST', signal: AbortSignal.timeout(2000) })
       return res.ok
@@ -95,7 +104,7 @@ export class ResolumeRest {
   }
 
   async getThumbnail(layerId: number, clipId: number): Promise<string | null> {
-    if (this.quiet()) return null
+    if (this.quiet() || !isId(layerId) || !isId(clipId)) return null
     // Clip ids are unique across the composition; the layer-scoped by-id path returns 404
     const urls = [
       `${this.base}/composition/clips/by-id/${clipId}/thumbnail`,
@@ -134,6 +143,7 @@ export class ResolumeRest {
   }
 
   async getParamRange(id: number): Promise<{ min: number; max: number } | null> {
+    if (!isId(id)) return null
     try {
       const res = await fetch(`${this.base}/parameter/by-id/${id}`, { signal: AbortSignal.timeout(2000) })
       if (!res.ok) return null
@@ -145,6 +155,7 @@ export class ResolumeRest {
   /** Parameter back to its Resolume default (POST /parameter/by-id/{id}/reset, Arena 7.24;
    *  its animation settings are left alone). */
   async resetParam(id: number): Promise<boolean> {
+    if (!isId(id)) return false
     try {
       const res = await fetch(`${this.base}/parameter/by-id/${id}/reset`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -157,6 +168,7 @@ export class ResolumeRest {
   // Set any parameter by its Resolume internal ID. Real values: number for ranges, the exact
   // option string for choices, true/false for booleans (verified on Arena 7).
   async setParamById(id: number, value: number | string | boolean): Promise<boolean> {
+    if (!isId(id)) return false
     try {
       const url = `${this.base}/parameter/by-id/${id}`
       const res = await fetch(url, {
