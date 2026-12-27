@@ -57,6 +57,9 @@ export function missingOf(show: Show, comp: ResolumeComposition | null): Missing
   const clips = new Set<string>()
   const changed = new Set<string>()
   const tracks: string[] = []
+  // Clip na drugem layerju prikazanega decka: ni izgubljen, ampak prestavljen (svoje opozorilo, followLayer.ts)
+  const onLayer = new Map<number, number>()
+  for (const l of comp.layers ?? []) for (const s of l?.clips ?? []) if (s?.id != null && rv(s.connected as any, '') !== 'Empty') onLayer.set(s.id, l.id)
   for (const t of show.tracks) {
     if (t.type === 'group') {
       if ((t as GroupTrack).resolumeGroupIndex < 1 && trackHasContent(t)) tracks.push(t.name)
@@ -72,6 +75,7 @@ export function missingOf(show: Show, comp: ResolumeComposition | null): Missing
       const deck = deckOfCue(decks, c)
       if (deck && shown && deck.id !== shown.id) continue
       if (slots.some(s => s?.id === c.clipId && rv(s.connected as any, '') !== 'Empty')) continue
+      if (onLayer.has(c.clipId)) { cues.add(c.id); continue }
       const slot = slots[c.clipIndex - 1]
       if (slot && rv(slot.connected as any, '') !== 'Empty') {
         // Another clip in the slot (the same name under a new id is relinked by App's layer sync):

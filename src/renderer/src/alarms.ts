@@ -19,6 +19,7 @@ export interface HealthInput extends ClockStatus {
   resolumeConnected: boolean
   brokenLanes: string[]        // lanes whose parameter is gone: "L2 Blur"
   missingClips: string[]       // cues on an empty slot: "L1 Intro loop"
+  movedClips: string[]         // clips moved to another layer in Arena, their cues weren't: "Chorus: Layer 2 → Layer 3"
   changedClips: string[]       // cues whose slot holds another clip: "L1 Intro → Logo"
   missingTracks: string[]      // timeline layers / groups Arena doesn't have
   foreignComposition: string | null   // Arena has another composition open (its name)
@@ -27,7 +28,7 @@ export interface HealthInput extends ClockStatus {
 }
 
 export type AlarmId = 'unlinked' | 'recording' | 'rec-armed' | 'rec-error' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
-  | 'missing-clips' | 'missing-tracks' | 'changed-clips' | 'other-composition'
+  | 'missing-clips' | 'missing-tracks' | 'changed-clips' | 'moved-clips' | 'other-composition'
 
 export interface Alarm {
   id: AlarmId
@@ -61,6 +62,11 @@ export function alarmsOf(h: HealthInput): Alarm[] {
   if (c) out.push({
     id: 'missing-clips', level: 'warn', title: `${c} ${c === 1 ? 'CLIP' : 'CLIPS'} MISSING IN ARENA`,
     detail: `${names(h.missingClips)}: the slot is empty, the cue fires nothing`,
+  })
+  const mv = h.movedClips.length
+  if (mv) out.push({
+    id: 'moved-clips', level: 'warn', title: `${mv} ${mv === 1 ? 'CLIP' : 'CLIPS'} MOVED IN ARENA`,
+    detail: `${names(h.movedClips)}: the cues are still in the old place and fire nothing`,
   })
   const ch = h.changedClips.length
   if (ch) out.push({

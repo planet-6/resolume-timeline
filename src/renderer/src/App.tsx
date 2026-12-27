@@ -33,6 +33,8 @@ import type { LaneStatusMap } from './laneStatus'
 import { decksOf, deckOfCue } from './decks'
 import { HealthCell, type HealthExtra, type HealthNote } from './components/HealthCell'
 import { alarmsOf, type ClockStatus } from './alarms'
+import { followMoved, movedClips, type FollowPlanEntry } from './followLayer'
+import { FollowDialog } from './components/FollowDialog'
 import { MissingCues, foreignComposition, missingKey, missingOf, trackHasContent } from './missing'
 import { SHORTCUTS_EVENT, ShortcutSheet } from './components/ShortcutSheet'
 import { MidiSheet } from './components/MidiSheet'
@@ -154,6 +156,20 @@ function withTagColor<T extends { color?: string; appColor?: string }>(t: T, tag
   if (t.appColor === undefined) return t
   const { appColor, ...rest } = t
   return { ...rest, color: appColor } as T
+}
+
+/** Show iz undo koraka s pogledom, kot je zdaj: odprte steze, zložene skupine, snap, ravnilo in LOCK niso
+ *  undo korak (syncShow). */
+function keepView(show: Show, cur: Show): Show {
+  type ViewFlags = { expanded?: boolean; collapsed?: boolean }
+  const view = new Map(cur.tracks.map(t => [t.id, t as Track & ViewFlags]))
+  const tracks = show.tracks.map(t => {
+    const v = view.get(t.id)
+    if (!v || (t.type !== 'layer' && t.type !== 'group')) return t
+    const lt = t as Track & ViewFlags
+    return lt.expanded === v.expanded && lt.collapsed === v.collapsed ? t : { ...lt, expanded: v.expanded, collapsed: v.collapsed } as Track
+  })
+  return { ...show, tracks, snap: cur.snap, rulerMode: cur.rulerMode, lockEnvelopes: cur.lockEnvelopes }
 }
 
 const shallowSame = (a: object, b: object) =>
@@ -415,7 +431,7 @@ const _initActiveId = _restored?.rundown.some(e => e.id === _restored.activeId)
 const UNDO_GROUP_MS = 300   // edits closer together than this are one undo step
 const UNDO_STEPS = 100
 /** An undo step of the rundown: how it was, which timeline was in front, when. */
-interface RundownStep { rundown: RundownEntry[]; activeId: string; at: number; whole?: string }
+interface RundownStep { rundown: RundownEntry[]; activeId: string; at: number; whole?: readonly string[] }
 
 /** Engine states that differ only in the frame (the frame store has that). */
 const sameEngineState = (a: EngineState, b: EngineState) =>
@@ -663,6 +679,8 @@ export default function App() {
   const sessionReadyRef = useRef(false)
   sessionReadyRef.current = sessionReady
   const fullFetchRef = useRef<() => void>(() => {})
+  // Timeline, ki ga je nazadnje spremenilo drugo okno (kdaj): undo rundowna ga ne vrne na staro
+  const elsewhereRef = useRef(new Map<string, number>())
   const adoptSession = useCallback((d: any, rev: number | null, prevRev?: number | null) => {
     if (rev != null && sessionRevRef.current != null && rev <= sessionRevRef.current) return   // older reply
     // A delta needs the revision it was made on; without it, the whole session is read
@@ -676,6 +694,10 @@ export default function App() {
       showfile: (d.showfile ?? NEW_SHOWFILE) as ShowfileMeta,
       showfileDirty: d.showfileDirty ?? true,
       showMode: !!d.showMode,
+    }
+    for (const e of rundown) {
+      const was = rundownRef.current.find(x => x.id === e.id)
+      if (was?.type === 'show' && e.type === 'show' && (was as ShowEntry).show !== (e as ShowEntry).show) elsewhereRef.current.set(e.id, Date.now())
     }
     baseRef.current = rundown
     lastSyncedRef.current = state
@@ -915,9 +937,9 @@ export default function App() {
   showRef.current = show
 
   /** ⌘Z / ⌘⇧Z: the timeline as it was before the last edit / after the last undo. */
-  /** Before a change of the rundown itself: one undo step. `whole`: an entry whose content
-   *  comes back too (another timeline's ✎ edits); otherwise each timeline keeps its own edits. */
-  const recordRundown = useCallback((whole?: string) => {
+  /** Before a change of the rundown itself: one undo step. `whole`: entries whose content
+   *  comes back too (another timeline's ✎ edits, cues moved to another layer); otherwise each timeline keeps its own edits. */
+  const recordRundown = useCallback((whole?: readonly string[]) => {
     const h = rundownHistoryRef.current
     h.past.push({ rundown: rundownRef.current, activeId: activeIdRef.current, at: Date.now(), whole })
     if (h.past.length > UNDO_STEPS) h.past.shift()
@@ -943,10 +965,16 @@ export default function App() {
       const step = rdStack.pop()!
       const cur = rundownRef.current
       ;(redo ? r.past : r.future).push({ rundown: cur, activeId: activeIdRef.current, at: step.at, whole: step.whole })
-      // Each timeline still there keeps its own edits since (they are its own undo steps)
+      // Each timeline still there keeps its own edits since (they are its own undo steps). Timeline iz
+      // `whole`, ki je bil po tem koraku še urejan, ostane, kot je: poznejših urejanj ne povozimo
+      const whole = (id: string) => !!step.whole?.includes(id)
+        && !((elsewhereRef.current.get(id) ?? 0) > step.at)
+        && (redo || !(historyRef.current.get(id)?.past.some(p => p.at > step.at)))
       const restored = step.rundown.map(e => {
         const now = cur.find(c => c.id === e.id)
-        return now && now.type === 'show' && e.type === 'show' && e.id !== step.whole ? { ...e, show: (now as ShowEntry).show, dirty: (now as ShowEntry).dirty } : e
+        if (!now || now.type !== 'show' || e.type !== 'show') return e
+        return whole(e.id) ? { ...e, show: keepView((e as ShowEntry).show, (now as ShowEntry).show) }
+          : { ...e, show: (now as ShowEntry).show, dirty: (now as ShowEntry).dirty }
       })
       undoPendingRef.current = true
       setHistoryTick(n => n + 1)
@@ -973,16 +1001,7 @@ export default function App() {
     // View and edit settings stay as they are now (they are not undo steps), and so does
     // what Resolume says now (layer names, colours)
     const cur = showRef.current
-    // Odprte steze in zložene skupine so pogled (syncShow): undo jih pusti, kot so
-    type ViewFlags = { expanded?: boolean; collapsed?: boolean }
-    const view = new Map(cur.tracks.map(t => [t.id, t as Track & ViewFlags]))
-    const tracks = target.show.tracks.map(t => {
-      const v = view.get(t.id)
-      if (!v || (t.type !== 'layer' && t.type !== 'group')) return t
-      const lt = t as Track & ViewFlags
-      return lt.expanded === v.expanded && lt.collapsed === v.collapsed ? t : { ...lt, expanded: v.expanded, collapsed: v.collapsed } as Track
-    })
-    const restored = { ...target.show, tracks, snap: cur.snap, rulerMode: cur.rulerMode, lockEnvelopes: cur.lockEnvelopes }
+    const restored = keepView(target.show, cur)
     const comp = compositionRef.current
     syncShow(comp ? syncLayers(restored, comp) : restored)
   }, [syncShow])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -1293,6 +1312,10 @@ export default function App() {
   const missingNow = useMemo(() => missingOf(show, composition), [show, composition])
   const missingK = missingKey(missingNow)
   const missing = useMemo(() => missingNow, [missingK])
+  // Clipi, v Areni prestavljeni na drug layer ali deck: vsi timelinei rundowna (ključ iz vsebine)
+  const movedK = useMemo(() => JSON.stringify([...new Set(rundown.flatMap(e => e.type === 'show'
+    ? movedClips((e as ShowEntry).show, composition).map(m => `${m.name}: ${m.from} → ${m.to}`) : []))]), [rundown, composition])
+  const movedNames = useMemo(() => JSON.parse(movedK) as string[], [movedK])
   const decksKey = JSON.stringify(decksOf(composition))
   const decks = useMemo(() => JSON.parse(decksKey) as ReturnType<typeof decksOf>, [decksKey])
   const selectedDeck = decks.find(d => d.selected)
@@ -2149,6 +2172,39 @@ export default function App() {
     setRundown(next)
   }, [rundown, clearSelection])
 
+  // ── Clip v Areni na drugem layerju: cuei in steze gredo za njim (followLayer.ts) ──
+  // Vsi timelinei hkrati, en undo korak. Načrt se ob potrditvi izračuna znova (Arena se je vmes lahko spremenila).
+  const [followPlan, setFollowPlan] = useState<FollowPlanEntry[] | null>(null)
+  const followPlanRef = useRef(followPlan)
+  followPlanRef.current = followPlan
+  const planFollow = useCallback(() => {
+    const comp = compositionRef.current
+    if (!comp) return []
+    return rundownRef.current.flatMap(e => {
+      if (e.type !== 'show' || !movedClips((e as ShowEntry).show, comp).length) return []
+      const show = (e as ShowEntry).show
+      const r = followMoved(syncLayers(show, comp), comp, p => `${p}${Date.now()}-${uid++}`)
+      return r.moved.length ? [{ id: e.id, name: show.name, r }] : []
+    })
+  }, [])
+  const openFollow = useCallback(() => { const p = planFollow(); setFollowPlan(p.length ? p : null) }, [planFollow])
+  const applyFollow = useCallback(() => {
+    if (engineRef.current.playing || showModeRef.current) return   // okno medtem pove, zakaj ne
+    const plan = planFollow()
+    // Arena ali timeline se je med odprtim oknom spremenil: najprej pokaže, kaj bi naredil zdaj
+    const key = (p: FollowPlanEntry[]) => JSON.stringify(p.map(({ id, r: { show: _s, ...r } }) => [id, r]))
+    if (plan.length && key(plan) !== key(followPlanRef.current ?? [])) { setFollowPlan(plan); return }
+    setFollowPlan(null)
+    if (!plan.length || plan.some(p => p.r.locked.length)) return
+    recordRundown(plan.map(p => p.id))
+    lastEditRef.current = 0   // naslednje urejanje je svoj undo korak
+    clearSelection()
+    setRundown(prev => prev.map(e => {
+      const p = e.type === 'show' ? plan.find(x => x.id === e.id) : undefined
+      return p ? { ...(e as ShowEntry), show: p.r.show, dirty: true } : e
+    }))
+  }, [planFollow, recordRundown, clearSelection])
+
   const handleReorder = useCallback((newOrder: RundownEntry[]) => {
     recordRundown()
     setRundown(newOrder)
@@ -2184,7 +2240,7 @@ export default function App() {
     const entry = rundownRef.current.find(e => e.id === id)
     const touches = !!entry && (updates.color !== undefined && updates.color !== entry.color || updates.notes !== undefined && updates.notes !== entry.notes
       || entry.type === 'break' || (!active && entry.type === 'show' && edited((entry as ShowEntry).show) !== (entry as ShowEntry).show))
-    if (touches) recordRundown(active ? undefined : id)
+    if (touches) recordRundown(active ? undefined : [id])
     setRundown(prev => prev.map(e => {
       if (e.id !== id) return e
       if (e.type === 'show') {
@@ -3578,7 +3634,7 @@ export default function App() {
   const detached = !!engineState.detached
   const health = {
     ...clock, detached, active: showMode || engineState.playing || detached, resolumeConnected: engineState.resolumeConnected,
-    brokenLanes, missingClips: missing.clips, changedClips: missing.changed, missingTracks: missing.tracks, foreignComposition: missing.foreign, manual: manualLanes, arenaRec,
+    brokenLanes, missingClips: missing.clips, movedClips: movedNames, changedClips: missing.changed, missingTracks: missing.tracks, foreignComposition: missing.foreign, manual: manualLanes, arenaRec,
   }
   const alarms = alarmsOf(health)
 
@@ -3657,13 +3713,16 @@ export default function App() {
   ], [ltcError, autosaveFailed, restoredAt])
   const relink = useCallback(() => requestUnlink(false), [requestUnlink])
   const dismissRecError = useCallback(() => setArenaRec({ error: null }), [setArenaRec])
+  const moveBlocked = showMode ? 'leave SHOW to move them' : engineState.playing ? 'stop to move them'
+    : !engineState.resolumeConnected ? 'Arena is offline' : null
+  const moveClips = useMemo(() => ({ run: openFollow, blocked: moveBlocked }), [openFollow, moveBlocked])
   const healthCell = useMemo(() => (
     <HealthCell alarms={alarms} manual={manualLanes} extras={healthExtras} notes={healthNotes}
       ltcName={show.clock.source === 'ltc-b' ? 'LTC B' : 'LTC A'} fps={fps}
-      onReenable={reenableGuarded} onReconnect={handleReconnect} onRelink={relink} onDismissRecError={dismissRecError} />
+      onReenable={reenableGuarded} onReconnect={handleReconnect} onRelink={relink} onDismissRecError={dismissRecError} moveClips={moveClips} />
   // alarms je nov seznam ob vsakem renderju App: ključ iz vsebine, da celica ne riše z vsakim
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [JSON.stringify(alarms), manualLanes, healthExtras, healthNotes, show.clock.source, fps, reenableGuarded, handleReconnect, relink, dismissRecError])
+  ), [JSON.stringify(alarms), manualLanes, healthExtras, healthNotes, show.clock.source, fps, reenableGuarded, handleReconnect, relink, dismissRecError, moveClips])
 
   if (phoneRemote) return (
     <MissingCues.Provider value={missing.cues}>
@@ -4048,6 +4107,7 @@ export default function App() {
           onClear={a => { delete midiRouter.map[a]; saveMidiMap(midiRouter.map); setMidiMap({ ...midiRouter.map }) }} />
         </PanelBoundary>
       )}
+      {followPlan && <FollowDialog plan={followPlan} blocked={moveBlocked} onConfirm={applyFollow} onCancel={() => setFollowPlan(null)} />}
     </div>
     </MissingCues.Provider>
   )

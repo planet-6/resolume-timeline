@@ -38,11 +38,13 @@ interface Props {
   onReconnect: () => void
   onRelink: () => void
   onDismissRecError: () => void
+  /** Clipi, prestavljeni v Areni: cuei gredo za njimi. blocked: zakaj ta hip ne (predvajanje, SHOW). */
+  moveClips?: { run: () => void; blocked: string | null }
 }
 
 // Alarmi, ki ustavijo show (rdeča celica); UNLINKED je stanje, ki ga je izbral operater (jantarno)
 const DANGER = new Set(['rec-error', 'offline', 'no-ltc'])
-const WARN = new Set(['ltc-not-here', 'other-composition', 'missing-tracks', 'missing-clips', 'changed-clips', 'broken'])
+const WARN = new Set(['ltc-not-here', 'other-composition', 'missing-tracks', 'missing-clips', 'moved-clips', 'changed-clips', 'broken'])
 
 /** "3 LAYERS NOT IN ARENA" -> "3 layers not in Arena" (seznam v oknu je v stavčni obliki). */
 const sentence = (t: string) => (t.charAt(0) + t.slice(1).toLowerCase())
@@ -58,7 +60,7 @@ const ago = (since: number, now: number) => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
 }
 
-export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReenable, onReconnect, onRelink, onDismissRecError }: Props) {
+export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReenable, onReconnect, onRelink, onDismissRecError, moveClips }: Props) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setOpen(false), [])
@@ -163,7 +165,9 @@ export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReen
     ] : []),
     ...warns.map(a => {
       const n = /^\d+/.exec(a.title)?.[0]
-      return row(a.id, 'warn', n && n.length < 3 ? n : '!', sentence(a.title), a.detail)
+      const move = a.id === 'moved-clips' ? moveClips : undefined
+      return row(a.id, 'warn', n && n.length < 3 ? n : '!', sentence(a.title), move?.blocked ? `${a.detail} · ${move.blocked}` : a.detail,
+        move && !move.blocked ? act('Move cues…', () => { setOpen(false); move.run() }, 'Move the cues and their automation to where the clips are now', true) : undefined, undefined, true)
     }),
     ...warnExtras.map(e => row(e.key, 'warn', '!', e.title, e.detail, e.onDismiss && act('Dismiss', e.onDismiss), e.hint, true)),
   ]

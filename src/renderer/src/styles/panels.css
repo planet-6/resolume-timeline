@@ -454,6 +454,11 @@ input.ip-tcin:disabled { color: var(--text-disabled); }
 .btn.modal-danger:hover { background: var(--danger); }
 .confirm-message { padding: 14px 16px; color: var(--text); font-size: var(--fs-ui); line-height: 1.5; }
 .confirm-message b { color: var(--text-hi); }
+.confirm-message p { margin: 0 0 10px; }
+.confirm-message p:last-child { margin-bottom: 0; }
+.follow-list { margin: 0 0 12px; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; }
+.follow-list li { padding: 6px 0; border-bottom: 1px solid var(--bg-gutter); }
+.confirm-message .sub { color: var(--text-dim); }
 
 /* Deck tabs in the clip browser (mirror Resolume's deck bar) */
 .browser-decks { flex-shrink: 0; background: var(--bg-gutter); display: flex; flex-direction: column; gap: 1px; }
