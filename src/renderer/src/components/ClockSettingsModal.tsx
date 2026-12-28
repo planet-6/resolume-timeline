@@ -3,6 +3,7 @@ import { useEscape } from './useEscape'
 import type { LtcInputSettings, ProjectSettings } from '../../../shared/showfile'
 import { ltcBase, ltcOffsetText, parseLtcOffset } from '../../../shared/ltcFollow'
 import { NATIVE_PREFIX } from '../ltc-decoder'
+import { MAX_OUTPUT_CHANNELS } from '../audio-engine'
 import { LtcInputRows, nativeInputFor, type NativeInput } from './LtcInputRows'
 
 // ⚙ Project settings: what the whole showfile shares on this rig (Resolume's address, the LTC
@@ -38,7 +39,7 @@ async function probeOutputChannels(deviceId: string): Promise<number | null> {
   try {
     const ctxAny = ctx as any
     if (typeof ctxAny.setSinkId === 'function') await ctxAny.setSinkId(deviceId)
-    return Math.max(2, ctx.destination.maxChannelCount)
+    return Math.min(MAX_OUTPUT_CHANNELS, Math.max(2, ctx.destination.maxChannelCount))
   } catch { return null } finally {
     ctx.close().catch(() => {})  // always release: Chromium limits open AudioContexts
   }
@@ -78,6 +79,8 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([])
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([])
   const [channelCountByDevice, setChannelCountByDevice] = useState<Record<string, number>>({})
+  // Izhodi posebej: id "default" imata lahko vhod in izhod; '' = privzeta naprava
+  const [outputChannels, setOutputChannels] = useState<Record<string, number>>({})
   // Vhodi kartic prek CoreAudio pomočnika (engine): vsi kanali; okno samo (getUserMedia) da največ 2
   const [nativeInputs, setNativeInputs] = useState<NativeInput[]>([])
   useEffect(() => {
@@ -110,6 +113,8 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
   // Probe channel counts when a device is chosen. Channels are only clamped when the user
   // picks a different device; the saved device keeps its saved channel even if the probe
   // under-reports (some interfaces show 2 channels until they are opened natively).
+  const channelsRef = useRef({ l: 0, r: 1 })
+  channelsRef.current = { l: audioOutputChannelL, r: audioOutputChannelR }
   const initialDevices = useRef({ out: audioOutputDevice })
   // Kanali vhoda okna (samo ko ga pomočnik ne pozna: ta pove vse kanale sam)
   useEffect(() => {
@@ -122,14 +127,14 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
   }, [ltcA.device, ltcB.device, audioInputs, nativeInputs])   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!audioOutputDevice) return
     let cancelled = false
     probeOutputChannels(audioOutputDevice).then(n => {
       if (cancelled || n == null) return
-      setChannelCountByDevice(prev => ({ ...prev, [audioOutputDevice]: n }))
+      setOutputChannels(prev => ({ ...prev, [audioOutputDevice]: n }))
       if (audioOutputDevice !== initialDevices.current.out) {
-        setAudioOutputChannelL(c => Math.min(c, n - 1))
-        setAudioOutputChannelR(c => Math.min(c, n - 1))
+        // Para na novi napravi ni: prva dva izhoda (ne oba na zadnjem)
+        const c = channelsRef.current
+        if (Math.max(c.l, c.r) >= n) { setAudioOutputChannelL(0); setAudioOutputChannelR(1) }
       }
     })
     return () => { cancelled = true }
@@ -172,7 +177,7 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
             <div className="modal-section-title">Audio</div>
             <Row label="Audio output">
               <select
-                className="modal-inp modal-sel-wide"
+                className="modal-inp modal-sel-wide" aria-label="Audio output device"
                 value={audioOff ? NO_OUTPUT : audioOutputDevice}
                 onChange={e => {
                   const v = e.target.value
@@ -189,16 +194,14 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
                 ))}
               </select>
               {(() => {
-                const n = channelCountByDevice[audioOutputDevice]
-                  ? Math.max(channelCountByDevice[audioOutputDevice], audioOutputChannelL + 1, audioOutputChannelR + 1) : 0
-                const opts = n > 0
-                  ? Array.from({ length: n }, (_, i) => <option key={i} value={i}>Ch {i + 1}</option>)
-                  : Array.from({ length: 16 }, (_, i) => <option key={i} value={i}>Ch {i + 1}</option>)
+                // Toliko, kot jih ima naprava; shranjen kanal ostane viden, tudi če je zdaj priklopljena druga
+                const n = Math.max(outputChannels[audioOutputDevice] ?? 2, audioOutputChannelL + 1, audioOutputChannelR + 1)
+                const opts = Array.from({ length: n }, (_, i) => <option key={i} value={i}>Ch {i + 1}</option>)
                 return <>
-                  <select className="modal-inp modal-sel" value={audioOutputChannelL} disabled={audioOff}
+                  <select className="modal-inp modal-sel" aria-label="Left output channel" value={audioOutputChannelL} disabled={audioOff}
                     onChange={e => setAudioOutputChannelL(Number(e.target.value))}
                     title="Left channel">{opts}</select>
-                  <select className="modal-inp modal-sel" value={audioOutputChannelR} disabled={audioOff}
+                  <select className="modal-inp modal-sel" aria-label="Right output channel" value={audioOutputChannelR} disabled={audioOff}
                     onChange={e => setAudioOutputChannelR(Number(e.target.value))}
                     title="Right channel">{opts}</select>
                   <span className="modal-hint inline">L / R</span>

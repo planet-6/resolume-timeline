@@ -149,6 +149,9 @@ export function parseWavOffThread(ab: ArrayBuffer): Promise<WavChannels | null |
 const FOLLOW_TOLERANCE_S = 0.2
 const FOLLOW_GAP_MS = 400
 
+/** Največ kanalov, ki jih Web Audio zmore na izhodu (createChannelMerger nad tem vrže napako). */
+export const MAX_OUTPUT_CHANNELS = 32
+
 export class AudioEngine {
   private ctx: AudioContext | null = null
   private buffer: AudioBuffer | null = null
@@ -347,7 +350,7 @@ export class AudioEngine {
     }
 
     const numOutputCh = Math.max(l, r) + 1
-    const actualCh = Math.min(numOutputCh, this.ctx.destination.maxChannelCount)
+    const actualCh = Math.min(numOutputCh, this.ctx.destination.maxChannelCount, MAX_OUTPUT_CHANNELS)
     if (actualCh < 2) { this.gainNode.connect(this.ctx.destination); return }
 
     this.ctx.destination.channelCount = actualCh

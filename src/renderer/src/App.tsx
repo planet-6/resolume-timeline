@@ -2526,8 +2526,7 @@ export default function App() {
 
   useEffect(() => {
     if (!audioLoaded) return
-    const dev = settings.audioOut.device
-    if (dev) audioEngineRef.current.setOutputDevice(dev)
+    audioEngineRef.current.setOutputDevice(settings.audioOut.device ?? '')   // '' = privzeta naprava
   }, [settings.audioOut.device, audioLoaded])
 
   useEffect(() => {
