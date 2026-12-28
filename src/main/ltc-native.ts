@@ -82,6 +82,9 @@ export class CaptureClock {
   }
 }
 
+/** Pomočnik, ki se je končal sam (odklopljena kartica), se poskusi znova zagnati na toliko ms. */
+const RETRY_MS = 2000
+
 export class NativeLtc {
   private proc: ChildProcess | null = null
   private gen = 0
@@ -102,13 +105,24 @@ export class NativeLtc {
     if (this.isInput(uid, channel)) { this.set({ fps, lostMs }); return }
     this.stop()
     this.uid = uid; this.channel = channel
+    this.fps = fps; this.lostMs = lostMs
+    this.lastError = ''
+    this.launch()
+  }
+
+  private retry: ReturnType<typeof setTimeout> | null = null
+  private lastError = ''
+  // Ista napaka ob vsakem poskusu: samo enkrat
+  private fail(error: string) { if (error !== this.lastError) { this.lastError = error; this.onMsg({ error }) } }
+
+  private launch() {
+    const { uid, channel } = this
     const bin = helperPath()
     if (!bin) { this.onMsg({ error: 'The LTC input helper is missing (npm run build:native)' }); return }
-    this.fps = fps; this.lostMs = lostMs
     const gen = ++this.gen
     const proc = spawn(bin, ['--device', uid, '--channel', String(channel)], { stdio: ['pipe', 'pipe', 'pipe'] })
     this.proc = proc
-    let errBuf = '', proc128: InstanceType<ProcCtor> | null = null
+    let errBuf = '', proc128: InstanceType<ProcCtor> | null = null, rate = 0
     let clock: CaptureClock | null = null
     let total = 0   // vzorcev, prebranih iz toka
     let reported = false   // pomočnik je že povedal, zakaj (splošno "stopped" bi to sporočilo prekrilo)
@@ -122,8 +136,10 @@ export class NativeLtc {
         const line = errBuf.slice(0, i); errBuf = errBuf.slice(i + 1)
         try {
           const m = JSON.parse(line)
-          if (m.error) { reported = true; if (gen === this.gen) this.onMsg({ error: String(m.error) }) }
-          else if (m.rate && !proc128) {
+          if (m.error) { reported = true; if (gen === this.gen) this.fail(String(m.error)) }
+          else if (m.rate && Number(m.rate) !== rate) {   // tudi: naprava je zamenjala frekvenco, dekoder znova
+            rate = Number(m.rate); total = 0; fill = 0
+            if (gen === this.gen) this.lastError = ''
             const P = processorClass(Number(m.rate))
             const p = new P()
             proc128 = p
@@ -160,8 +176,10 @@ export class NativeLtc {
       // Pomočnik je umrl (napaka, signal, sesutje): izguba signala takoj, ne šele čez watchdog
       if (code !== 0) {
         this.onMsg({ lost: true })
-        if (!reported) this.onMsg({ error: code === null ? `LTC input stopped (${signal ?? 'killed'})` : `LTC input stopped (${code})` })
+        if (!reported) this.fail(code === null ? `LTC input stopped (${signal ?? 'killed'})` : `LTC input stopped (${code})`)
       }
+      // Kartica, ki se spet priklopi, nadaljuje sama (do stop() ali drugega vhoda)
+      this.retry = setTimeout(() => { this.retry = null; if (gen === this.gen) this.launch() }, RETRY_MS)
     })
     proc.on('error', e => { if (gen === this.gen) this.onMsg({ error: String(e.message) }) })
     this.applyTo = (msg: unknown) => proc128?.port.onmessage?.({ data: msg })
@@ -177,6 +195,7 @@ export class NativeLtc {
 
   stop() {
     this.gen++
+    if (this.retry) { clearTimeout(this.retry); this.retry = null }
     const p = this.proc
     this.proc = null
     this.uid = ''; this.channel = -1

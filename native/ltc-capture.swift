@@ -4,7 +4,7 @@
 //   ltc-capture --list
 //       JSON na stdout: [{"uid": "...", "name": "...", "channels": 8}, ...] (samo naprave z vhodi)
 //   ltc-capture --device <UID> --channel <N, od 0>
-//       stderr, prva vrstica: {"rate": 48000, "channels": 8}
+//       stderr, prva vrstica: {"rate": 48000, "channels": 8} (znova, ko se frekvenca naprave spremeni)
 //       stdout: vzorci izbranega kanala kot Float32 (little endian), dokler proces teče
 //       Konec: zaprt stdin ali stdout (engine se je ustavil) ali SIGTERM.
 import Foundation
@@ -68,7 +68,7 @@ func arg(_ name: String) -> String? {
 guard let uid = arg("--device"), let chStr = arg("--channel"), let channel = Int(chStr), channel >= 0 else {
   fail("usage: ltc-capture --list | --device <UID> --channel <N>")
 }
-guard var deviceID = allDevices().first(where: { stringProp($0, kAudioDevicePropertyDeviceUID) == uid }) else {
+guard let deviceID = allDevices().first(where: { stringProp($0, kAudioDevicePropertyDeviceUID) == uid }) else {
   fail("audio input not found")
 }
 let total = inputChannels(deviceID)
@@ -88,27 +88,64 @@ default:
   fail("microphone permission is off: System Settings > Privacy & Security > Microphone, allow Resolume Timeline")
 }
 
-let engine = AVAudioEngine()
-let input = engine.inputNode
-guard let unit = input.audioUnit else { fail("no input unit") }
-let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size))
-guard status == noErr else { fail("could not open the input (\(status))") }
-engine.prepare()   // šele po tem format vhoda velja za izbrano napravo
-let format = input.inputFormat(forBus: 0)
-guard format.channelCount > 0 else { fail("the input gives no channels (microphone permission?)") }
-// Nikoli drug kanal namesto izbranega (napačen signal je huje kot noben)
-guard channel < Int(format.channelCount) else { fail("the input gives \(format.channelCount) channels, channel \(channel + 1) is not there") }
-let use = channel
-FileHandle.standardError.write("{\"rate\": \(Int(format.sampleRate)), \"channels\": \(format.channelCount)}\n".data(using: .utf8)!)
+// Neposredno z naprave (IOProc), ne prek AVAudioEngine: ta je vhod s 3 ali več kanali odprl samo z 2,
+// zato vhod 3+ ni delal (izmerjeno 27. 12. 2026), vzorce pa je dajal po 100 ms namesto po ~10 ms.
+func nominalRate(_ id: AudioDeviceID) -> Double {
+  var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+  var rate: Float64 = 0
+  var size = UInt32(MemoryLayout<Float64>.size)
+  return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &rate) == noErr ? rate : 0
+}
+
+/// Vzorci enega kanala: naprava da en medpomnilnik na tok (stream), kanali toka so v njem prepleteni.
+/// nil = kanala v podatkih ni (nikoli drug kanal namesto izbranega: napačen signal je hujši kot noben).
+func samples(_ list: UnsafeMutableAudioBufferListPointer, channel: Int) -> [Float]? {
+  var first = 0
+  for b in list {
+    let n = Int(b.mNumberChannels)
+    if channel < first + n {
+      guard let raw = b.mData, n > 0 else { return nil }
+      let frames = Int(b.mDataByteSize) / (n * MemoryLayout<Float>.size)
+      let p = raw.assumingMemoryBound(to: Float.self), c = channel - first
+      return (0..<frames).map { p[$0 * n + c] }
+    }
+    first += n
+  }
+  return nil
+}
+
+func header() {
+  let rate = nominalRate(deviceID)
+  guard rate > 0 else { fail("could not open the input (no sample rate)") }
+  FileHandle.standardError.write("{\"rate\": \(Int(rate)), \"channels\": \(total)}\n".data(using: .utf8)!)
+}
 
 signal(SIGPIPE, SIG_DFL)   // stdout zaprt (engine končan): proces se konča
 let out = FileHandle.standardOutput
-input.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, _ in
-  guard let data = buffer.floatChannelData else { return }
-  let n = Int(buffer.frameLength)
-  out.write(Data(bytes: data[use], count: n * MemoryLayout<Float>.size))
+// Pisanje v cev je ločeno od zvoka: engine, ki za hip ne bere, ne sme ustaviti zajema
+let audioQueue = DispatchQueue(label: "ltc.audio", qos: .userInteractive)
+let writeQueue = DispatchQueue(label: "ltc.write", qos: .userInteractive)
+var procID: AudioDeviceIOProcID?
+let made = AudioDeviceCreateIOProcIDWithBlock(&procID, deviceID, audioQueue) { _, input, _, _, _ in
+  let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+  guard let v = samples(list, channel: channel), !v.isEmpty else { return }
+  let data = v.withUnsafeBufferPointer { Data(buffer: $0) }
+  writeQueue.async { out.write(data) }
 }
-do { try engine.start() } catch { fail("could not start capture: \(error.localizedDescription)") }
+guard made == noErr, let proc = procID else { fail("could not open the input (\(made))") }
+
+// Druga frekvenca naprave: nova glava, dekoder začne znova. Odklopljena naprava: napaka takoj
+var rateAddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+AudioObjectAddPropertyListenerBlock(deviceID, &rateAddr, writeQueue) { _, _ in header() }
+var aliveAddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+AudioObjectAddPropertyListenerBlock(deviceID, &aliveAddr, writeQueue) { _, _ in
+  var alive: UInt32 = 0
+  var size = UInt32(MemoryLayout<UInt32>.size)
+  if AudioObjectGetPropertyData(deviceID, &aliveAddr, 0, nil, &size, &alive) != noErr || alive == 0 { fail("audio input not found (disconnected)") }
+}
+header()
+let started = AudioDeviceStart(deviceID, proc)
+guard started == noErr else { fail("could not open the input (\(started))") }
 
 // Konec, ko engine zapre stdin (tudi ob sesutju enginea)
 DispatchQueue.global().async {
