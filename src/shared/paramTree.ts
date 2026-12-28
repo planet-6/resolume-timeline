@@ -146,15 +146,12 @@ const segEq = (a: RefSegment, b: RefSegment) =>
 
 /** Current parameter for a stable ref, or null when it no longer exists. */
 export function resolveRef(root: any, ref: ParamRef): ParamInfo | null {
-  if (!root) return null
-  const found = listParams(root, ref.scope, ref.clipId)
-    .find(p => p.ref.path.length === ref.path.length && p.ref.path.every((s, i) => segEq(s, ref.path[i])))
-  return found ?? null
+  return root ? findRef(listParams(root, ref.scope, ref.clipId), ref) : null
 }
 
-/** Stable ref for a runtime parameter id (migrating shows that only stored the id). */
-export function findById(root: any, id: number, scope: ParamRef['scope'], clipId?: number): ParamInfo | null {
-  return root ? listParams(root, scope, clipId).find(p => p.id === id) ?? null : null
+/** Parameter s to potjo v že zgrajenem seznamu listParams (isti root, scope in clipId). */
+export function findRef(params: ParamInfo[], ref: ParamRef): ParamInfo | null {
+  return params.find(p => p.ref.path.length === ref.path.length && p.ref.path.every((s, i) => segEq(s, ref.path[i]))) ?? null
 }
 
 /** Normalized 0..1 value → value for REST PUT /parameter/by-id. */
