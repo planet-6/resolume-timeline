@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Preskusi enginea proti lazni Areni (test/engine/mock-arena.cjs). Brez prave Arene, vrata 7000 / 8080 se ne uporabljajo.
 //
-//   npm run test:engine                       vsi preskusi (okoli 4 minute)
+//   npm run test:engine                       vsi preskusi, 4 datoteke hkrati
+//   npm run test:engine -- --jobs 1           datoteka za datoteko (kadar meritve casov motijo drugi programi)
 //   npm run test:engine -- mid-clip           samo datoteke (tests/*.ts) ali scenariji, katerih ime ustreza (regex, brez razlike velikosti)
 //   npm run test:engine -- --src /pot/do/src  isti preskusi proti drugi kopiji kode (src/ z main, renderer, shared), npr. za primerjavo
 //                                             stare in nove kode:  git archive HEAD src | tar -x -C "$TMPDIR/stara"
@@ -10,7 +11,8 @@
 //
 // Kako deluje: esbuild zgradi vsako datoteko iz tests/ skupaj z PRAVIM EngineHost in delom okna (syncLayers, izrezan iz
 // renderer/src/App.tsx, resolver). Vsaka datoteka tece v svojem procesu z izoliranim HOME (seja in showfile prave aplikacije
-// se ne dotakneta) in z lazno Areno na nakljucnih prostih vratih. Datoteke tecejo ena za drugo.
+// se ne dotakneta) in z lazno Areno na nakljucnih prostih vratih, zato lahko tece vec datotek hkrati. Preskusi vecino casa
+// samo cakajo (sleep), procesorja skoraj ne rabijo. Najdaljse datoteke gredo prve, da na koncu ne tece ena sama.
 // Vsak scenarij izpise vrstico PASS / FAIL; izhodna koda je 1, ce je kakrsenkoli FAIL ali ce datoteka ni dokoncala.
 // Preskusi, ki padejo na zdajsnji kodi, so v tem stanju PRICAKOVANI (popravek se pise); preskus se ne oslabi, da bi presel.
 import * as esbuild from 'esbuild'
@@ -23,11 +25,12 @@ import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../..')
 const args = process.argv.slice(2)
-let src = path.join(repo, 'src'), filter = '', verbose = false, keep = false
+let src = path.join(repo, 'src'), filter = '', verbose = false, keep = false, jobs = 4
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--src') src = path.resolve(args[++i])
   else if (args[i] === '--verbose') verbose = true
   else if (args[i] === '--keep') keep = true
+  else if (args[i] === '--jobs') jobs = Math.max(1, Math.floor(Number(args[++i])) || 1)
   else filter = args[i]
 }
 if (!fs.existsSync(path.join(src, 'renderer/src/App.tsx'))) { console.error(`--src ${src}: ni src/ z renderer/src/App.tsx`); process.exit(2) }
@@ -57,7 +60,10 @@ if (scenarioFilter) selected = files
 let fails = 0, total = 0, crashed = 0
 const t0 = Date.now()
 console.log(`engine tests, src: ${src}${filter ? `, filter: ${filter}` : ''}`)
-for (const f of selected) {
+// Trajanje pozna sele tek; za vrstni red zadosca velikost datoteke: vec scenarijev, dlje tece
+const size = f => fs.statSync(path.join(here, 'tests', f)).size
+const queue = [...selected].sort((a, b) => size(b) - size(a))
+async function runFile(f) {
   const out = path.join(tmp, f.replace(/\.ts$/, '.cjs')), home = path.join(tmp, 'home-' + f.replace(/\.ts$/, ''))
   fs.mkdirSync(home, { recursive: true })
   await esbuild.build({
@@ -87,6 +93,7 @@ for (const f of selected) {
   if (!done) { crashed++; console.log(`CRASH ${f}: proces je koncal brez zakljucka (koda ${code})${stderr ? '\n' + stderr.split('\n').slice(-8).join('\n') : ''}`) }
   if (verbose) console.log(`   (${f}: ${((Date.now() - tf) / 1000).toFixed(0)} s)`)
 }
+await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => { while (queue.length) await runFile(queue.shift()) }))
 if (!keep) fs.rmSync(tmp, { recursive: true, force: true })
 const s = ((Date.now() - t0) / 1000).toFixed(0)
 console.log(`\n${total - fails} PASS, ${fails} FAIL${crashed ? `, ${crashed} CRASH` : ''} of ${total} scenarios, ${s} s`)
