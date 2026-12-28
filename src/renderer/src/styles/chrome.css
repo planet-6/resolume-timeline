@@ -278,6 +278,7 @@
 .tr-ltc.lost .tr-ltc-status { color: var(--text-hi); }
 .tr-ltc.lost .tr-ltc-dot { background: var(--text-hi); }
 .tr-ltc-row { height: 26px; margin-top: 2px; display: flex; align-items: center; }
+.tr-ltc-offset { margin-left: 6px; max-width: 90px; font-size: var(--fs-ui); color: var(--loop); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tr-follow {
   height: 22px; padding: 0 8px; border: none; border-radius: var(--radius-chip); cursor: pointer;
   background: var(--bg-control); color: var(--text-dim);

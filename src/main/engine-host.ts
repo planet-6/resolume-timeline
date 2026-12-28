@@ -620,9 +620,10 @@ export class EngineHost {
       const sh = this.currentShow
       const fps = sh?.frameRate ?? this.transport.fps
       const rec = this.arenaRec as { armed?: unknown; state?: unknown } | null
+      const input = decodedLtcInput(rundown, sh?.clock.source)
       return this.ltcFollower.frame(m.hh, m.mm, m.ss, m.ff, {
         rundown, activeId: activeId(), activeShow: sh,
-        input: decodedLtcInput(rundown, sh?.clock.source), fps, freewheelFrames: sh?.clock.freewheelFrames ?? 5,
+        input, offset: (input === 'b' ? settings?.ltcB : settings?.ltcA)?.offset, fps, freewheelFrames: sh?.clock.freewheelFrames ?? 5,
         followTc: !!settings?.followTc, detached: this.scheduler.isDetached,
         recArmedIdle: rec?.armed === true && rec.state === 'idle' && !this.recTimer, now: performance.now(),
       })

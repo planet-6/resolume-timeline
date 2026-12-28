@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { useEscape } from './useEscape'
-import type { ProjectSettings } from '../../../shared/showfile'
+import type { LtcInputSettings, ProjectSettings } from '../../../shared/showfile'
+import { ltcBase, ltcOffsetText, parseLtcOffset } from '../../../shared/ltcFollow'
 import { NATIVE_PREFIX } from '../ltc-decoder'
+import { LtcInputRows, nativeInputFor, type NativeInput } from './LtcInputRows'
 
 // ⚙ Project settings: what the whole showfile shares on this rig (Resolume's address, the LTC
 // inputs, the audio output, decks, Follow TC). Saved in the showfile. Each timeline's own clock
@@ -10,6 +12,7 @@ import { NATIVE_PREFIX } from '../ltc-decoder'
 interface Props {
   settings: ProjectSettings
   showfileName: string
+  fps: number            // izbranega timelinea: sličice v offsetu
   onSave: (settings: ProjectSettings) => void
   onClose: () => void
 }
@@ -51,12 +54,16 @@ function cleanHost(raw: string): string {
 // Vrednost izbire "No output" (ni id naprave: ti so dolgi hash nizi ali "default")
 const NO_OUTPUT = '__none__'
 
-export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: Props) {
+const savedOffset = (v: LtcInputSettings) => typeof v.offset === 'string' ? v.offset : ''
+
+export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClose }: Props) {
   useEscape(onClose)
-  const [ltcDeviceA, setLtcDeviceA] = useState(settings.ltcA.device ?? '')
-  const [ltcDeviceB, setLtcDeviceB] = useState(settings.ltcB.device ?? '')
-  const [ltcChannelA, setLtcChannelA] = useState(settings.ltcA.channel)
-  const [ltcChannelB, setLtcChannelB] = useState(settings.ltcB.channel)
+  const base = ltcBase(fps)
+  const [ltcA, setLtcA] = useState(settings.ltcA)
+  const [ltcB, setLtcB] = useState(settings.ltcB)
+  const [offsetA, setOffsetA] = useState(savedOffset(settings.ltcA))
+  const [offsetB, setOffsetB] = useState(savedOffset(settings.ltcB))
+  const offsets = { a: parseLtcOffset(offsetA, base), b: parseLtcOffset(offsetB, base) }
   const [audioOutputDevice, setAudioOutputDevice] = useState(settings.audioOut.device ?? '')
   const [audioOutputChannelL, setAudioOutputChannelL] = useState(settings.audioOut.left)
   const [audioOutputChannelR, setAudioOutputChannelR] = useState(settings.audioOut.right)
@@ -72,14 +79,12 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([])
   const [channelCountByDevice, setChannelCountByDevice] = useState<Record<string, number>>({})
   // Vhodi kartic prek CoreAudio pomočnika (engine): vsi kanali; okno samo (getUserMedia) da največ 2
-  const [nativeInputs, setNativeInputs] = useState<{ uid: string; name: string; channels: number }[]>([])
+  const [nativeInputs, setNativeInputs] = useState<NativeInput[]>([])
   useEffect(() => {
     let live = true
     const api = (window as any).timeline
-    api?.ltcNativeInputs?.().then((list: { uid: string; name: string; channels: number }[]) => {
-      if (!live || !Array.isArray(list)) return
-      setNativeInputs(list)
-      setChannelCountByDevice(prev => ({ ...prev, ...Object.fromEntries(list.map(d => [NATIVE_PREFIX + d.uid, d.channels])) }))
+    api?.ltcNativeInputs?.().then((list: NativeInput[]) => {
+      if (live && Array.isArray(list)) setNativeInputs(list)
     }).catch(() => {})
     return () => { live = false }
   }, [])
@@ -105,28 +110,16 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
   // Probe channel counts when a device is chosen. Channels are only clamped when the user
   // picks a different device; the saved device keeps its saved channel even if the probe
   // under-reports (some interfaces show 2 channels until they are opened natively).
-  const initialDevices = useRef({ a: ltcDeviceA, b: ltcDeviceB, out: audioOutputDevice })
+  const initialDevices = useRef({ out: audioOutputDevice })
+  // Kanali vhoda okna (samo ko ga pomočnik ne pozna: ta pove vse kanale sam)
   useEffect(() => {
-    if (!ltcDeviceA || ltcDeviceA.startsWith(NATIVE_PREFIX)) return
     let cancelled = false
-    probeInputChannels(ltcDeviceA).then(n => {
-      if (cancelled || n == null) return
-      setChannelCountByDevice(prev => ({ ...prev, [ltcDeviceA]: n }))
-      if (ltcDeviceA !== initialDevices.current.a) setLtcChannelA(c => Math.min(c, n - 1))
-    })
+    for (const id of new Set([ltcA.device, ltcB.device])) {
+      if (!id || id.startsWith(NATIVE_PREFIX) || channelCountByDevice[id] || nativeInputFor(id, audioInputs, nativeInputs)) continue
+      probeInputChannels(id).then(n => { if (!cancelled && n != null) setChannelCountByDevice(prev => ({ ...prev, [id]: n })) })
+    }
     return () => { cancelled = true }
-  }, [ltcDeviceA])
-
-  useEffect(() => {
-    if (!ltcDeviceB || ltcDeviceB.startsWith(NATIVE_PREFIX)) return
-    let cancelled = false
-    probeInputChannels(ltcDeviceB).then(n => {
-      if (cancelled || n == null) return
-      setChannelCountByDevice(prev => ({ ...prev, [ltcDeviceB]: n }))
-      if (ltcDeviceB !== initialDevices.current.b) setLtcChannelB(c => Math.min(c, n - 1))
-    })
-    return () => { cancelled = true }
-  }, [ltcDeviceB])
+  }, [ltcA.device, ltcB.device, audioInputs, nativeInputs])   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!audioOutputDevice) return
@@ -142,12 +135,20 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
     return () => { cancelled = true }
   }, [audioOutputDevice])
 
+  const ltcSettings = ({ offset: _o, ...v }: LtcInputSettings, saved: LtcInputSettings, text: string): LtcInputSettings => {
+    // Nedotaknjen offset ostane, kot je (vpisan je bil morda na timelineu z drugim fps)
+    const offset = text === savedOffset(saved) ? text : ltcOffsetText(parseLtcOffset(text, base) ?? 0, base)
+    // Kanal 3+ prek okna ne gre: ista kartica prek pomočnika
+    const native = v.channel > 1 && !v.device?.startsWith(NATIVE_PREFIX) ? nativeInputFor(v.device ?? '', audioInputs, nativeInputs) : null
+    return { ...v, ...(native ? { device: NATIVE_PREFIX + native.uid } : {}), ...(offset ? { offset } : {}) }
+  }
+  const invalid = offsets.a === null || offsets.b === null
   const handleSave = () => {
+    if (invalid) return
     onSave({
       // "http://10.0.0.5:8080/ " → "10.0.0.5": ports have their own fields
       resolume: { host: cleanHost(host), oscPort, restPort },
-      ltcA: { device: ltcDeviceA || undefined, channel: ltcChannelA },
-      ltcB: { device: ltcDeviceB || undefined, channel: ltcChannelB },
+      ltcA: ltcSettings(ltcA, settings.ltcA, offsetA), ltcB: ltcSettings(ltcB, settings.ltcB, offsetB),
       audioOut: {
         device: audioOutputDevice || undefined, left: audioOutputChannelL, right: audioOutputChannelR,
         ...(audioOff ? { off: true } : {}), ...(playInShow ? { playInShow: true } : {}),
@@ -156,25 +157,6 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
     })
     onClose()
   }
-
-  // Kartice prek pomočnika (vsi kanali) prve; vhodi okna samo, ko pomočnika ni, ali za že shranjeno izbiro
-  const browserIds = new Set([ltcDeviceA, ltcDeviceB])
-  const inputOptions = (
-    <>
-      {nativeInputs.length > 0 && (
-        <optgroup label="Audio interfaces (every channel)">
-          {nativeInputs.map(d => <option key={d.uid} value={NATIVE_PREFIX + d.uid}>{d.name} · {d.channels} ch</option>)}
-        </optgroup>
-      )}
-      {(nativeInputs.length ? audioInputs.filter(d => browserIds.has(d.deviceId)) : audioInputs).length > 0 && (
-        <optgroup label={nativeInputs.length ? 'Window input (channels 1-2 only)' : 'Audio inputs'}>
-          {(nativeInputs.length ? audioInputs.filter(d => browserIds.has(d.deviceId)) : audioInputs).map(d => (
-            <option key={d.deviceId} value={d.deviceId}>{d.label || `Audio input ${d.deviceId.slice(0, 8)}`}</option>
-          ))}
-        </optgroup>
-      )}
-    </>
-  )
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -229,46 +211,12 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
                 <span>Play the audio track in SHOW mode</span>
               </label>
             </Row>
-            <Row label="SMPTE A">
-              <select
-                className="modal-inp modal-sel-wide"
-                value={ltcDeviceA}
-                onChange={e => setLtcDeviceA(e.target.value)}
-              >
-                <option value="">— default device —</option>
-                {inputOptions}
-              </select>
-              <select
-                className="modal-inp modal-sel"
-                value={ltcChannelA}
-                onChange={e => setLtcChannelA(Number(e.target.value))}
-              >
-                {Array.from({ length: Math.max(channelCountByDevice[ltcDeviceA] ?? 2, ltcChannelA + 1) }, (_, i) => (
-                  <option key={i} value={i}>Ch {i + 1}</option>
-                ))}
-              </select>
-            </Row>
-            <Row label="SMPTE B">
-              <select
-                className="modal-inp modal-sel-wide"
-                value={ltcDeviceB}
-                onChange={e => setLtcDeviceB(e.target.value)}
-              >
-                <option value="">— default device —</option>
-                {inputOptions}
-              </select>
-              <select
-                className="modal-inp modal-sel"
-                value={ltcChannelB}
-                onChange={e => setLtcChannelB(Number(e.target.value))}
-              >
-                {Array.from({ length: Math.max(channelCountByDevice[ltcDeviceB] ?? 2, ltcChannelB + 1) }, (_, i) => (
-                  <option key={i} value={i}>Ch {i + 1}</option>
-                ))}
-              </select>
-            </Row>
+            <LtcInputRows label="SMPTE A" value={ltcA} onChange={setLtcA} offsetText={offsetA} onOffsetText={setOffsetA}
+              audioInputs={audioInputs} nativeInputs={nativeInputs} windowChannels={channelCountByDevice[ltcA.device ?? '']} base={base} />
+            <LtcInputRows label="SMPTE B" value={ltcB} onChange={setLtcB} offsetText={offsetB} onOffsetText={setOffsetB}
+              audioInputs={audioInputs} nativeInputs={nativeInputs} windowChannels={channelCountByDevice[ltcB.device ?? '']} base={base} />
             <span className="modal-hint modal-hint-indent">
-              SMPTE A/B are two separate LTC inputs. Which one a timeline follows, and from which start TC, is set per timeline in ✎ Edit timeline. Audio interfaces offer every input channel; a window input only channels 1-2.
+              SMPTE A/B are two separate LTC inputs. Which one a timeline follows, and from which start TC, is set per timeline in ✎ Edit timeline. The offset is added to all timecode on its input: + when it comes late, - when it comes early.
             </span>
             <Row label="Follow TC">
               <label className="modal-check" title="Incoming LTC selects the timeline whose start TC it belongs to (one song per TC range), and it plays from the right place. Also the FOLLOW TC chip next to the clock.">
@@ -304,7 +252,7 @@ export function ClockSettingsModal({ settings, showfileName, onSave, onClose }: 
 
         <div className="modal-footer">
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn modal-primary" onClick={handleSave}>Save</button>
+          <button className="btn modal-primary" disabled={invalid} title={invalid ? 'The offset must be HH:MM:SS:FF, with + or - in front' : undefined} onClick={handleSave}>Save</button>
         </div>
       </div>
     </div>

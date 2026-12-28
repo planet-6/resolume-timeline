@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { LtcInputSettings } from '../../../shared/showfile'
 import { useDismiss } from './useEscape'
 import { useTabletAccess, TabletPanel, usbLinked } from './TabletAccess'
+import { NATIVE_PREFIX } from '../ltc-decoder'
 
 // Pilula Rig v zgornji vrstici (F2a): ● Arena · Deck 1 · Tablet on. Klik odpre okno s stanjem
 // opreme: Arena (naslov, vrata, povezava, Reconnect), deck, dostop s tablice, vhoda LTC A / B
 // (naprava in kanal iz nastavitev showfila) in "Rig settings…" (prej ⚙ Project settings).
 
 export interface LtcRig {
-  a: { device?: string; channel: number }
-  b: { device?: string; channel: number }
+  a: LtcInputSettings
+  b: LtcInputSettings
   used: { a: boolean; b: boolean }   // ali ga uporablja kateri timeline
   input: 'a' | 'b'                   // vhod, ki ga dekoder zdaj bere
   active: boolean                    // timecode prihaja
@@ -40,8 +42,12 @@ export function RigStatus({ connected, host, oscPort, restPort, deck, ltc, playi
     navigator.mediaDevices?.enumerateDevices?.().then(list => {
       const m: Record<string, string> = {}
       for (const d of list) if (d.kind === 'audioinput' && d.deviceId && d.label) m[d.deviceId] = d.label
-      setLabels(m)
+      setLabels(p => ({ ...p, ...m }))
     }, () => {})
+    // Kartice prek pomočnika ("native:<UID>") po imenu
+    ;(window as any).timeline?.ltcNativeInputs?.().then((list: { uid: string; name: string }[]) => {
+      if (Array.isArray(list)) setLabels(p => ({ ...p, ...Object.fromEntries(list.map(d => [NATIVE_PREFIX + d.uid, d.name])) }))
+    }).catch(() => {})
   }, [open])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const info = tablet.info
@@ -65,7 +71,7 @@ export function RigStatus({ connected, host, oscPort, restPort, deck, ltc, playi
       <div className="rig-row" key={k}>
         <span className="rig-label">LTC {k.toUpperCase()}</span>
         <div className="rig-body">
-          <div className="rig-main"><span className={`rig-dot ${dot}`} />{name} · input {cfg.channel + 1}</div>
+          <div className="rig-main"><span className={`rig-dot ${dot}`} />{name} · input {cfg.channel + 1}{cfg.offset ? ` · ${cfg.offset}` : ''}</div>
           <div className={`rig-sub mono${dot === 'bad' ? ' danger' : ''}`}>{state}</div>
         </div>
       </div>

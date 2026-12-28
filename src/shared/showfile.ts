@@ -16,13 +16,17 @@ export interface ShowfileMeta {
   settings?: ProjectSettings   // missing in older showfiles / sessions: taken from a timeline
 }
 
+/** An LTC input: audio device, 0-based channel, and what is added to its timecode ("+00:00:00:05", see
+ *  shared/ltcFollow.ts; missing = none). */
+export interface LtcInputSettings { device?: string; channel: number; offset?: string }
+
 /** What the whole showfile shares, set once per project (⚙ Project settings): where Resolume
  *  is, the LTC inputs and the audio output of this rig, and how cues and LTC behave. Each
  *  timeline keeps only its own clock (which input it follows, its start TC, fps, freewheel). */
 export interface ProjectSettings {
   resolume: { host: string; oscPort: number; restPort: number }
-  ltcA: { device?: string; channel: number }    // SMPTE A input (audio device, 0-based channel)
-  ltcB: { device?: string; channel: number }    // SMPTE B input
+  ltcA: LtcInputSettings    // SMPTE A input
+  ltcB: LtcInputSettings    // SMPTE B input
   // Izhod zvočne steze. off = "No output" (zvok naložen, valovna oblika vidna, nič ne zveni).
   // playInShow: v SHOW načinu zvok igra samo, če je to vklopljeno (privzeto utišan)
   audioOut: { device?: string; left: number; right: number; off?: boolean; playInShow?: boolean }

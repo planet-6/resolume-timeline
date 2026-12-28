@@ -22,7 +22,7 @@ import { RundownEditModal } from './components/RundownEditModal'
 import { ClockSettingsModal } from './components/ClockSettingsModal'
 import { framesToSmpte, smpteToFrames } from './components/timeUtils'
 import { LTCDecoder } from './ltc-decoder'
-import { LtcFollower, decodedLtcInput, isLtcSource, ltcInputOf, ltcLostAfterMs, ltcTcText, LTC_LOST_FALLBACK_MS } from '../../shared/ltcFollow'
+import { LtcFollower, decodedLtcInput, isLtcSource, ltcInputOf, ltcLostAfterMs, ltcText, shiftLtc, LTC_LOST_FALLBACK_MS } from '../../shared/ltcFollow'
 import { useStableHandlers } from './hooks/useStableHandlers'
 import { AudioEngine } from './audio-engine'
 import type { WaveformInfo } from './audio-engine'
@@ -1609,6 +1609,8 @@ export default function App() {
   const ltcInput = decodedLtcInput(rundown, show.clock.source)
   const ltcDeviceId = (ltcInput === 'b' ? settings.ltcB : settings.ltcA).device ?? ''
   const ltcChannelIdx = (ltcInput === 'b' ? settings.ltcB : settings.ltcA).channel
+  const ltcOffset = (ltcInput === 'b' ? settings.ltcB : settings.ltcA).offset
+  const ltcOffsetRef = useRef(ltcOffset); ltcOffsetRef.current = ltcOffset
 
   // Values the running decoder reads without restarting it (a Follow TC switch to a
   // timeline with another frame rate must not drop the signal)
@@ -1641,7 +1643,7 @@ export default function App() {
     let lostTimer: ReturnType<typeof setTimeout> | undefined
     const follower = new LtcFollower()
     decoder.onFrame = (_abs, hh, mm, ss, ff, engine) => {
-      const tc = ltcTcText(hh, mm, ss, ff)
+      const tc = ltcText(shiftLtc({ hh, mm, ss, ff }, ltcOffsetRef.current, fpsRef.current))
       ltcTcStore.set(tc)
       // Sličice pobrišejo napako vhoda, opozorilo o fps pa ostane (ista vrednost: brez renderja)
       setLtcError(ltcWarning)
@@ -1656,7 +1658,7 @@ export default function App() {
       const rec = arenaRecRef.current
       const d = follower.frame(hh, mm, ss, ff, {
         rundown: rundownRef.current, activeId: activeIdRef.current, activeShow: showRef.current,
-        input: ltcInputRef.current, fps: fpsRef.current, freewheelFrames: freewheelRef.current,
+        input: ltcInputRef.current, offset: ltcOffsetRef.current, fps: fpsRef.current, freewheelFrames: freewheelRef.current,
         followTc: followTcRef.current, detached: !!engineRef.current.detached,
         recArmedIdle: rec.armed && rec.state === 'idle', now: performance.now(),
       })
@@ -3839,7 +3841,7 @@ export default function App() {
         offsetFrames={offsetFrames}
         endFrame={endFrame}
         ltcActive={ltcActive}
-        ltcOutside={ltcOutside}
+        ltcOutside={ltcOutside} ltcOffset={ltcOffset}
         followTc={followTc}
         onToggleFollowTc={() => updateSettings({ followTc: !followTc })}
         anyLtcTimeline={ltcShouldRun}
@@ -3883,7 +3885,7 @@ export default function App() {
       <ShowHealth alarms={alarms} manual={manualLanes} manualArmed={stopArmed === 'manual'} show={show}
         nextShow={(() => { const n = rundown[rundown.findIndex(e => e.id === activeId) + 1] ?? null; return n?.type === 'show' ? n.show : null })()}
         isBreak={activeIsBreak} playing={engineState.playing} detached={detached}
-        ltcActive={ltcActive} ltcOutside={ltcOutside} resolumeConnected={engineState.resolumeConnected}
+        ltcActive={ltcActive} ltcOutside={ltcOutside} ltcOffset={ltcOffset} resolumeConnected={engineState.resolumeConnected}
         followTc={followTc} anyLtcTimeline={ltcShouldRun} onToggleFollowTc={() => updateSettings({ followTc: !followTc })}
         arenaRec={arenaRec} stopArmed={stopArmed === 'stop'} fps={fps} notices={showNotices}
         onToggleArenaRec={toggleArenaRecGuarded} onReenable={reenableGuarded} onReconnect={handleReconnect}
@@ -4080,7 +4082,7 @@ export default function App() {
 
       {showSettings && (
         <ClockSettingsModal
-          settings={settings} showfileName={showfileName}
+          settings={settings} showfileName={showfileName} fps={fps}
           onSave={updateSettings}
           onClose={() => setShowSettings(false)}
         />

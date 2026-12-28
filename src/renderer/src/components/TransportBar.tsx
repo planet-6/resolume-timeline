@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { showModelOf, sectionAt } from '../showModel'
 import { useFrame, useLtcTc } from '../frameStore'
+import { ltcOffsetShort } from '../../../shared/ltcFollow'
 import type { Show, EngineState } from '../../../shared/show'
 import { framesToSmpte } from './timeUtils'
 import {
@@ -17,6 +18,7 @@ interface Props {
   offsetFrames: number
   endFrame: number          // last frame with content (clips / audio); 0 = empty show
   ltcActive: boolean
+  ltcOffset?: string       // offset vhoda (Rig settings), že v prikazanem timecodu
   ltcOutside: boolean         // LTC arrives but is outside this timeline's TC range
   followTc: boolean
   onToggleFollowTc: () => void
@@ -54,7 +56,7 @@ const WARN_S = 30
 const DANGER_S = 10
 
 export function TransportBar({
-  engineState, show, offsetFrames, endFrame, ltcActive, ltcOutside, followTc, onToggleFollowTc, anyLtcTimeline, recordArmed, onToggleRecord, arenaRec, onToggleArenaRec,
+  engineState, show, offsetFrames, endFrame, ltcActive, ltcOffset, ltcOutside, followTc, onToggleFollowTc, anyLtcTimeline, recordArmed, onToggleRecord, arenaRec, onToggleArenaRec,
   readOnly, onPlay, onStop, stopArmed, detached, onUnlink, onLocate, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
   health, dockWidth = 0, ltcError,
 }: Props) {
@@ -83,11 +85,12 @@ export function TransportBar({
   // Noben pas pod transportom: alarmi, MANUAL in opombe so v celici Health.
   const ltcLost = isLtc && !ltcActive
   const ltcCls = !isLtc ? 'int' : ltcActive ? (ltcOutside ? 'outside' : 'ok') : playing ? 'lost' : 'idle'
+  const offsetNote = isLtc ? ltcOffsetShort(ltcOffset, fps) : ''
   const ltcTitle = !isLtc ? 'Internal clock: the timeline runs on its own (✎ Edit timeline › Clock for LTC)'
     : ltcActive
       ? ltcOutside
         ? `Incoming ${ltcName} ${ltcRawTC} is outside this timeline (starts at ${show?.clock.offset || '00:00:00:00'}, ends at the next LTC timeline's start): it doesn't run`
-        : `Receiving ${ltcName} ${ltcRawTC}`
+        : `Receiving ${ltcName} ${ltcRawTC}${offsetNote ? ` (with the offset ${ltcOffset} from Rig settings)` : ''}`
       : `${ltcName}: no timecode arriving${playing ? '' : ' (nothing is expected while stopped)'}${ltcError ? `\n${ltcError}` : ''}`
   const showUnlink = playing || detached
   const healthW = dockWidth > 0 ? dockWidth : HEALTH_W
@@ -117,6 +120,7 @@ export function TransportBar({
                 : 'Follow TC off: LTC only drives the selected timeline (click to switch timelines by timecode)'}
             >FOLLOW TC</button>
           )}
+          {offsetNote && <span className="tr-ltc-offset mono" title={`Offset ${ltcOffset} is added to ${ltcName} (Rig settings)`}>{offsetNote}</span>}
         </div>
       </div>
 

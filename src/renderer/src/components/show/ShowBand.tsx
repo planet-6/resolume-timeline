@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFrame, useFrameEvery, useLtcTc } from '../../frameStore'
+import { ltcOffsetShort } from '../../../../shared/ltcFollow'
 import type { Show } from '../../../../shared/show'
 import type { BreakEntry, RundownEntry } from '../../../../shared/concert'
 import { songCount, songNumber } from '../../../../shared/concert'
@@ -303,6 +304,7 @@ interface HealthProps {
   playing: boolean
   detached: boolean
   ltcActive: boolean
+  ltcOffset?: string
   ltcOutside: boolean
   resolumeConnected: boolean
   followTc: boolean
@@ -345,11 +347,12 @@ export function ShowHealth(p: HealthProps) {
   const ltcName = clockLabel(src)
   const isLtc = ltcName !== 'INT'
   const start = clockShow?.clock.offset || '00:00:00:00'
+  const offsetNote = isLtc ? ltcOffsetShort(p.ltcOffset, p.fps) : ''
   const ltc = !isLtc ? { cls: 'plain', text: 'INT · internal clock' }
     : p.isBreak ? { cls: 'ring', text: `${ltcName} · waits for ${start}` }
     : !p.ltcActive ? { cls: 'bad', text: `${ltcName} · NO SIGNAL` }
     : p.ltcOutside ? { cls: 'warn', text: `${ltcName} · ${ltcRawTc} not here` }
-    : { cls: 'ok', text: `${ltcName} · OK` }
+    : { cls: 'ok', text: `${ltcName} · OK${offsetNote && ` · ${offsetNote}`}` }
 
   const tempo = clockShow ? tempoOf(clockShow) : null
   const recording = p.arenaRec.state !== 'idle'
@@ -361,7 +364,7 @@ export function ShowHealth(p: HealthProps) {
       {!p.detached && <span className="sd-h-sep" />}
       {noLtc
         ? <span className="sd-h-item bad shrink" title={`${noLtc.detail}`}><i className="bad" /><b>NO LTC</b><span className="sd-h-more">{ltcName}{ago(ltcSince)} · the timeline is not following timecode</span></span>
-        : <span className="sd-h-item" title={isLtc && p.ltcActive ? `Receiving ${ltcName} ${ltcRawTc}` : undefined}><i className={ltc.cls} />{ltc.text}</span>}
+        : <span className="sd-h-item" title={isLtc && p.ltcActive ? `Receiving ${ltcName} ${ltcRawTc}${offsetNote ? ` (with the offset ${p.ltcOffset} from Rig settings)` : ''}` : undefined}><i className={ltc.cls} />{ltc.text}</span>}
       {p.anyLtcTimeline && (
         <button className={`sd-h-follow${p.followTc ? ' on' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()}
           onClick={p.onToggleFollowTc} disabled={remote} aria-pressed={p.followTc}

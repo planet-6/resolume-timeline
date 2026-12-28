@@ -67,6 +67,57 @@ export function decodedLtcInput(rundown: RundownEntry[], activeSource: string | 
 /** Po koliko ms brez sličice je signal izgubljen: freewheel + 3 sličice, najmanj 400 ms. */
 export const ltcLostAfterMs = (freewheelFrames: number, fps: number) => Math.max(400, (freewheelFrames + 3) / fps * 1000)
 
+// ── Offset vhoda (Rig settings, kot offset SMPTE 1 / 2 v Areni) ─────────────────────────────
+// Prišteje se vsaki prejeti sličici, preden karkoli odloča: začetni TC timelineov ostane, kot je. "+" = timeline
+// teče naprej (timecode zamuja), "-" = nazaj. Zapis "+HH:MM:SS:FF" v sličicah timecoda (projekt 50 / 60 fps: 25 / 30).
+
+/** Sličic timecoda na sekundo za projekt s tem fps. */
+export const ltcBase = (fps: number) => Math.round(fps > 30 ? fps / 2 : fps)
+
+/** Vpisan offset v sličicah; null = neveljaven. Kratko: "5" = 5 sličic, "-1:00" = sekunda nazaj, prazno = 0. */
+export function parseLtcOffset(text: string | undefined, base: number): number | null {
+  if (typeof text !== 'string') return 0   // brez offseta (ali tuja datoteka): LTC mora teči
+  const m = /^([+-]?)\s*((?:\d{1,2}[:;]){0,3}\d{1,3})$/.exec(text.trim().replace(/\u2212/g, '-'))
+  if (!m) return text.trim() === '' ? 0 : null
+  const [ff, ss = 0, mm = 0, hh = 0] = m[2].split(/[:;]/).map(Number).reverse()
+  const f = ((hh * 60 + mm) * 60 + ss) * base + ff
+  if (f >= 86400 * base) return null
+  return m[1] === '-' && f ? -f : f
+}
+
+/** "+00:00:00:05"; 0 = "". */
+export function ltcOffsetText(frames: number, base: number): string {
+  if (!frames) return ''
+  const f = Math.abs(frames), s = Math.floor(f / base)
+  return (frames < 0 ? '-' : '+') + ltcTcText(Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60, f % base)
+}
+
+/** Kratko za celice: "+5f", "-9h", "+1s 12f". */
+export function ltcOffsetShort(offset: string | undefined, fps: number): string {
+  const base = ltcBase(fps), o = parseLtcOffset(offset, base)
+  if (!o) return ''
+  const f = Math.abs(o), s = Math.floor(f / base)
+  const parts = [[Math.floor(s / 3600), 'h'], [Math.floor(s / 60) % 60, 'm'], [s % 60, 's'], [f % base, 'f']] as const
+  return (o < 0 ? '-' : '+') + parts.filter(p => p[0]).map(p => `${p[0]}${p[1]}`).join(' ')
+}
+
+export interface LtcTime { hh: number; mm: number; ss: number; ff: number; neg?: boolean }
+
+/** Prejeti timecode z offsetom. Pred 00:00:00:00 je `neg` (še pred vsemi timelinei; ne prejšnji dan, ta bi
+ *  pripadel zadnji pesmi), čez polnoč teče naprej od 0. */
+export function shiftLtc(t: LtcTime, offset: string | undefined, fps: number): LtcTime {
+  const base = ltcBase(fps), o = parseLtcOffset(offset, base)
+  if (!o) return t
+  const day = 86400 * base
+  let f = ((t.hh * 60 + t.mm) * 60 + t.ss) * base + t.ff + o
+  const neg = f < 0
+  f = Math.abs(f) % day
+  const s = Math.floor(f / base)
+  return { hh: Math.floor(s / 3600), mm: Math.floor(s / 60) % 60, ss: s % 60, ff: f % base, ...(neg ? { neg } : {}) }
+}
+
+export const ltcText = (t: LtcTime) => (t.neg ? '-' : '') + ltcTcText(t.hh, t.mm, t.ss, t.ff)
+
 export const ltcTcText = (hh: number, mm: number, ss: number, ff: number) =>
   [hh, mm, ss, ff].map(n => String(n).padStart(2, '0')).join(':')
 
@@ -76,6 +127,7 @@ export interface LtcFrameContext {
   /** Timeline, ki teče (izbrani); njegov začetni TC velja za REC ARENA. */
   activeShow: Show | null
   input: LtcInput
+  offset?: string           // offset tega vhoda (nastavitve projekta)
   fps: number               // fps izbranega timelinea
   freewheelFrames: number
   followTc: boolean
@@ -85,7 +137,7 @@ export interface LtcFrameContext {
 }
 
 export interface LtcFrameDecision {
-  tc: string
+  tc: string                // z offsetom
   owner: string | null
   /** Ni TC izbranega timelinea: ta ne teče ("LTC · not here"). */
   outside: boolean
@@ -110,7 +162,8 @@ export class LtcFollower {
   reset() { this.outsideFor = null; this.followedTo = null; this.followedAt = 0 }
 
   frame(hh: number, mm: number, ss: number, ff: number, c: LtcFrameContext): LtcFrameDecision {
-    const tcSec = ltcSeconds(hh, mm, ss, ff, c.fps)
+    const t = shiftLtc({ hh, mm, ss, ff }, c.offset, c.fps)
+    const tcSec = ltcSeconds(t.hh, t.mm, t.ss, t.ff, c.fps) * (t.neg ? -1 : 1)
     const active = c.activeId
     const owner = ltcOwner(c.rundown, tcSec, c.input, active)
     // Arena snema, ko je REC ARENA pripravljen na timelineu z LTC: ukaz tik pred začetnim TC
@@ -135,11 +188,11 @@ export class LtcFollower {
     let frame: number | null = null, stop = false
     if (runs) {
       this.outsideFor = null
-      frame = ltcToFrames(hh, mm, ss, ff, c.fps)
+      frame = ltcToFrames(t.hh, t.mm, t.ss, t.ff, c.fps)
     } else if (this.outsideFor !== active) {
       this.outsideFor = active
       stop = true
     }
-    return { tc: ltcTcText(hh, mm, ss, ff), owner, outside: !runs, follow, frame, stop, recInMs, lostAfterMs: ltcLostAfterMs(c.freewheelFrames, c.fps) }
+    return { tc: ltcText(t), owner, outside: !runs, follow, frame, stop, recInMs, lostAfterMs: ltcLostAfterMs(c.freewheelFrames, c.fps) }
   }
 }

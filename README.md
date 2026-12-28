@@ -172,7 +172,7 @@ The engine runs on the Mac: when a tablet drops out, Arena keeps playing and the
 
 Rig settings hold what the whole show shares on this rig, and are saved in the showfile (`.rtshow`), so every project keeps its own:
 - Arena's address and ports;
-- the LTC inputs: an audio device and channel for SMPTE A and SMPTE B;
+- the LTC inputs: an audio device and channel (any input of the interface) for SMPTE A and SMPTE B, each with a timecode **offset**;
 - the audio track's output and channels;
 - *Follow TC*;
 - whether Arena goes back to the previous deck after a cue from another deck.
@@ -188,6 +188,8 @@ input channel of an audio interface.
 - **GO while the timecode already runs:** the timeline joins at once, at the right place.
 - **Follow TC on:** incoming timecode selects its timeline by itself, with no GO. If 05's timecode arrives while 04 is selected, 05 is selected and plays.
 - **Follow TC off:** a timeline whose timecode isn't coming in stays stopped. The transport shows *not here*, and SHOW mode raises the alarm *TIMELINE NOT RUNNING*.
+- **Offset (Rig settings):** added to all timecode on an input, like the SMPTE offset in Arena: `+5` runs the timelines five frames ahead when timecode comes late, `-09:00:00:00` brings a source that starts at 10:00 to 01:00. Start TCs stay as they are; the offset shows next to the LTC state.
+- **An unplugged interface:** the timeline stops and Health says so; LTC goes on by itself when it is back.
 - **Dropouts:** short ones are bridged (freewheel). When the signal stops, the timeline stops where it was.
 
 ## Build

@@ -590,3 +590,7 @@ button.ap-group-head { width: 100%; border: none; cursor: pointer; color: var(--
 .ap-a { color: var(--select); font-size: var(--fs-ui); font-weight: 700; }
 .ap-spark { background: #121110; }
 .ap-row.off .ap-name { text-decoration: none; }
+
+/* Rig settings: offset vhoda SMPTE */
+.modal-offset { width: 118px; font-family: var(--font-tc); text-align: center; }
+.modal-step { min-width: 28px; padding: 0 8px; }
