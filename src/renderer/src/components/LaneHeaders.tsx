@@ -1,7 +1,7 @@
 import { isMergedFollower, mergedCount, laneIndexAt, laneLeaders } from '../laneMerge'
 import { laneRows } from '../laneOrder'
 import { followsClips } from '../../../shared/clipLanes'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Track, LayerTrack, GroupTrack, Show, AutomationSubTrack, Keyframe, LaneKind, ClipCue, ParamRef } from '../../../shared/show'
 import type { ResolumeComposition, ResolumeLayer } from '../../../shared/resolume'
 import { layerTransitionParam } from '../../../shared/resolume'
@@ -148,7 +148,10 @@ function laneValueAt({ keyframes, fps, kind, range, suffix, hold, merged, parts 
   }
 }
 function useLaneValue(args: LaneValueArgs) {
-  return laneValueAt(args, useFrame())
+  // Nova upodobitev samo, ko se spremeni to, kar piše (večina stez večino časa miruje), ne vsako sličico
+  const now = () => laneValueAt(args, frameStore.get())
+  useSyncExternalStore(frameStore.subscribeView, () => { const v = now(); return `${v.text}|${v.releasedOutside}|${v.noClip}` })
+  return now()
 }
 /** Argumenti vrednosti steze v vrstici layerja / skupine (glava steze in izbira načina A). */
 function laneValueArgs(lt: LayerTrack, auto: AutomationSubTrack, isGroup: boolean, status: LaneStatus | undefined, fps: number): LaneValueArgs {
