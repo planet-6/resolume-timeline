@@ -3,7 +3,7 @@
 // are re-added, paths don't. Old lanes (OSC address / runtime id only) are migrated.
 import type { Show, LayerTrack, GroupTrack, AutomationSubTrack } from '../../shared/show'
 import { rv, type ResolumeComposition } from '../../shared/resolume'
-import { listParams, resolveRef, findById, oscAddress, type ParamInfo, type LaneTarget } from '../../shared/paramTree'
+import { listParams, findRef, oscAddress, type ParamInfo, type LaneTarget } from '../../shared/paramTree'
 import { isOrphanClipLane } from '../../shared/clipLanes'
 import type { LaneStatusMap } from './laneStatus'
 
@@ -47,6 +47,19 @@ export function rememberClip(json: any) { if (json?.id != null) clipCache.set(js
 /** Last seen JSON of a clip by Resolume id (also clips of decks Resolume isn't showing). */
 export function knownClip(id: number): any { return clipCache.get(id) ?? null }
 
+// Seznam parametrov na layer / clip JSON: resolveShow teče ob vsakem urejanju in ga je prej gradil za
+// vsako stezo posebej. JSON kompozicije se v oknu ne spreminja na mestu (vsaka poizvedba da nove
+// objekte), zato velja, dokler živi njegov objekt. Samo tukaj: engine svoj JSON popravlja.
+const paramLists = new WeakMap<object, Map<string, ParamInfo[]>>()
+function paramsOf(root: any, scope: 'layer' | 'group' | 'clip', clipId?: number): ParamInfo[] {
+  let lists = paramLists.get(root)
+  if (!lists) paramLists.set(root, lists = new Map())
+  const key = `${scope}|${clipId ?? ''}`
+  let list = lists.get(key)
+  if (!list) lists.set(key, list = listParams(root, scope, clipId))
+  return list
+}
+
 const sameList = (a?: string[], b?: string[]) =>
   (a ?? []).length === (b ?? []).length && (a ?? []).every((x, i) => x === b?.[i])
 
@@ -60,10 +73,10 @@ export function laneFieldsFor(info: ParamInfo, layerIndex: number, clipSlot?: nu
 
 function legacyMatch(auto: AutomationSubTrack, layer: any, layerIndex: number): { info: ParamInfo; slot?: number } | null {
   if (auto.paramId !== undefined) {
-    const byLayer = findById(layer, auto.paramId, 'layer')
+    const byLayer = paramsOf(layer, 'layer').find(p => p.id === auto.paramId)
     if (byLayer) return { info: byLayer }
     for (const [i, clip] of (layer.clips ?? []).entries()) {
-      const byClip = findById(clip, auto.paramId, 'clip', clip.id)
+      const byClip = clip && paramsOf(clip, 'clip', clip.id).find(p => p.id === auto.paramId)
       if (byClip) return { info: byClip, slot: i + 1 }
     }
   }
@@ -73,10 +86,10 @@ function legacyMatch(auto: AutomationSubTrack, layer: any, layerIndex: number): 
   if (clipMatch) {
     const slot = Number(clipMatch[1])
     const clip = layer.clips?.[slot - 1]
-    const info = clip && listParams(clip, 'clip', clip.id).find(p => oscAddress(p.ref, layerIndex, slot) === target)
+    const info = clip && paramsOf(clip, 'clip', clip.id).find(p => oscAddress(p.ref, layerIndex, slot) === target)
     return info ? { info, slot } : null
   }
-  const info = listParams(layer, 'layer').find(p => oscAddress(p.ref, layerIndex) === target)
+  const info = paramsOf(layer, 'layer').find(p => oscAddress(p.ref, layerIndex) === target)
   return info ? { info } : null
 }
 
@@ -128,7 +141,7 @@ export function resolveShow(show: Show, comp: ResolumeComposition | null): Resol
             return
           }
         }
-        info = root ? resolveRef(root, auto.ref) : null
+        info = root ? findRef(paramsOf(root, auto.ref.scope, auto.ref.clipId), auto.ref) : null
         if (!info) {
           status[auto.id] = {
             state: 'broken',
