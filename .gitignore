@@ -10,3 +10,7 @@ dist/
 *.md
 !README.md
 build/native/
+
+# Local reports, backups of sessions and compositions, design audit: never in the public repo
+reports/
+.impeccable/
