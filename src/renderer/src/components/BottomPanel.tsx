@@ -203,7 +203,7 @@ function ParamPanel({
     }
     // Veriga, ne interval: na počasnem Wi-Fi prekrivajoči se klici zasedejo 6 povezav in GO čaka;
     // skrito okno ne sprašuje Arene
-    const next = () => { if (!stopped) timer = setTimeout(() => { (document.hidden ? Promise.resolve() : poll()).catch(() => {}).finally(next) }, 400) }
+    const next = () => { if (!stopped) timer = setTimeout(() => { (document.hidden || !frameStore.visible ? Promise.resolve() : poll()).catch(() => {}).finally(next) }, 400) }
     poll().catch(() => {}).finally(next)
     return () => { stopped = true; clearTimeout(timer) }
   }, [srcKey])   // eslint-disable-line react-hooks/exhaustive-deps
