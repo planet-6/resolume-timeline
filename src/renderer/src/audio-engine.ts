@@ -181,6 +181,7 @@ export class AudioEngine {
       this.ctx = new AudioContext()
       this.gainNode = this.ctx.createGain()
       this._rewireOutput()
+      this._suspendIfMuted()
     }
     return this.ctx
   }
@@ -384,8 +385,18 @@ export class AudioEngine {
 
   /** No output (a tablet UI: the app on the computer plays the audio track). */
   silent = false
-  /** Utišano: "No output" v nastavitvah projekta ali SHOW način brez zvoka. Naloženo ostane (valovna oblika). */
-  muted = false
+  /** Utišano: "No output" v nastavitvah projekta ali SHOW način brez zvoka. Naloženo ostane (valovna oblika).
+   *  AudioContext takrat miruje: sicer cel show računa tišino (1,8 % jedra). Nazaj je v nekaj ms. */
+  get muted() { return this._muted }
+  set muted(v: boolean) {
+    if (v === this._muted) return
+    this._muted = v
+    this._suspendIfMuted()
+    // Vedno, ne glede na ctx.state: suspend() od prej je lahko še na poti in stanje še "running"
+    if (!v) this.ctx?.resume().catch(() => {})
+  }
+  private _muted = false
+  private _suspendIfMuted() { if (this._muted) this.ctx?.suspend().catch(() => {}) }
 
   // Kje je predvajanje začelo: frame na timelineu in čas AudioContexta ob tem trenutku
   private _playFrame = 0
