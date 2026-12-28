@@ -52,6 +52,7 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
     ro.observe(canvas)
     const tick = () => {
       raf = requestAnimationFrame(tick)
+      if (!frameStore.visible) return
       const v = view.current
       // Between engine frames the radar glides (smooth): it moves at the display's rate
       const f = v.fixedFrame ?? frameStore.smooth()

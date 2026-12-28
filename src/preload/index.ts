@@ -141,6 +141,8 @@ const api = {
   sendLtcTc: (tc: string, input: 'a' | 'b') => ipcRenderer.send('ltc:tc', tc, input),
   onLtcTc: on<{ tc: string; input: 'a' | 'b' }>('ltc:tc'),
 
+  // Glavno okno je na zaslonu (false: skrito, pomanjšano ali prekrito)
+  onWindowVisible: on<boolean>('window:visible'),
   onTick: (cb: (state: EngineState) => void) => {
     const h = (_: unknown, s: EngineState) => cb(s)
     ipcRenderer.on('engine:tick', h)

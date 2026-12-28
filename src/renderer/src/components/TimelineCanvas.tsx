@@ -1724,13 +1724,13 @@ function TimelineCanvasImpl({
   useEffect(() => { drawOverlay() }, [drawOverlay])
   // The playhead repaints the overlay directly: as a React render it re-ran this whole
   // component 25-60 times a second
-  useEffect(() => frameStore.subscribe(() => drawOverlayRef.current()), [])
+  useEffect(() => frameStore.subscribeView(() => drawOverlayRef.current()), [])
   // The insert marker blinks like a text cursor
   const blinkRef = useRef(true)
   useEffect(() => {
     blinkRef.current = true
     if (!insertMk || timeSel) return
-    const id = setInterval(() => { blinkRef.current = !blinkRef.current; drawOverlayRef.current() }, 530)
+    const id = setInterval(() => { if (!frameStore.visible) return; blinkRef.current = !blinkRef.current; drawOverlayRef.current() }, 530)
     return () => clearInterval(id)
   }, [insertMk, timeSel])
 

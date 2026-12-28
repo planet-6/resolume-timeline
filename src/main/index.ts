@@ -342,6 +342,12 @@ function createWindow() {
   // Samo na Macu: drugje skrito okno nima gumba v opravilni vrstici in appa ne bi bilo več mogoče zapreti
   win.on('leave-full-screen', () => { if (hideAfterFs) { hideAfterFs = false; win?.hide() } })
   win.on('show', () => { hideAfterFs = false })
+  // Skrito, pomanjšano ali v celoti prekrito okno (Arena čez cel zaslon; macOS takrat prav tako sproži
+  // 'hide'): stran ne riše, vse drugo teče naprej. backgroundThrottling: false pusti
+  // document.hidden na false, zato strani to pove glavni proces
+  const seen = (visible: boolean) => () => { if (win && !win.isDestroyed()) win.webContents.send('window:visible', visible) }
+  win.on('hide', seen(false)); win.on('minimize', seen(false))
+  win.on('show', seen(true)); win.on('restore', seen(true)); win.on('focus', seen(true))
   win.on('close', e => {
     if (appQuitting || !win || process.platform !== 'darwin') return
     e.preventDefault()
