@@ -6,9 +6,9 @@
 // Drawing is split in two: the show content goes to an offscreen bitmap that is rebuilt only
 // when the show, width or overall range change; every tick just blits it and draws the lens
 // and the playhead on top, so 3 h shows with hundreds of cues stay cheap.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { TOUCH } from '../touch'
-import { useFrame } from '../frameStore'
+import { frameStore } from '../frameStore'
 import type { Track, LayerTrack, GroupTrack, Marker } from '../../../shared/show'
 import { T, TAG_COLORS } from '../theme'
 import { deckOfCue, type DeckInfo } from '../decks'
@@ -145,7 +145,6 @@ export function OverviewBar({
   tracks, markers, fps, decks, endFrame, playing, readOnly,
   scrollFrame, pxPerFrame, onScrollFrame, onPxPerFrame, onFit, onSeek,
 }: Props) {
-  const frame = useFrame()
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [size, setSize] = useState({ w: 0, dpr: window.devicePixelRatio || 1 })
@@ -164,6 +163,9 @@ export function OverviewBar({
   // Whole range: content (+2% air), at least a minute, and wide enough to hold the view.
   // Frozen while dragging so the lens doesn't slide under the pointer.
   const total = frozenTotal ?? Math.max(Math.ceil(contentEnd * 1.02), fps * 60, Math.ceil(scrollFrame + visF), 1)
+
+  // Playhead v pikslih pasu: pri celi pesmi se premakne nekajkrat na sekundo, sličica pa 25-60-krat
+  const playheadPx = useSyncExternalStore(frameStore.subscribeView, () => Math.round(frameStore.get() / total * w))
 
   const staticBmp = useMemo(
     () => (w > 0 ? drawStatic(model, w, dpr, total, fps) : null),
@@ -228,13 +230,13 @@ export function OverviewBar({
     }
 
     // Playhead (same mint and cap as the main view)
-    const px = Math.round(frame / total * w)
+    const px = playheadPx
     if (px >= -4 && px <= w + 4) {
       ctx.fillStyle = T.live
       ctx.fillRect(px - 1, 0, 2, BAR_H)
       ctx.beginPath(); ctx.moveTo(px - 4, 0); ctx.lineTo(px + 4, 0); ctx.lineTo(px, 5); ctx.closePath(); ctx.fill()
     }
-  }, [staticBmp, w, dpr, total, scrollFrame, visF, frame, lensOf])
+  }, [staticBmp, w, dpr, total, scrollFrame, visF, playheadPx, lensOf])
 
   // ── Interaction ─────────────────────────────────────────────────────────
   const live = useRef({ scrollFrame, pxPerFrame, total, w, visF })
