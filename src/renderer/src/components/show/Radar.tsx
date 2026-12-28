@@ -12,6 +12,9 @@ import { MissingCues } from '../../missing'
 // re-renders React; it repaints only when the frame, the size or the data change.
 
 const BEHIND = 0.06   // of the window: a little of what just happened, left of the playhead
+// Najmanjši premik slike (v pikslih zaslona), zaradi katerega se med predvajanjem riše znova: manjšega
+// oko ne vidi, na 120 Hz zaslonu pa bi se zaradi njega vse risalo do 120-krat na sekundo
+const MIN_STEP_PX = 0.5
 
 interface Props {
   model: ShowModel
@@ -42,7 +45,7 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
 
   useEffect(() => {
     const canvas = canvasRef.current!
-    let raf = 0, lastF = NaN, w = 0, h = 0
+    let raf = 0, lastF = NaN, seenF = NaN, w = 0, h = 0
     const ro = new ResizeObserver(() => {
       const dpr = window.devicePixelRatio || 1
       w = canvas.clientWidth; h = canvas.clientHeight
@@ -56,7 +59,10 @@ export function Radar({ model, tempo, fps, bars, secs, labels, fixedFrame, title
       const v = view.current
       // Between engine frames the radar glides (smooth): it moves at the display's rate
       const f = v.fixedFrame ?? frameStore.smooth()
-      if (!v.dirty && f === lastF) return
+      // Playhead miruje (f enak kot v prejšnjem koraku): zadnji delček premika se še nariše
+      const still = f === seenF
+      seenF = f
+      if (!v.dirty && (f === lastF || (!still && Math.abs(f - lastF) / v.span * canvas.width < MIN_STEP_PX))) return
       // Najmanjša višina vrstice iz CSS (@property: izračunani px), ob vsaki spremembi pogleda
       if (v.dirty) v.rowMin = parseFloat(getComputedStyle(canvas).getPropertyValue('--sv-row-min')) || 0
       v.dirty = false; lastF = f
