@@ -1844,11 +1844,12 @@ export default function App() {
   // starts the moment Arena has created the file (~40 ms): so the recording's first frame is
   // the timeline start. With LTC the command is sent just before the start TC instead.
   // Recording stops at the timeline end or on Stop, then the arm is released (one take).
-  type ArenaRec = { armed: boolean; state: 'idle' | 'starting' | 'recording'; file: string | null; error: string | null }
+  type ArenaRec = { armed: boolean; state: 'idle' | 'starting' | 'recording'; file: string | null; error: string | null; waiting?: boolean }
   const [arenaRec, setArenaRecState] = useState<ArenaRec>({ armed: false, state: 'idle', file: null, error: null })
   const arenaRecRef = useRef(arenaRec)
   const setArenaRec = useCallback((patch: Partial<ArenaRec>) => {
-    arenaRecRef.current = { ...arenaRecRef.current, ...patch }
+    // Vsaka sprememba stanja (začetek, konec) pobriše "čaka na clip" prejšnjega posnetka
+    arenaRecRef.current = { ...arenaRecRef.current, ...(patch.state ? { waiting: false } : {}), ...patch }
     setArenaRecState(arenaRecRef.current)
   }, [])
   const recSeenPlayingRef = useRef(false)
@@ -1878,6 +1879,17 @@ export default function App() {
     else if (m.phase === 'cancelled') { if (arenaRecRef.current.state === 'starting') setArenaRec({ state: 'idle' }) }   // brez recordStop: snemanje se ni začelo
     else if (arenaRecRef.current.state === 'starting') arenaRecStarted(m)
   }), [setArenaRec, arenaRecStarted])
+
+  // Arenina plošča Recording ima svoje trajanje in začetek, ki prevladata nad REC ARENA: brez tega je
+  // gumb kazal REC do konca pesmi, posnetek pa je bil dolg 2 s. Timeline teče naprej.
+  useEffect(() => REMOTE ? undefined : api.onRecWatch?.((m: { state: 'ended' | 'waiting' | 'lost'; seconds?: number; on?: boolean }) => {
+    const recording = arenaRecRef.current.state === 'recording'
+    if (m.state === 'waiting') { if (recording) setArenaRec({ waiting: !!m.on }) }
+    else if (m.state === 'ended') {
+      if (recording) setArenaRec({ state: 'idle', armed: false, error: `Arena ended the recording by itself after ${m.seconds} s. For the whole timeline set the duration to no fixed duration in Arena's Recording panel.` })
+    } else if (arenaRecRef.current.state === 'idle')
+      setArenaRec({ error: 'Arena saved no recording: it was waiting for the next clip. Set Arm to Immediate in Arena\'s Recording panel.' })
+  }), [setArenaRec])
 
   const startAlignedRecording = useCallback(async () => {
     api.stop(); audioEngineRef.current.stop()

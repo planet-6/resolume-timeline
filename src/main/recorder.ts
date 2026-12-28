@@ -11,8 +11,34 @@ import type { OscClient } from './osc-client'
 const PREFS = path.join(os.homedir(), 'Documents', 'Resolume Arena', 'Preferences', 'config.xml')
 const DEFAULT_DIR = path.join(os.homedir(), 'Documents', 'Resolume Arena', 'Recorded')
 const START_TIMEOUT_MS = 1500
+const WATCH_MS = 500
+// Toliko časa po začetku brez ene same zapisane slike: Arena najbrž čaka na naslednji clip. Piše v
+// blokih po 256 KB, prvi pri povsem črni sliki 512x768 pride po 1,4 s
+const NO_FRAMES_MS = 5000
+const HEADER_BYTES = 64   // prazna datoteka (ftyp + glava mdat) ima 36 B
 
 export interface RecordStart { ok: boolean; latencyMs: number; file: string | null; dir: string }
+
+/** Kaj Arena med posnetkom naredi sama (njena plošča Recording ima svoje trajanje in začetek):
+ *  ended = posnetek je zaključila pred našim Stop; waiting = datoteka je, slik še ni (Arm: Next Clip);
+ *  lost = po Stop datoteke ni več (brez slik jo Arena izbriše). */
+export type RecordWatch = { state: 'ended'; seconds: number } | { state: 'waiting'; on: boolean } | { state: 'lost' }
+
+/** Ali je .mov zaključen: Arena kazalo (moov) zapiše šele ob koncu, med snemanjem je mdat brez dolžine. */
+export async function movFinished(file: string): Promise<boolean> {
+  const fh = await fs.promises.open(file, 'r')
+  try {
+    const { size } = await fh.stat(), b = Buffer.alloc(16)
+    for (let at = 0, n = 0; at + 8 <= size && n < 16; n++) {
+      const { bytesRead } = await fh.read(b, 0, 16, at)
+      if (b.toString('latin1', 4, 8) === 'moov') return true
+      const len = b.readUInt32BE(0) === 1 && bytesRead === 16 ? Number(b.readBigUInt64BE(8)) : b.readUInt32BE(0)
+      if (len < 8) return false   // mdat z dolžino 0: še snema
+      at += len
+    }
+    return false
+  } finally { await fh.close() }
+}
 
 /** Arena's recordings folder (Preferences › Recording); its default when the stored one is gone. */
 export function recordingsDir(): string {
@@ -26,7 +52,10 @@ export function recordingsDir(): string {
 
 export class ArenaRecorder {
   private recording = false
-  constructor(private osc: OscClient) {}
+  private watchTimer: NodeJS.Timeout | null = null
+  private file: string | null = null
+  private take = 0          // posnetek, ki mu preverjanje pripada: pozen odgovor starega ne velja
+  constructor(private osc: OscClient, private onWatch: (w: RecordWatch) => void = () => {}) {}
 
   get isRecording() { return this.recording }
 
@@ -34,6 +63,8 @@ export class ArenaRecorder {
   start(): Promise<RecordStart> {
     const dir = recordingsDir()
     const t0 = Date.now()
+    this.unwatch()
+    const take = ++this.take
     return new Promise(resolve => {
       let watcher: fs.FSWatcher | null = null
       let done = false
@@ -42,13 +73,15 @@ export class ArenaRecorder {
         done = true
         clearTimeout(timer)
         watcher?.close()
+        if (ok && file && this.recording && take === this.take) this.watch(file, t0, take)
         resolve({ ok, latencyMs: Date.now() - t0, file, dir })
       }
       const before = new Set(safeList(dir))
       try {
         watcher = fs.watch(dir, (_ev, f) => {
           const name = f?.toString()
-          if (name && !name.startsWith('.') && !before.has(name)) finish(true, path.join(dir, name))
+          // Datoteka mora res biti tam: dogodek lahko zamuja za pravkar izbrisanim posnetkom ali velja za mapo
+          if (name && !name.startsWith('.') && !before.has(name) && isFile(path.join(dir, name))) finish(true, path.join(dir, name))
         })
       } catch { /* folder missing: fall back to the timeout */ }
       const timer = setTimeout(() => finish(false, null), START_TIMEOUT_MS)
@@ -64,7 +97,48 @@ export class ArenaRecorder {
     console.info('[recorder] stop', this.recording ? '' : '(was not marked recording)')
     this.recording = false
     this.osc.send('/composition/recorder/record', 0)
+    // Arena datoteko brez slik ob koncu izbriše: posnetka ni, čeprav je bilo videti, da snema
+    const file = this.file, take = this.take
+    this.unwatch()
+    if (file) setTimeout(() => { if (take === this.take && !fs.existsSync(file)) this.onWatch({ state: 'lost' }) }, 1500)
   }
+
+  /** Aplikacija se zapira. */
+  dispose() { this.take++; this.unwatch() }
+
+  private unwatch() {
+    if (this.watchTimer) clearTimeout(this.watchTimer)
+    this.watchTimer = null; this.file = null
+  }
+
+  // Asinhrono, ker teče na procesu enginea; veriga, ne interval (počasen disk ne nabira branj)
+  private watch(file: string, t0: number, take: number) {
+    this.file = file
+    let waiting = false
+    const current = () => take === this.take && this.file === file
+    const next = () => { this.watchTimer = setTimeout(() => { void check() }, WATCH_MS) }
+    const check = async () => {
+      try {
+        const st = await fs.promises.stat(file), ended = await movFinished(file)
+        if (!current()) return
+        if (ended) {
+          console.warn('[recorder] Arena ended the recording by itself')
+          this.recording = false
+          this.unwatch()
+          this.onWatch({ state: 'ended', seconds: Math.max(0, Math.round((st.mtimeMs - t0) / 1000)) })
+          return
+        }
+        const w = st.size <= HEADER_BYTES && Date.now() - t0 >= NO_FRAMES_MS
+        if (w !== waiting) { waiting = w; this.onWatch({ state: 'waiting', on: w }) }
+      } catch { /* datoteke ta hip ni mogoče brati: znova čez WATCH_MS */ }
+      if (current()) next()
+    }
+    next()
+  }
+}
+
+function isFile(p: string): boolean {
+  try { return fs.statSync(p).isFile() } catch { return false }
 }
 
 function safeList(dir: string): string[] {

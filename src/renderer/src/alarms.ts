@@ -4,7 +4,7 @@
 // what the timeline expects in Arena and Arena doesn't have (lanes, clips, layers) are shown
 // always, so the programmer sees them the night before.
 
-export type ArenaRecState = { armed: boolean; state: 'idle' | 'starting' | 'recording'; file?: string | null; error: string | null }
+export type ArenaRecState = { armed: boolean; state: 'idle' | 'starting' | 'recording'; file?: string | null; error: string | null; waiting?: boolean }
 
 /** The clock as the app window sees it (it decodes LTC); tablets get it published. */
 export interface ClockStatus {
@@ -27,7 +27,7 @@ export interface HealthInput extends ClockStatus {
   arenaRec: ArenaRecState
 }
 
-export type AlarmId = 'unlinked' | 'recording' | 'rec-armed' | 'rec-error' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
+export type AlarmId = 'unlinked' | 'recording' | 'rec-armed' | 'rec-error' | 'rec-waiting' | 'offline' | 'no-ltc' | 'ltc-not-here' | 'manual' | 'broken'
   | 'missing-clips' | 'missing-tracks' | 'changed-clips' | 'moved-clips' | 'other-composition'
 
 export interface Alarm {
@@ -43,6 +43,7 @@ export function alarmsOf(h: HealthInput): Alarm[] {
   if (h.detached) out.push({ id: 'unlinked', level: 'danger', title: 'UNLINKED', detail: 'the timeline let go of Arena: its clips play on, nothing is sent and timecode is ignored · GO selects the next timeline as usual' })
   const r = h.arenaRec
   if (r.state === 'recording') out.push({ id: 'recording', level: 'rec', title: 'RECORDING IN ARENA', detail: r.file ? r.file.split('/').pop()! : '' })
+  if (r.state === 'recording' && r.waiting) out.push({ id: 'rec-waiting', level: 'warn', title: 'ARENA IS NOT RECORDING YET', detail: 'no picture in the file so far: Arena is probably waiting for the next clip. For the whole timeline set Arm to Immediate in Arena\'s Recording panel' })
   if (r.state === 'idle' && r.armed && !r.error) out.push({ id: 'rec-armed', level: 'rec', title: 'ARENA REC ARMED', detail: 'the next Play records from the timeline start until its end' })
   if (r.error) out.push({ id: 'rec-error', level: 'danger', title: 'ARENA REC', detail: r.error })
   const noLtc = h.ltcSelected && !h.ltcActive

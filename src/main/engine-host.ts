@@ -80,7 +80,7 @@ const RELINK_GUARD_MS = 1000   // RELINK is ignored this long after UNLINK
 export class EngineHost {
   readonly transport = new Transport(25)
   readonly osc = new OscClient('127.0.0.1', 7000)
-  readonly recorder = new ArenaRecorder(this.osc)
+  readonly recorder = new ArenaRecorder(this.osc, w => this.emit('rec:watch', w))
   readonly rest = new ResolumeRest('127.0.0.1', 8080)
   readonly scheduler = new Scheduler(this.transport, this.osc, this.rest)
   currentShow: Show | null = null
@@ -680,6 +680,7 @@ export class EngineHost {
   dispose() {
     this.nativeLtc.stop()
     if (this.recTimer) clearTimeout(this.recTimer)
+    this.recorder.dispose()
     clearInterval(this.pingTimer)
     clearInterval(this.ltcWatch)
     this.disposed = true

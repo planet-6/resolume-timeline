@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { Show, CueEvent, ClipCue, EngineState } from '../shared/show'
 import type { ResolumeComposition } from '../shared/resolume'
+import type { RecordWatch } from '../main/recorder'
 
 interface RemoteInfo { enabled: boolean; running: boolean; port: number; urls: string[]; error: string | null; network: boolean; usbAutoOpen: boolean; usbUrl: string; usb: unknown }
 
@@ -20,6 +21,8 @@ const api = {
   recordStart: (): Promise<{ ok: boolean; latencyMs: number; file: string | null; dir: string }> => ipcRenderer.invoke('record:start'),
   recordStop: () => ipcRenderer.invoke('record:stop'),
   arenaRecPublish: (state: unknown) => ipcRenderer.invoke('record:publish', state),
+  // Arena je posnetek zaključila sama, čaka na clip ali ga ni shranila (main/recorder.ts)
+  onRecWatch: on<RecordWatch>('rec:watch'),
   clockPublish: (status: unknown) => ipcRenderer.invoke('clock:publish', status),
   clockGet: () => ipcRenderer.invoke('clock:get'),
   onClock: on<unknown>('clock:status'),

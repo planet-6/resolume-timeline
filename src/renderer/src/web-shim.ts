@@ -144,6 +144,7 @@ if (!w.timeline) {
     arenaRecPublish: (state: unknown) => rpc('arenaRecPublish', state),
     arenaRecGet: () => rpc('arenaRecGet'),
     onArenaRec: on('arena:rec'),
+    onRecWatch: on('rec:watch'),
     clockPublish: (status: unknown) => rpc('clockPublish', status),
     clockGet: () => rpc('clockGet'),
     onClock: on('clock:status'),
