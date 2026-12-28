@@ -169,9 +169,10 @@ export class AudioEngine {
 
   onWaveformReady?: (info: WaveformInfo) => void
 
-  // Dekodirani zvoki po poti (F2): trenutni in NEXT, da GO ne dekodira znova (zadnji uporabljeni
-  // ostanejo; 4 min stereo je ~90 MB)
+  // Dekodirani zvoki po poti (F2): trenutni in NEXT, da GO ne dekodira znova. Ta dva ostaneta vedno;
+  // prejšnji (za vrnitev nazaj) samo, dokler so vsi skupaj pod CACHE_BYTES (4 min stereo je ~90 MB)
   private static readonly CACHE_MAX = 3
+  private static readonly CACHE_BYTES = 256 * 1024 * 1024
   private cache = new Map<string, { buffer: AudioBuffer; waveform: Float32Array | null }>()
   private prefetching = new Set<string>()
 
@@ -201,7 +202,20 @@ export class AudioEngine {
   private remember(key: string, buffer: AudioBuffer) {
     this.cache.delete(key)
     this.cache.set(key, { buffer, waveform: null })
-    while (this.cache.size > AudioEngine.CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string)
+    this.trimCache(key)
+  }
+
+  /** Odstrani najstarejše zvoke nad mejo; trenutnega (this.buffer) in `added` nikoli, vsaj dva ostaneta. */
+  private trimCache(added: string) {
+    const bytes = (b: AudioBuffer) => b.length * b.numberOfChannels * 4
+    let total = 0
+    for (const c of this.cache.values()) total += bytes(c.buffer)
+    for (const [k, c] of [...this.cache]) {
+      if (this.cache.size <= 2 || (this.cache.size <= AudioEngine.CACHE_MAX && total <= AudioEngine.CACHE_BYTES)) return
+      if (k === added || c.buffer === this.buffer) continue
+      this.cache.delete(k)
+      total -= bytes(c.buffer)
+    }
   }
 
   // Vsako nalaganje (load, useCached, unload) dobi svojo številko: dekodiranje, ki se konča za
