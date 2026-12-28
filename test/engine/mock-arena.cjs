@@ -34,6 +34,7 @@ async function freePort() {
   for (let i = 0; i < 50; i++) {
     const port = await new Promise((ok, no) => { const s = net.createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)) }) })
     if (port === 7000 || port === 8080 || port === 7999) continue
+    if (port > 65533) continue   // rabimo se port + 1 (OSC) in port + 2 (feedback)
     const udpFree = await new Promise(ok => { const u = dgram.createSocket('udp4'); u.once('error', () => ok(false)); u.bind(port + 1, '127.0.0.1', () => u.close(() => ok(true))) })
     const tcp2 = await new Promise(ok => { const s = net.createServer(); s.once('error', () => ok(false)); s.listen(port + 1, '127.0.0.1', () => s.close(() => ok(true))) })
     if (udpFree && tcp2) return port
