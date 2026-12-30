@@ -283,28 +283,20 @@ for (const sr of [44100, 48000]) {
     cases.push({ name: `basic`, fps, sr, ...one(fps, '01:23:45:00') })
   }
 }
-for (const [fps, sr] of [['25', 48000], ['29.97df', 44100], ['24', 44100]]) {
+// Vsak pogoj pri veliko in pri najmanj vzorcih na bit (24 in 18,4). Druge kombinacije fps in sr so
+// v 'basic': mutacije dekoderja (30. 12. 2026) so padle na istih primerih, zato se tu ne ponavljajo
+for (const [fps, sr] of [['25', 48000], ['29.97df', 44100]]) {
   cases.push({ name: 'amp 0.05 (-26 dBFS)', fps, sr, amp: 0.05, ...one(fps, '02:00:00:00') })
-  cases.push({ name: 'inverted polarity', fps, sr, invert: true, ...one(fps, '02:00:00:00') })
-  cases.push({ name: 'DC +0.1', fps, sr, dc: 0.1, ...one(fps, '02:00:00:00') })
   cases.push({ name: 'DC +0.1, amp 0.05', fps, sr, dc: 0.1, amp: 0.05, ...one(fps, '02:00:00:00') })
-  cases.push({ name: 'noise -30 dB', fps, sr, noiseDb: -30, ...one(fps, '02:00:00:00') })
   cases.push({ name: 'noise -30 dB, amp 0.05', fps, sr, noiseDb: -30, amp: 0.05, ...one(fps, '02:00:00:00') })
-  cases.push({ name: 'speed +0.1 %', fps, sr, speed: 1.001, ...one(fps, '03:00:00:00') })
-  cases.push({ name: 'speed -0.1 %', fps, sr, speed: 0.999, ...one(fps, '03:00:00:00') })
-  cases.push({ name: 'start mid-frame', fps, sr, ...one(fps, '04:10:20:05', { startFrac: 37.3 / 80 }) })
 }
-for (const fps of ['24', '25', '29.97df', '30']) {
-  cases.push({ name: 'hour boundary', fps, sr: 48000, ...one(fps, '00:59:55:00') })
-}
+cases.push({ name: 'inverted polarity', fps: '25', sr: 48000, invert: true, ...one('25', '02:00:00:00') })
+cases.push({ name: 'start mid-frame', fps: '25', sr: 48000, ...one('25', '04:10:20:05', { startFrac: 37.3 / 80 }) })
+cases.push({ name: 'hour boundary', fps: '25', sr: 48000, ...one('25', '00:59:55:00') })
 cases.push({ name: 'midnight wrap', fps: '25', sr: 48000, ...one('25', '23:59:55:00') })
 cases.push({ name: 'DF minute skip (;00,;01)', fps: '29.97df', sr: 48000, ...one('29.97df', '00:00:55:00') })
-cases.push({ name: 'DF 10th minute (no skip)', fps: '29.97df', sr: 44100, ...one('29.97df', '00:09:55:00') })
-for (const [fps, sr] of [['25', 48000], ['29.97df', 44100]]) {
-  cases.push({ name: 'stop 2 s, resume at jump', fps, sr, segments: [
-    { start: '01:00:00:00', frames: nFrames(fps, 5), gapAfter: 2 },
-    { start: '10:00:00:00', frames: nFrames(fps, 5) }] })
-  cases.push({ name: 'stop + resume, hiss in gap', fps, sr, noiseDb: -30, segments: [
+for (const [name, fps, sr, noiseDb] of [['stop 2 s, resume at jump', '25', 48000], ['stop + resume, hiss in gap', '29.97df', 44100, -30]]) {
+  cases.push({ name, fps, sr, noiseDb, segments: [
     { start: '01:00:00:00', frames: nFrames(fps, 5), gapAfter: 2 },
     { start: '10:00:00:00', frames: nFrames(fps, 5) }] })
 }
@@ -317,10 +309,9 @@ cases.push({ name: 'cfg 30, signal 24', fps: '24', sr: 48000, cfgFps: 30, ...one
 cases.push({ name: 'project 50 fps, 25 LTC', fps: '25', sr: 48000, cfgFps: 50, ...one('25', '01:00:00:00') })
 cases.push({ name: 'project 60 fps, 30 LTC', fps: '30', sr: 48000, cfgFps: 60, ...one('30', '01:00:00:00') })
 cases.push({ name: 'reverse play (unsupported)', fps: '25', sr: 48000, reverse: true, expectNone: true, ...one('25', '01:00:00:00') })
-for (const noiseDb of [-30, 0]) {
-  cases.push({ name: `noise only, 60 s (${noiseDb} dBFS)`, fps: '25', sr: 48000, noiseDb, expectNone: true, seed: 99,
-    segments: [{ start: '00:00:00:00', frames: 0, gapAfter: 60 }] })
-}
+// Raven ne spremeni nicesar (prag je relativen), zato en primer
+cases.push({ name: 'noise only, 60 s (-30 dBFS)', fps: '25', sr: 48000, noiseDb: -30, expectNone: true, seed: 99,
+  segments: [{ start: '00:00:00:00', frames: 0, gapAfter: 60 }] })
 
 // ── Report ───────────────────────────────────────────────────────────────────
 
@@ -341,4 +332,5 @@ console.log('-'.repeat(head.length + 4))
 console.log(`${rows.length - fails}/${rows.length} passed` + (fails ? `, ${fails} FAILED` : ''))
 console.log('lock = frames skipped before first decode; latency = max delay from end of frame to message (incl. 128-sample block);')
 console.log('det = fps reported by the decoder; * real-world chain: amp 0.2, inverted, 12 µs LPF, 10 Hz AC coupling, DC, -40 dB noise, +0.05 % drift')
-process.exit(fails ? 1 : 0)
+// Ne process.exit: v Node 24.2 obcasno obvisi (6 % zagonov), ce V8 v ozadju se prevaja
+process.exitCode = fails ? 1 : 0

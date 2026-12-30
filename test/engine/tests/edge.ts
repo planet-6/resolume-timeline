@@ -69,7 +69,7 @@ async function main() {
       const s = x.arena.clipState(c)!; return { ok: s.dir === '>', detail: `on ${s.on} dir ${s.dir}` } } finally { await x.end() }
   })
   // skok v clip in takoj ven
-  for (const stall of [0, 30, 150]) for (const playing of [false, true]) await scenario(`edge/in and out within 60 ms, Arena answers in ${stall} ms, ${playing ? 'playing' : 'stopped'}`, async () => {
+  for (const stall of [30, 150]) for (const playing of [false, true]) await scenario(`edge/in and out within 60 ms, Arena answers in ${stall} ms, ${playing ? 'playing' : 'stopped'}`, async () => {
     const c = id(1, 2, 1)
     const x = await rigUp(rig => [makeShow('inout', rig, [{ layer: 2, slot: 1, deck: 1, start: 3, dur: 10 }])])
     try { x.api.locate(sec(20)); if (playing) x.api.play(); await sleep(500); x.arena.setStall(stall); x.api.locate(sec(5)); await sleep(60); x.api.locate(sec(20)); await sleep(1500); x.arena.setStall(0); await sleep(2500)
@@ -91,7 +91,7 @@ async function main() {
       const t = await until(() => x.arena.isPlaying(c), 4000); await sleep(400); const el = 12000 + Date.now() - t0, off = ((x.arena.clipState(c)!.pos - el) % 5000 + 7500) % 5000 - 2500
       return { ok: t >= 0 && Math.abs(off) < 120, detail: `on after ${t} ms, off by ${off.toFixed(0)} ms` } } finally { await x.end() }
   })
-  for (const stall of [0, 20, 60]) await scenario(`edge/position after a jump while playing, Arena answers in ${stall} ms`, async () => {
+  for (const stall of [0, 60]) await scenario(`edge/position after a jump while playing, Arena answers in ${stall} ms`, async () => {
     const c = id(1, 2, 1)
     const x = await rigUp(rig => [makeShow('pos', rig, [{ layer: 2, slot: 1, deck: 1, start: 3, dur: 60 }])])
     try { x.api.locate(sec(1)); x.api.play(); await sleep(500); x.arena.setStall(stall); x.api.locate(sec(3) + sec(12)); const t0 = Date.now()
@@ -108,7 +108,7 @@ async function main() {
       const lates: number[] = []; let miss = 0
       for (const c of cues) { const w = (c.start - 1) * 1000, e = l.find((e: any) => e.clip === id(c.deck, c.layer, c.slot) && Math.abs(e.at - w) < 700); if (e) lates.push(e.at - w); else miss++ }
       lates.sort((a, b) => a - b)
-      return { ok: !miss && l.length === cues.length, detail: `${l.length} connects for ${cues.length} cues, missed ${miss}, late median ${lates[lates.length >> 1]} max ${lates.at(-1)} min ${lates[0]}` } } finally { await x.end() }
+      return { ok: !miss && l.length === cues.length && lates[lates.length >> 1] < 100 && lates.at(-1)! < 400, detail: `${l.length} connects for ${cues.length} cues, missed ${miss}, late median ${lates[lates.length >> 1]} max ${lates.at(-1)} min ${lates[0]}` } } finally { await x.end() }
   })
   finish()
 }

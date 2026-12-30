@@ -101,7 +101,7 @@ async function runFile({ f, i, only }) {
     if (l.startsWith('@@RESULT\t')) {
       const [, st, name, detail] = l.split('\t'); total++; if (st !== 'PASS') fails++
       console.log(`${st === 'PASS' ? 'PASS' : 'FAIL'}  ${name}${detail ? '  - ' + detail : ''}`)
-    } else if (l.startsWith('@@DONE')) done = true
+    } else if (l.startsWith('@@DONE')) { done = true; setTimeout(() => child.kill('SIGKILL'), 3000).unref() }   // Node 24.2 ob izhodu vcasih obvisi
     else if (verbose && l.trim()) console.log('   | ' + l)
   }
   child.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1) } })

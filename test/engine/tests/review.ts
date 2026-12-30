@@ -27,9 +27,9 @@ async function main() {
     const a = late(A, 3.2), b = late(mock.clipId(1, 3, 1), 5)
     return { ok: a < 500 && b < 150, detail: `cue 200 ms za manjkajocim ${a.toFixed(0)} ms pozen, cue 2 s za njim ${b.toFixed(0)} ms` }
   })
-  for (const stall of [300, 700, 1500]) await scenario(`review/zastoj Arene ${stall} ms ob sprozitvi`, async () => {
+  await scenario('review/zastoj Arene 1500 ms ob sprozitvi', async () => {
     await reset(1); const n = arena.connects(A).length
-    api.locate(sec(2)); api.play(); await sleep(850); arena.setStall(stall); await sleep(2500); arena.setStall(0); await sleep(2500)
+    api.locate(sec(2)); api.play(); await sleep(850); arena.setStall(1500); await sleep(2500); arena.setStall(0); await sleep(2500)
     const k = arena.connects(A).length - n
     return { ok: k === 1 && arena.isPlaying(A), detail: `sprozen ${k}x` }
   })

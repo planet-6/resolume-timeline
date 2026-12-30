@@ -217,7 +217,7 @@ npm run web         # the same engine in the Vite dev server, UI at http://127.0
 TL_USB=1 npm run web   # the same, and a USB tablet is linked to it (the dev server has no access key)
 npx tsc --noEmit -p tsconfig.web.json && npx tsc --noEmit -p tsconfig.node.json   # typecheck
 npm run test:ltc    # LTC decoder test
-npm run test:engine # engine tests against a simulated Arena (about 20 seconds)
+npm run test:engine # engine tests against a simulated Arena (about 10 seconds)
 ```
 
 Run only one engine at a time (the app or `npm run web`): both would send to Resolume.
