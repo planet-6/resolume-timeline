@@ -27,7 +27,7 @@ export function ShowMain({ show, rundown, activeId, entry, next, isBreak, playin
   next: RundownEntry | null
   isBreak: boolean
   playing: boolean
-  detached?: boolean   // UNLINK: slika ne velja več (Arena igra sama), skoki onemogočeni (F1)
+  detached?: boolean   // UNLINK: slika ne velja več (Arena igra sama); trak premakne samo playhead, od tam gre PLAY
   endFrame: number
   offsetFrames: number
   laneStatus: LaneStatusMap
@@ -47,7 +47,7 @@ export function ShowMain({ show, rundown, activeId, entry, next, isBreak, playin
     <div className={`show-main desk size-${size}${detached ? ' unlinked' : ''}${huge ? ' huge' : ''}`}>
       {/* Odmor: njegove opombe (kaj narediti pred naslednjo pesmijo) */}
       {isBreak ? <BreakStrip entry={entry} nextName={nextName} />
-        : <SectionStrip fps={fps} endFrame={endFrame} model={model} tempo={tempo} locked={playing || detached} disabled={detached} desk
+        : <SectionStrip fps={fps} endFrame={endFrame} model={model} tempo={tempo} locked={playing} disabled={false} desk
             onSeek={onSeek} onLocate={onLocate} />}
       <div className="show-main-row">
         <LayerNow model={model} fps={fps} tempo={tempo} laneStatus={laneStatus} fixedFrame={fixedFrame} preview={isBreak}
@@ -71,7 +71,7 @@ function HeldNote({ tempo, fps, offsetFrames }: { tempo: Tempo | null; fps: numb
   return (
     <div className="sd-held-note" role="alert">
       <b>Unlinked: Arena plays on its own</b>
-      <span>· the timeline is held at {at} and counts nothing down · RELINK (⌘.) follows timecode again</span>
+      <span>· held at {at} · PLAY goes on without timecode, from the strip above if you move the playhead · RELINK (⌘.) follows timecode</span>
     </div>
   )
 }

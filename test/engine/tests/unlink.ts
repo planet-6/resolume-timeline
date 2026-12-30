@@ -4,13 +4,17 @@ import * as mock from '../mock-arena.cjs'
 import { sleep, scenario, finish } from '../lib'
 import { openWindow } from '../window'
 import { makeShow, sec } from '../fixtures'
+import { withFrameRate } from '@tree/shared/frameRate'
 
 async function main() {
   const arena = await mock.start({})
   const rig = { host: '127.0.0.1', oscPort: arena.oscPort, restPort: arena.port, feedbackPort: arena.port + 2 }
   const ltc = { clock: { source: 'ltc-a', offset: '01:00:00:00', freewheelFrames: 5 } }
   const cue = [{ layer: 1, slot: 1, deck: 1, start: 0, dur: 300 }], lane = [{ layer: 1, slot: 1, deck: 1, param: 'opacity' as const, keys: [[0, 0], [200, 1]] as [number, number][] }]
-  const w = await openWindow([makeShow('A', rig, cue, lane, ltc), makeShow('B', rig, cue, lane, ltc), makeShow('I', rig, cue, lane)]), { api, eng } = w
+  // Med UNLINK se clip na layerju 1 konca (22 s), layer 2 pa gre v crno (25 s)
+  const ending = [{ layer: 1, slot: 2, deck: 1, start: 0, dur: 22 }, { layer: 2, slot: 1, deck: 1, start: 0, dur: 300 }]
+  const fade = [{ layer: 2, slot: 1, deck: 1, param: 'opacity' as const, keys: [[15, 1], [25, 0]] as [number, number][] }]
+  const w = await openWindow([makeShow('A', rig, cue, lane, ltc), makeShow('B', rig, cue, lane, ltc), makeShow('I', rig, cue, lane), ...['L', 'N'].map((n, i) => makeShow(n, rig, ending, fade, i ? {} : ltc))]), { api, eng } = w
   const clip = mock.clipId(1, 1, 1), now = () => eng.transport.now() as number
   let run: any = null
   // Kot okno: slicice LTC tecejo skozi engine; from v sekundah pesmi
@@ -54,6 +58,24 @@ async function main() {
   await scenario('unlink/timeline na notranji uri: PLAY je RELINK in nadaljevanje', async () => {
     ltcEnd(); w.go(2); await sleep(300); api.play(); await sleep(1500); const a = now(); api.setDetached(true); await sleep(1500); api.play(); const b = now(), s = api.getState(); api.stop()
     return { ok: Math.abs(b - a - sec(1.5)) <= 3 && !s.detached && !s.ltcOff, detail: `UNLINK na ${a}, PLAY na ${b}` }
+  })
+  // Stanje v Areni po UNLINK mora biti tako, kot bi timeline ves cas tekel
+  const ended = mock.clipId(1, 1, 2), black = mock.clipId(1, 2, 1)
+  const after = (ways: string) => { const o = arena.clipState(black)!.opacity, on = arena.isPlaying(ended); return { ok: o === 0 && !on, detail: `${ways}: opacity ${o} (naj bo 0), koncan clip ${on ? 'se igra' : 'ugasnjen'}, na ${now()}` } }
+  for (const [name, n, act] of [
+    ['PLAY 6 s pozneje', 3, async () => { await sleep(6000); api.play() }],
+    ['premik playheada in PLAY', 3, async () => { await sleep(300); api.locate(sec(60)); api.play() }],
+    ['premik, RELINK in PLAY (notranja ura)', 4, async () => { await sleep(1200); api.locate(sec(60)); api.setDetached(false); await sleep(300); api.play() }],
+    ['premik, RELINK in LTC tik ob tem mestu', 3, async () => { await sleep(1200); api.locate(sec(60)); ltcFrom(60); api.setDetached(false) }],
+  ] as [string, number, () => Promise<void>][]) await scenario(`unlink/kar bi se medtem zgodilo: ${name}`, async () => {
+    if (n === 3) await start(3, 18); else { ltcEnd(); w.go(4); await sleep(300); api.locate(sec(18)); api.play(); await sleep(1500) }
+    if (!arena.isPlaying(ended)) return { ok: false, detail: 'izhodisce: clip se ne igra' }
+    api.setDetached(true); await act(); await sleep(1200); return after(name)
+  })
+  await scenario('unlink/sprememba fps med UNLINK: PLAY na isti sekundi', async () => {
+    ltcEnd(); w.go(4); await sleep(300); api.locate(sec(60)); api.play(); await sleep(400); const a = now() / 25; api.setDetached(true)
+    api.loadShowDirect(withFrameRate(w.shows[4], 50)); await sleep(1000); api.play(); const b = now() / 50; api.stop(); api.loadShowDirect(w.shows[4])
+    return { ok: Math.abs(b - a - 1) < .15, detail: `UNLINK na ${a} s, PLAY na ${b} s` }
   })
   ltcEnd(); w.dispose(); await arena.stop(); finish()
 }

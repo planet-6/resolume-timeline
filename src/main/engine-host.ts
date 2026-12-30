@@ -122,7 +122,10 @@ export class EngineHost {
   private ltcOff = false                  // po UNLINK in PLAY: brez LTC do RELINK ali drugega timelinea
   private get ltcLed() { return this.transport.ltcArrivedAt !== null }
   // Kje je bila pesem ob UNLINK: clipi v Areni tečejo naprej, zato PLAY nadaljuje, kjer bi zdaj bila
-  private heldAt: { frame: number; at: number } | null = null
+  private heldAt: { sec: number; at: number } | null = null   // sekunde: fps se med UNLINK lahko spremeni
+  // Playhead premaknjen med UNLINK: Arena o tem še ne ve nič, prvi gib po RELINK postavi celo stanje
+  private recallDue = false
+  private recallIfDue() { if (this.recallDue) { this.recallDue = false; this.scheduler.recallNow() } }
   private showSeq: number | null = null   // zadnji show, ki ga je okno poslalo (loadShowDelta)
   // LTC z vhoda kartice prek CoreAudio pomočnika (vsak kanal; okno odpre največ 2). Engine sličice
   // uporabi sam (F5c, onNativeLtc): okno jih dobi samo za prikaz, transport od okna ni odvisen
@@ -390,7 +393,7 @@ export class EngineHost {
     // Že teče (dva pritiska, zapoznel ukaz s tablice): nov začetek bi pesem vrnil tja, kjer je začela
     play: (from?: string) => {
       if (this.scheduler.isDetached) this.playUnlinked()
-      else if (!this.transport.playing) this.transport.play()
+      else if (!this.transport.playing) { this.transport.play(); this.recallIfDue() }
       return this.transportCmd('play', from)
     },
     // LTC vodi: Stop bi držal samo do naslednje sličice. Gumbi so zaklenjeni, tu za okno ali tablico z zapoznelim stanjem
@@ -401,7 +404,12 @@ export class EngineHost {
       return this.transportCmd('stop', from)
     },
     // Med UNLINK se premakne samo playhead (v Areno ne gre nič): od tam nadaljuje PLAY
-    locate: (frame: number, from?: string) => { this.heldAt = null; this.transport.locate(frame); return this.transportCmd('locate', from) },
+    locate: (frame: number, from?: string) => {
+      this.heldAt = null
+      this.transport.locate(frame)
+      if (this.scheduler.isDetached) this.recallDue = true; else this.recallIfDue()
+      return this.transportCmd('locate', from)
+    },
     // The emergency switch (timecode gone wrong): the timeline stops and lets go of Arena, whose
     // clips play on as they are. Any UI may call it (show view, mini window, tablets); it lasts
     // until Re-attach or another timeline is selected (GO, a card, Follow TC), which works as usual.
@@ -412,7 +420,7 @@ export class EngineHost {
       if (on && !this.scheduler.isDetached) this.detachedAt = performance.now()
       if (on) {
         this.cancelPendingRec()      // UNLINK ne začne snemanja
-        if (!this.scheduler.isDetached) this.heldAt = this.transport.playing ? { frame: this.transport.now(), at: performance.now() } : null
+        if (!this.scheduler.isDetached) this.heldAt = this.transport.playing ? { sec: this.transport.now() / this.transport.fps, at: performance.now() } : null
         this.scheduler.detach()      // first: the stop below must not pause the clips
         this.transport.clearLtc()
         this.transport.stop()
@@ -488,7 +496,7 @@ export class EngineHost {
       this.showSeq = null
       this.cancelPendingRec()   // začetek snemanja je veljal za prejšnji timeline
       this.transport.stop()
-      this.ltcOff = false; this.heldAt = null
+      this.ltcOff = false; this.heldAt = null; this.recallDue = false
       this.transport.clearLtc()   // mesto prejšnjega po LTC ne velja za ta timeline; naslednja sličica ga postavi znova
       this.scheduler.attach()   // after the emergency switch: the next timeline runs as usual
       this.loadShow(show)
@@ -632,10 +640,12 @@ export class EngineHost {
   /** PLAY po UNLINK: timeline spet prevzame Areno in teče na notranjo uro; LTC, ki je šel narobe, čaka na RELINK. */
   private playUnlinked() {
     const h = this.heldAt; this.heldAt = null
-    this.transport.locate(h ? Math.round(h.frame + (performance.now() - h.at) / 1000 * this.transport.fps) : this.transport.now())
+    this.transport.locate(h ? Math.round((h.sec + (performance.now() - h.at) / 1000) * this.transport.fps) : this.transport.now())
     this.ltcOff = isLtcSource(this.currentShow?.clock.source)
     this.scheduler.attach(); this.scheduler.retakeTempo()
     this.transport.play()
+    // Kar bi se medtem zgodilo (konec clipa, konec prehoda): celo stanje na tem mestu, kot ob skoku
+    this.recallDue = false; this.scheduler.recallNow()
   }
 
   private applyLtcFrame(ltcAbsFrame: number, at?: number) {
@@ -645,6 +655,7 @@ export class EngineHost {
     const offsetFrame = smpteToFrames(show.clock.offset || '00:00:00:00', this.transport.fps)
     // A malformed offset gives NaN: the transport ignores it (it would break the tick)
     this.transport.setLtcFrame(Math.max(0, ltcAbsFrame - (Number.isFinite(offsetFrame) ? offsetFrame : 0)), at)
+    this.recallIfDue()
   }
 
   /** activeId iz seje: šteje samo sprememba (starejša seja na poti ne povozi izbire, ki je že tu). */

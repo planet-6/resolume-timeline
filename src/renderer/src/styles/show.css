@@ -476,11 +476,10 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 }
 .sv-unlinked b { letter-spacing: 0.1em; margin-right: var(--sp-2); }
 /* F1: po UNLINK slika ne velja več (radar in COMING bi odštevala do dogodkov, ki jih ne bo):
-   zatemnjena, brez kazalca; trak odsekov je onemogočen */
-.sv.unlinked .sv-radar, .sv.unlinked .sv-side, .sv.unlinked .sv-layers, .sv.unlinked .sv-strip, .sv.unlinked .sv-ph-sec,
-.show-main.unlinked .show-main-row > *, .show-main.unlinked > .sv-strip { opacity: 0.35; filter: saturate(0.3); pointer-events: none; }
+   zatemnjena, brez kazalca; trak odsekov ostane (od premaknjenega playheada gre PLAY) */
+.sv.unlinked .sv-radar, .sv.unlinked .sv-side, .sv.unlinked .sv-layers, .sv.unlinked .sv-ph-secline,
+.show-main.unlinked .show-main-row > * { opacity: 0.35; filter: saturate(0.3); pointer-events: none; }
 .show-main > .sv-unlinked { position: static; flex-shrink: 0; }
-.sv.unlinked .sv-ph-sec .sv-strip { opacity: 1; filter: none; }
 
 /* ── Tablet portrait: song across the top, position | time to end under it ── */
 
@@ -655,10 +654,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-strip.break.desk .sv-break-note.none { color: var(--text-dim); }
 .sv-strip.break.desk .sv-break-note b { color: var(--text); font-weight: 600; }
 
-/* UNLINKED (desk): slika zatemnjena in prečrtana jantarno, en stavek čez njo; skoki izklopljeni,
-   imena odsekov na 40 %, kazalec jantaren */
-.show-main.unlinked > .sv-strip.desk { opacity: 1; filter: none; pointer-events: auto; }
-.show-main.unlinked > .sv-strip.desk .sv-sec { opacity: 0.4; }
+/* UNLINKED (desk): slika zatemnjena in prečrtana jantarno, en stavek čez njo; trak odsekov ostane, kazalec jantaren */
 .show-main.unlinked > .sv-strip.desk .sv-secs-head { background: var(--loop); }
 .show-main.unlinked .show-main-row::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;

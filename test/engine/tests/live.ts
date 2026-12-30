@@ -24,6 +24,12 @@ async function main() {
     const bad = arena.connects(wrong).filter((e: any) => e.t >= t0).length, good = arena.connects(first).filter((e: any) => e.t >= t0).length
     return { ok: was > sec(120) && at === 0 && after === 0 && bad === 0 && (good > 0 || arena.isPlaying(first)), detail: `na ${at}, po izgubi LTC ${after}, napacen clip ${bad}x, pravi ${good}x` }
   })
+  await scenario('live/GO med tekocim LTC na pesem, ki je tudi na LTC', async () => {
+    w.go(0); await sleep(300); const s0 = performance.now(), run = setInterval(() => api.sendLtcFrame(sec(3720) + Math.floor((performance.now() - s0) / 40)), 33)
+    await sleep(1000); const was = eng.transport.now(); clearInterval(run); w.go(2); const at = eng.transport.now(); await sleep(300); const still = eng.transport.now()
+    api.sendLtcFrame(sec(3602)); await sleep(100); const led = eng.transport.now(); api.sendLtcStop()
+    return { ok: was > sec(120) && at === 0 && still === 0 && led >= sec(2) && led < sec(3), detail: `${was} > ${at} > ${still}, z novim LTC ${led}` }
+  })
   await scenario('live/skok sredi pesmi: parameter koncane steze ne gre na default', async () => {
     w.go(0); await sleep(300); api.locate(sec(30)); await sleep(500)
     // kot okno: vrnitev parametrov prejsnje pesmi pride, ko je playhead ze sredi nove

@@ -112,8 +112,8 @@ export function ShowView(p: Props) {
   const prev = p.rundown[idx - 1] ?? null
   const next = p.rundown[idx + 1] ?? null
   const isBreak = entry?.type === 'break'
-  // SHOW mode while playing: the playhead only moves with the clock and GO
-  const locked = (p.showMode && p.playing) || p.detached || p.ltcLed
+  // SHOW mode while playing: the playhead only moves with the clock and GO. Po UNLINK prost: PLAY gre od tam
+  const locked = (p.showMode && p.playing) || p.ltcLed
   // No link to the engine: taps would go nowhere, so nothing pretends to work
   const off = !useEngineLink()
 
