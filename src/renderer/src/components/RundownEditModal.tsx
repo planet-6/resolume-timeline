@@ -179,7 +179,7 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
                 <input className={`modal-inp modal-num mono ${freewheelValid ? '' : 'invalid'}`} inputMode="numeric"
                   value={freewheelText} onChange={e => setFreewheelText(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') handleSave() }}
-                  title="LTC dropouts up to this many frames are bridged (the timeline keeps running)" />
+                  title="After this many frames without LTC (0.4 s at least) the signal counts as lost: the timeline runs on by its own clock, PLAY and STOP unlock. LTC up to this many frames behind doesn't move the playhead back" />
                 <span className="modal-hint inline">frames</span>
               </div>
               {sameStart.length > 0 && (

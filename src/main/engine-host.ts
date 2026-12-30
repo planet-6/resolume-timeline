@@ -14,7 +14,7 @@ import { CompositionGate } from './composition-gate'
 import { logEvent, openEventLog } from './event-log'
 import { Scheduler, type LaneTarget, type FreeTarget } from './scheduler'
 import { rv } from '../shared/resolume'
-import { fillEntries, fillShow, isValidRundown, isValidShow, rundownProblem, type RundownEntry } from '../shared/concert'
+import { contentEndFrames, fillEntries, fillShow, isValidRundown, isValidShow, rundownProblem, type RundownEntry } from '../shared/concert'
 import { applyDelta, applyShowDelta } from '../shared/sessionDelta'
 import { cachedStringify } from '../shared/cachedJson'
 import { NativeLtc, listInputs, type NativeLtcMsg } from './ltc-native'
@@ -169,14 +169,15 @@ export class EngineHost {
     // pri gostem showu), ravno ob prvem urejanju; ne med predvajanjem
     setTimeout(() => { if (this.session && !this.transport.playing) { try { cachedStringify(this.session) } catch { /* zapis bo poskusil sam */ } } }, 3000)
     // LTC from the app window's decoder: a window that hung or crashed sends no more frames and no
-    // stop, the transport would hold "playing" on the last frame for ever. Vhod kartice: pomočnik, ki
+    // "lost": the transport must know it runs on its own clock (PLAY / STOP unlock). Vhod kartice: pomočnik, ki
     // ne pošilja več (naprava izklopljena), ne da sporočila "lost" (dekoder ne dobi zvoka)
     this.ltcWatch = setInterval(() => {
       if (this.nativeLtc.running && !this.nativeLostSent && performance.now() - this.nativeFrameAt > this.nativeLostMs + LTC_LOST_FALLBACK_MS) this.nativeLost()
+      this.stopAtEnd()
       const at = this.transport.ltcArrivedAt
       if (at === null || performance.now() - at < ((this.transport.freewheelFrames + 25) / this.transport.fps) * 1000) return
-      console.warn('[engine] LTC frames stopped arriving: transport stopped')
-      this.methods.sendLtcStop()
+      console.warn('[engine] LTC frames stopped arriving: the timeline runs on its own clock')
+      this.methods.sendLtcStop('lost')
     }, 250)
     this.checkResolume()
   }
@@ -630,11 +631,29 @@ export class EngineHost {
       if (!this.nativeLtc.running) this.applyLtcFrame(ltcAbsFrame)
       return null
     },
-    sendLtcStop: () => {
-      this.transport.clearLtc()
+    // lost: ni signala (kabel, ustavljen predvajalnik): timeline teče naprej na svojo uro. outside: timecode je
+    // tu, a ni od tega timelinea: ustavi se, tudi če je po izgubi že tekel sam. Brez: LTC ni več vir ure
+    sendLtcStop: (why?: 'lost' | 'outside') => {
+      if (why === 'lost') this.transport.coastLtc()
+      else { this.transport.clearLtc(); if (why === 'outside' && this.transport.coasting) this.transport.stop() }
       this.scheduler.notify()   // ticks only fire on frame changes: tell the UI the transport stopped
       return null
     },
+  }
+
+  /** Po izgubi LTC se timeline na koncu vsebine ustavi (predvajalnik se je ustavil, ker je pesem končana): sicer bi tekel
+   *  v prazno in GO bi v SHOW zahteval dva pritiska. Clip brez dolžine igra naprej: takrat ne. */
+  private stopAtEnd() {
+    const show = this.currentShow
+    if (!this.transport.coasting || !this.transport.playing || !show) return
+    let end = contentEndFrames(show)
+    for (const t of show.tracks) if (t.type === 'layer') {
+      if (t.clips.some(c => smpteToFrames(c.duration, show.frameRate) <= 0)) return
+      for (const a of t.automations) for (const k of a.keyframes) end = Math.max(end, smpteToFrames(k.time, show.frameRate))
+    }
+    if (!end || this.transport.now() < end) return
+    this.transport.stop()
+    this.scheduler.notify()
   }
 
   /** PLAY po UNLINK: timeline spet prevzame Areno in teče na notranjo uro; LTC, ki je šel narobe, čaka na RELINK. */
@@ -709,18 +728,18 @@ export class EngineHost {
     // Od zajema sličice je že minilo nekaj časa (cev, zasedena zanka): toliko prej
     if (d.recInMs !== null) this.startRecOnLtc(Math.max(0, d.recInMs - (m.at !== undefined ? performance.now() - m.at : 0)))
     if (d.frame !== null) this.applyLtcFrame(d.frame, m.at)
-    else if (d.stop) this.methods.sendLtcStop()
+    else if (d.stop) this.methods.sendLtcStop('outside')
     if (d.lostAfterMs !== this.nativeLostMs) { this.nativeLostMs = d.lostAfterMs; this.nativeLtc.set({ lostMs: d.lostAfterMs }) }
     const input = decodedLtcInput(rundown, this.currentShow?.clock.source)
     this.emit('ltc:tc', { tc: d.tc, input })
     this.emit('ltc:native', { hh: m.hh, mm: m.mm, ss: m.ss, ff: m.ff, df: m.df, fps: m.fps, outside: d.outside, lostAfterMs: d.lostAfterMs })
   }
 
-  // Signal izgubljen (dekoder po zvočni uri ali rezerva v ltcWatch): transport se ustavi na zadnji sličici
+  // Signal izgubljen (dekoder po zvočni uri ali rezerva v ltcWatch): timeline teče naprej na svojo uro
   private nativeLost() {
     if (this.nativeLostSent) return
     this.nativeLostSent = true
-    this.methods.sendLtcStop()
+    this.methods.sendLtcStop('lost')
     this.emit('ltc:native', { lost: true })
   }
 

@@ -241,7 +241,7 @@ if (!w.timeline) {
     fireClip: (cue: unknown, layer: number) => rpc('fireClip', cue, layer),
 
     sendLtcFrame: (ltcAbsFrame: number) => { rpc('sendLtcFrame', ltcAbsFrame).catch(() => {}) },
-    sendLtcStop: () => { rpc('sendLtcStop').catch(() => {}) },
+    sendLtcStop: (why?: 'lost' | 'outside') => { rpc('sendLtcStop', why).catch(() => {}) },
     sendLtcTc: (tc: string, input: string) => { rpc('ltcTcPublish', tc, input).catch(() => {}) },
     onLtcTc: on('ltc:tc'),
 

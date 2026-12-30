@@ -1711,17 +1711,17 @@ export default function App() {
     const gen = ++ltcGenRef.current
     if (REMOTE) return   // the app on the computer decodes LTC
     if (!ltcShouldRun) {
-      decoder.stop().then(() => { if (ltcGenRef.current === gen) { setLtcActive(false); setLtcOutside(false); api.sendLtcStop() } })
+      decoder.stop().then(() => { if (ltcGenRef.current === gen) { setLtcActive(false); setLtcOutside(false); if (sessionReadyRef.current) api.sendLtcStop() } })   // ne ob nalaganju okna: show teče
       return
     }
     // "LTC live" means frames are arriving. When they stop for longer than the freewheel
-    // window, the indicator goes off and the transport stops at the last frame. Izgubo zazna
+    // window, the indicator goes off and the timeline runs on by its own clock. Izgubo zazna
     // worklet po zvočni uri (dolga naloga v oknu ne more sprožiti lažne); časovnik tu je samo
     // rezerva za primer, ko zvok sploh ne teče več (naprava izklopljena).
     // Vhod kartice (F5c): sličice, izgubo, Follow TC in REC ARENA vodi engine; okno samo prikaže
     const lost = () => {
       clearTimeout(lostTimer); setLtcActive(false); setLtcOutside(false)
-      if (!decoder.engineApplies) api.sendLtcStop()
+      if (!decoder.engineApplies) api.sendLtcStop('lost')
     }
     decoder.onLost = lost
     let lostTimer: ReturnType<typeof setTimeout> | undefined
@@ -1760,7 +1760,7 @@ export default function App() {
       }
       if (d.follow) selectEntryRef.current(d.follow)
       if (d.frame !== null) api.sendLtcFrame(d.frame)
-      else if (d.stop) api.sendLtcStop()   // ni TC tega timelinea: ne teče (enkrat na izbrani timeline)
+      else if (d.stop) api.sendLtcStop('outside')   // ni TC tega timelinea: ne teče (enkrat na izbrani timeline)
       setLtcOutside(d.outside)
       decoder.setLostMs(d.lostAfterMs)
       lostTimer = setTimeout(lost, d.lostAfterMs + LTC_LOST_FALLBACK_MS)
@@ -1777,7 +1777,7 @@ export default function App() {
       decoder.onLost = undefined
       // A newer run of this effect owns the state by the time the old decoder has stopped.
       // Brez sendLtcStop: ob novem zagonu (druga naprava, kanal) bi ustavil show, ki teče naprej,
-      // ob sesutju okna pa transport ustavi enginov ltcWatch
+      // ob sesutju okna pa izgubo ugotovi enginov ltcWatch
       decoder.stop().then(() => { if (ltcGenRef.current === gen) { setLtcActive(false); setLtcOutside(false) } })
       // LTC izklopljen (ne samo druga naprava ali kanal): transport takoj, ne šele čez ~1,2 s (ltcWatch)
       if (!ltcShouldRunRef.current) api.sendLtcStop()
@@ -3762,7 +3762,7 @@ export default function App() {
     return () => clearTimeout(t)
   }, [pxPerFrame, scrollFrame, activeId])
 
-  // End of the take: the timeline end, or the transport stopped (Stop, LTC gone)
+  // End of the take: the timeline end, or the transport stopped (Stop, another timeline's LTC)
   useEffect(() => {
     if (REMOTE || arenaRec.state !== 'recording') return   // the app window ends the take
     const check = () => {

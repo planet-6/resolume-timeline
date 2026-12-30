@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from './useEscape'
 import type { RundownEntry, ShowEntry, BreakEntry } from '../../../shared/concert'
-import { songNumber } from '../../../shared/concert'
-import { contentEndFrames } from './Setlist'
+import { contentEndFrames, songNumber } from '../../../shared/concert'
 
 // Vrstica kartic v SETUP (F2a): kartice po 280 px, vrstica se premika vodoravno kot zavihki v
 // Chromu (kolesce, puščici ◂ ▸, meni "▾ n/m" z vsemi vnosi). Odprta kartica je zapolnjena, NEXT

@@ -100,14 +100,14 @@ async function main() {
     const t = await until(() => arena.isPlaying(mock.clipId(1, 2, 1)) && eng.transport.playing, 5000, 300)
     return { ok: t >= 0 && followed.join() === '1', detail: `izbran ${followed.join()}, clip v etru po ${t} ms` }
   })
-  await scenario('ltc-offset/kartica odklopljena in spet priklopljena: LTC se vrne sam', async () => {
+  await scenario('ltc-offset/kartica odklopljena: pesem tece naprej, priklopljena: LTC spet vodi sam', async () => {
     const flag = path.join(os.homedir(), 'odklopljena'); errors.length = 0
-    fs.writeFileSync(flag, '1'); const off = await until(() => !eng.transport.playing, 3000); await sleep(4500); const n = errors.length
-    fs.unlinkSync(flag); const t = await until(() => eng.transport.playing && arena.isPlaying(mock.clipId(1, 2, 1)), 6000, 300)
-    return { ok: off >= 0 && t >= 0 && n >= 1 && n <= 2, detail: `ustavljen po ${off} ms, sporocil ${n}, nazaj po ${t} ms` }
+    fs.writeFileSync(flag, '1'); const a = eng.transport.now(), off = await until(() => !eng.ltcLed, 3000); await sleep(4500); const n = errors.length, ran = eng.transport.playing && eng.transport.now() - a > 100
+    fs.unlinkSync(flag); const t = await until(() => eng.ltcLed && arena.isPlaying(mock.clipId(1, 2, 1)), 6000, 300)
+    return { ok: ran && off >= 0 && t >= 0 && n >= 1 && n <= 2, detail: `izguba po ${off} ms, tece naprej ${ran}, sporocil ${n}, nazaj po ${t} ms` }
   })
   await scenario('ltc-offset/kanal brez signala ne pozene nicesar', async () => {
-    api.ltcNativeStop(); await sleep(900); const a = tcs.length; api.ltcNativeStart('KARTICA', 0, 25, 400); await sleep(1500)
+    api.ltcNativeStop(); await sleep(1600); api.stop(); const a = tcs.length; api.ltcNativeStart('KARTICA', 0, 25, 400); await sleep(1500)
     api.ltcNativeStop(); await sleep(2600)
     return { ok: tcs.length === a && !eng.transport.playing && !eng.nativeLtc.running, detail: `${tcs.length - a} slicic` }
   })

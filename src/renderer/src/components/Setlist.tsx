@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useDismiss } from './useEscape'
 import type { RundownEntry, ShowEntry, BreakEntry } from '../../../shared/concert'
-import { songNumber } from '../../../shared/concert'
+import { contentEndFrames, songNumber } from '../../../shared/concert'
 
 const entryName = (e: RundownEntry) =>
   e.type === 'show' ? ((e as ShowEntry).show.name || 'Untitled') : ((e as BreakEntry).label || 'Break')
@@ -21,16 +21,6 @@ function nameWithoutNumber(e: RundownEntry, num: string): string {
 // V SHOW (F4b, S15) je list ob desnem robu čez stolpec COMING, pod kontrolnim pasom: UNLINK, GO in
 // STOP ostanejo vidni in delujejo na prvi pritisk (pritisk zunaj lista ga ne zapre; Esc, ✕, ⌘L ga).
 
-/** Konec vsebine v sličicah (0 = prazen timeline): zadnji clip ali zvok, kot na preglednem traku in pri
- *  REMAINING, ne nastavljena dolžina timelinea (ta je bila 1:00, trak 0:50). Tudi kartice v SETUP. */
-export function contentEndFrames(sh: ShowEntry['show']): number {
-  const fps = sh.frameRate, toF = (t: string) => { const [h, m, s, f] = t.split(':').map(Number); return ((h * 60 + m) * 60 + s) * fps + f }
-  let end = 0
-  for (const t of sh.tracks) if (t.type === 'layer') for (const c of t.clips) end = Math.max(end, toF(c.time) + toF(c.duration))
-  const a = sh.audioTrack
-  if (a?.duration) end = Math.max(end, toF(a.startOffset ?? '00:00:00:00') + Math.round(a.duration * fps))
-  return end
-}
 function contentLength(sh: ShowEntry['show']): string {
   const fps = sh.frameRate, end = contentEndFrames(sh)
   if (!end) return '\u2014'

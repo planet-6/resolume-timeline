@@ -8,7 +8,8 @@ export class Transport {
   frame = 0
   private ltcFrame: number | null = null
   private ltcAt = 0          // performance.now() when ltcFrame arrived (or was captured, native input)
-  freewheelFrames = 5        // keep running this many frames past the last LTC frame
+  freewheelFrames = 5        // LTC, ki se vrne največ toliko (+1) sličic zadaj, ne premakne playheada nazaj
+  coasting = false           // LTC se je izgubil med pesmijo: teče naprej na svojo uro (coastLtc)
   // LTC time never runs back a frame or two: an LTC frame that arrives late (the window's decoder
   // posts to the renderer's main thread) would else read as a jump back and recall everything mid-show
   private ltcShown = -Infinity
@@ -23,17 +24,19 @@ export class Transport {
     this.startFrame = atFrame
     this.frame = atFrame
     this.playing = true
+    this.coasting = false
   }
 
   stop() {
     this.frame = this.now()
     this.playing = false
+    this.coasting = false
   }
 
   locate(frame: number) {
     if (!Number.isFinite(frame)) return
     this.frame = Math.max(0, Math.min(frame, 1e8))   // 1e8 frames = 46 days at 25 fps
-    if (this.playing) this.play(this.frame)
+    if (this.playing) this.replay(this.frame)
   }
 
   // Called by LTC decoder every incoming frame. `at` = kdaj je bila sličica zajeta (performance.now()
@@ -41,15 +44,29 @@ export class Transport {
   // Brez njega (vhod okna) velja čas prihoda.
   setLtcFrame(frame: number, at?: number) {
     if (!Number.isFinite(frame)) return
-    if (this.ltcFrame === null) { this.ltcShown = -Infinity; this.ltcShownExact = -Infinity }
+    // Spet LTC, medtem ko timeline teče: nekaj sličic razlike ga ne premakne nazaj
+    if (this.ltcFrame === null) { this.ltcShown = this.playing ? this.now() : -Infinity; this.ltcShownExact = this.playing ? this.exactFrame() : -Infinity }
     const now = performance.now()
     this.ltcFrame = frame
     this.ltcAt = at !== undefined && Number.isFinite(at) && at <= now ? at : now
     this.playing = true
+    this.coasting = false
   }
 
-  // LTC signal gone: stop where it ended. Without this the internal clock would
-  // resume from its stale play() baseline and jump.
+  /** Signal LTC se je izgubil: timeline teče naprej na svojo uro, brez skoka od zadnje sličice (odločitev
+   *  31. 12.: pesem na odru se zaradi kabla ne ustavi). LTC, ki se vrne, spet prevzame. */
+  coastLtc() {
+    if (this.ltcFrame === null) return
+    // Kar je bilo že prikazano (monotonic), se ne vrne nazaj
+    const at = this.ltcFrame + ((performance.now() - this.ltcAt) / 1000) * this.fps, held = this.ltcShownExact - at
+    this.startFrame = this.ltcFrame + (held > 0 && held <= this.freewheelFrames + 1 ? held : 0)
+    this.startPerf = this.ltcAt
+    this.ltcFrame = null
+    this.coasting = true
+  }
+
+  // LTC ne velja več (drug timeline, UNLINK, tuj timecode): stop where it ended. Without this the
+  // internal clock would resume from its stale play() baseline and jump.
   clearLtc() {
     if (this.ltcFrame !== null) {
       this.frame = this.now()
@@ -71,9 +88,8 @@ export class Transport {
 
   now(): number {
     if (this.ltcFrame !== null) {
-      // Freewheel: bridge short dropouts, then hold until LTC returns or is cleared
-      const ahead = Math.floor(((performance.now() - this.ltcAt) / 1000) * this.fps)
-      return this.monotonic(this.ltcFrame + Math.min(ahead, this.freewheelFrames), false)
+      // Izpad: teče naprej po uri, dokler LTC ne pride ali izguba ni potrjena (coastLtc)
+      return this.monotonic(this.ltcFrame + Math.floor(((performance.now() - this.ltcAt) / 1000) * this.fps), false)
     }
     if (!this.playing) return this.frame
     const elapsedMs = performance.now() - this.startPerf
@@ -83,19 +99,21 @@ export class Transport {
   /** The playhead in fractional frames (clip positions are set from it, to the millisecond). */
   exactFrame(): number {
     if (this.ltcFrame !== null) {
-      const ahead = ((performance.now() - this.ltcAt) / 1000) * this.fps
-      return this.monotonic(this.ltcFrame + Math.min(ahead, this.freewheelFrames), true)
+      return this.monotonic(this.ltcFrame + ((performance.now() - this.ltcAt) / 1000) * this.fps, true)
     }
     if (!this.playing) return this.frame
     return this.startFrame + ((performance.now() - this.startPerf) / 1000) * this.fps
   }
+
+  // Nov začetek štetja sredi predvajanja (premik, drug fps): coasting ostane
+  private replay(at: number) { const c = this.coasting; this.play(at); this.coasting = c }
 
   setFps(fps: number) {
     // Ista sekunda v novih sličicah: timeline ob menjavi fps ostane na svojih sekundah (withFrameRate)
     const currentFrame = Math.round(this.now() * fps / this.fps)
     if (this.ltcFrame !== null) { this.ltcFrame = Math.round(this.ltcFrame * fps / this.fps); this.ltcShown = -Infinity; this.ltcShownExact = -Infinity }
     this.fps = fps
-    if (this.playing) this.play(currentFrame)
+    if (this.playing) this.replay(currentFrame)
     else this.frame = currentFrame
   }
 }

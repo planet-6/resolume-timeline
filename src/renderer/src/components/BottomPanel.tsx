@@ -13,7 +13,7 @@ import { frameKeyframes, lowerBound } from '../../../shared/automation'
 import { TOUCH } from '../touch'
 import { infoStore } from '../infoStore'
 import { cleanClipName } from '../clipName'
-import { contentEndFrames } from './Setlist'
+import { contentEndFrames } from '../../../shared/concert'
 import { shortDuration } from './CardRow'
 
 // Inspector v desnem doku (F2e). Brez izbire: splošni Inspector (podatki timelinea). Z izbranim

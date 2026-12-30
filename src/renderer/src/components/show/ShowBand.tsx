@@ -369,7 +369,7 @@ export function ShowHealth(p: HealthProps) {
         : <span className={`sd-h-sum${dangers ? ' bad' : nWarn ? ' warn' : ''}`}>{summary}</span>}
       {!p.detached && <span className="sd-h-sep" />}
       {noLtc
-        ? <span className="sd-h-item bad shrink" title={`${noLtc.detail}`}><i className="bad" /><b>NO LTC</b><span className="sd-h-more">{ltcName}{ago(ltcSince)} · the timeline is not following timecode</span></span>
+        ? <span className="sd-h-item bad shrink" title={`${noLtc.detail}`}><i className="bad" /><b>NO LTC</b><span className="sd-h-more">{ltcName}{ago(ltcSince)} · no timecode comes in</span></span>
         : <span className="sd-h-item" title={isLtc && p.ltcActive ? `Receiving ${ltcName} ${ltcRawTc}${offsetNote ? ` (with the offset ${p.ltcOffset} from Rig settings)` : ''}` : undefined}><i className={ltc.cls} />{ltc.text}</span>}
       {p.anyLtcTimeline && (
         <button className={`sd-h-follow${p.followTc ? ' on' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()}
