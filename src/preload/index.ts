@@ -21,6 +21,7 @@ const api = {
   recordStart: (): Promise<{ ok: boolean; file: string | null; dir: string; cancelled?: boolean }> => ipcRenderer.invoke('record:start'),
   recordStop: () => ipcRenderer.invoke('record:stop'),
   arenaRecPublish: (state: unknown) => ipcRenderer.invoke('record:publish', state),
+  arenaRecGet: (): Promise<unknown> => ipcRenderer.invoke('record:get'),
   // Arena je posnetek zaključila sama, čaka na clip ali ga ni shranila (main/recorder.ts)
   onRecWatch: on<RecordWatch>('rec:watch'),
   clockPublish: (status: unknown) => ipcRenderer.invoke('clock:publish', status),

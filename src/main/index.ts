@@ -43,7 +43,7 @@ host.addSink((channel, payload) => {
 
 const ENGINE_CHANNELS: Record<string, string> = {
   'engine:play': 'play', 'engine:stop': 'stop', 'engine:locate': 'locate', 'engine:getState': 'getState',
-  'record:start': 'recordStart', 'record:stop': 'recordStop', 'record:publish': 'arenaRecPublish', 'clock:publish': 'clockPublish', 'clock:get': 'clockGet',
+  'record:start': 'recordStart', 'record:stop': 'recordStop', 'record:publish': 'arenaRecPublish', 'record:get': 'arenaRecGet', 'clock:publish': 'clockPublish', 'clock:get': 'clockGet',
   'remote:command': 'remoteCommand',
   'show:loadDirect': 'loadShowDirect', 'show:select': 'selectShow',
   'session:get': 'sessionGet', 'session:set': 'sessionSet',

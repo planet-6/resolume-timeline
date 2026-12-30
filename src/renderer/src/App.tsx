@@ -1994,9 +1994,20 @@ export default function App() {
 
   // The app window reports its recording state to tablets and phones and takes their requests;
   // they show the window's state as their own
+  // Okno, naloženo znova sredi snemanja, stanje prevzame od enginea: sicer bi javilo, da ne snema,
+  // Arena pa bi snemala čez konec pesmi. Začetka, ki ga je vodilo prejšnje okno, ne more dokončati: prekliče ga
+  const [recKnown, setRecKnown] = useState(REMOTE)
   useEffect(() => {
-    if (!REMOTE) { api.arenaRecPublish?.(arenaRec); return }
-  }, [arenaRec])
+    if (REMOTE) return
+    api.arenaRecGet().then((r: ArenaRec | null) => {
+      if (!r || arenaRecRef.current.state !== 'idle' || arenaRecRef.current.armed) return
+      if (r.state === 'starting') api.recordStop()
+      else setArenaRec(r)
+    }, () => {}).finally(() => setRecKnown(true))
+  }, [setArenaRec])
+  useEffect(() => {
+    if (!REMOTE && recKnown) api.arenaRecPublish?.(arenaRec)
+  }, [arenaRec, recKnown])
   useEffect(() => {
     if (REMOTE) {
       const adopt = (r: ArenaRec | null) => { if (r) setArenaRec(r) }
