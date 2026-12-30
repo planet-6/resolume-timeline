@@ -28,9 +28,9 @@ async function main() {
     return { ok: r.data?.entries.length === 2 && !!r.path && c.data?.entries.length === 2 && c.path === null, detail: `${r.data?.entries.length} / ${c.data?.entries.length}` }
   })
   await scenario('files/timeline brez markerjev in premor brez dolzine dobita privzeto', async () => {
-    const e = structuredClone(good); delete e[0].show.markers; e.push({ id: 'p', type: 'break' })
+    const e = structuredClone(good); delete e[0].show.markers; e.push({ id: 'p', type: 'break' }, { id: 'q', type: 'break', duration: '45:00' })
     const r = readShowfile(put('m.rtshow', file(e))) as any, es = r.data?.entries ?? [], same = fillEntries(good) as any[]
-    return { ok: Array.isArray(es[0]?.show.markers) && es[2]?.duration === '00:20:00:00' && es[2]?.notes === '' && same.every((x, i) => x === good[i]), detail: err(r).slice(0, 60) }
+    return { ok: Array.isArray(es[0]?.show.markers) && es[2]?.duration === '00:20:00:00' && es[2]?.notes === '' && es[3]?.duration === '00:45:00:00' && same.every((x, i) => x === good[i]), detail: err(r).slice(0, 60) }
   })
   await scenario('files/uvoz timelinea: showfile in smeti dobijo sporocilo', async () => {
     const r = [readShowJson(put('sf.json', file(good))), readShowJson(put('j.json', { a: 1 })), readShowJson(put('g.json', good[0].show))] as any[]

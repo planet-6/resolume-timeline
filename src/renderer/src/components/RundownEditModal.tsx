@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { frameStore } from '../frameStore'
 import { useEscape } from './useEscape'
-import type { RundownEntry, BreakEntry, ShowEntry } from '../../../shared/concert'
+import { breakDuration, type RundownEntry, type BreakEntry, type ShowEntry } from '../../../shared/concert'
 import { retime } from '../../../shared/frameRate'
 import { TAG_COLORS } from '../theme'
 import { framesToSmpte } from './timeUtils'
@@ -23,16 +23,6 @@ interface Updates {
   clock?: { source: TcSource; offset: string; freewheelFrames: number }   // timeline: which timecode it follows
   frameRate?: number
   tempo?: { bpm?: number; beatsPerBar?: number; downbeat?: string; tempoResync?: 'start' | 'off' }  // undefined = none / default
-}
-
-/** Dolžina premora: 20 (minute), 20:00, 1:20:00 ali s sličicami; null = ni čas. */
-function breakDuration(raw: string): string | null {
-  const p = raw.trim().split(/[:;]/)
-  if (p.length > 4 || !p.every(x => /^\d{1,3}$/.test(x))) return null
-  const n = p.map(Number)
-  const [h, m, s, f] = n.length === 4 ? n : n.length === 3 ? [...n, 0] : [0, n[0], n[1] ?? 0, 0]
-  if (s > 59 || f > 99 || h > 99 || (n.length > 2 && m > 59)) return null
-  return [h + Math.floor(m / 60), m % 60, s, f].map(x => String(x).padStart(2, '0')).join(':')
 }
 
 export type TcSource = 'internal' | 'ltc-a' | 'ltc-b'

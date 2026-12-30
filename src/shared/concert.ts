@@ -86,6 +86,16 @@ export function isValidShow(s: any): s is Show {
  *  (okno ga bere brez preverjanja). Nič drugega se ne dopolnjuje. */
 export const fillShow = (s: any): any => s && typeof s === 'object' && s.markers == null ? { ...s, markers: [] } : s
 
+/** Dolžina premora: 20 (minute), 20:00, 1:20:00 ali s sličicami; null = ni čas. */
+export function breakDuration(raw: string): string | null {
+  const p = raw.trim().split(/[:;]/)
+  if (p.length > 4 || !p.every(x => /^\d{1,3}$/.test(x))) return null
+  const n = p.map(Number)
+  const [h, m, s, f] = n.length === 4 ? n : n.length === 3 ? [...n, 0] : [0, n[0], n[1] ?? 0, 0]
+  if (s > 59 || f > 99 || h > 99 || (n.length > 2 && m > 59)) return null
+  return [h + Math.floor(m / 60), m % 60, s, f].map(x => String(x).padStart(2, '0')).join(':')
+}
+
 /** Vnosi rundowna iz datoteke ali seje: polja, brez katerih bi se kartica ali show view sesula,
  *  dobijo privzeto vrednost. Poln vnos ostane isti objekt. */
 export function fillEntries(entries: unknown): unknown {
@@ -95,6 +105,8 @@ export function fillEntries(entries: unknown): unknown {
     const need: Record<string, unknown> = e.type === 'break'
       ? { label: 'Break', duration: '00:20:00:00', color: '#333333', notes: '' }
       : { color: '#56636e', notes: '' }
+    // Starejše verzije so dolžino premora shranile, kot je bila vpisana (45:00)
+    if (e.type === 'break' && typeof e.duration === 'string') need.duration = breakDuration(e.duration) ?? need.duration
     const missing = Object.entries(need).filter(([k]) => typeof e[k] !== 'string' || (k === 'duration' && !isTime(e[k])))
     const show = e.type === 'show' ? fillShow(e.show) : undefined
     return missing.length || show !== e.show ? { ...e, ...Object.fromEntries(missing), ...(show !== e.show ? { show } : {}) } : e
