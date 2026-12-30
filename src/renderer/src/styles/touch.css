@@ -25,7 +25,7 @@ html.touch .lanes-viewport * { touch-action: none; }
 
 /* Buttons, chips, menus */
 html.touch-large .btn { min-height: var(--target-min); }
-html.touch-large .btn-sm, html.touch-large .btn-icon { height: 30px; min-width: 30px; }
+html.touch-large .btn-sm { height: 30px; min-width: 30px; }
 html.touch-large .chip { height: 24px; }
 html.touch-large .dropdown-item { height: 40px; }
 html.touch-large .ctx-btn { height: 38px; }
@@ -39,20 +39,14 @@ html.touch-large .lane-toggle { width: 30px; height: 30px; }
 html.touch-large .lane-tool { width: 28px; height: 28px; }
 html.touch-large .lane-expand { width: 28px; }
 html.touch-large .transition-chip { height: 28px; padding: 0 6px; }
-html.touch-large .auto-title, html.touch-large .auto-line { height: 28px; }
-html.touch-large .auto-label { height: 28px; }
 html.touch-large .lane-resize-handle { height: 14px; }
-html.touch-large .bp-resize-handle { height: 14px; }
 
 /* Inspector */
-html.touch-large .bp-tab { height: 34px; }
-html.touch-large .bp-row { min-height: 40px; }
 html.touch-large input[type="range"] { height: 28px; }
 html.touch-large input[type="range"]::-webkit-slider-thumb { width: 22px; height: 26px; }
 html.touch-large input[type="checkbox"] { width: 22px; height: 22px; }
 
 /* Rundown: the card tools are always there (no hover on a touch screen) */
-/* …so the name stops before them */
 /* SETUP kartice (F2a): ✎ je vedno viden */
 html.touch .card-edit { display: inline-flex; }
 
@@ -102,7 +96,6 @@ html.touch-large .tr-bpm { flex-basis: 124px; }
 
 /* Lane / layer resize handles a finger can catch, in both sizes */
 html.touch:not(.touch-large) .lane-resize-handle { height: 12px; }
-html.touch:not(.touch-large) .bp-resize-handle { height: 12px; }
 
 /* Scroll | Edit (what one finger does on the timeline) */
 .touch-tool { flex-shrink: 0; }

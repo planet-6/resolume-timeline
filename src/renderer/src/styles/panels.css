@@ -12,124 +12,7 @@
   color: var(--text-dim); font-size: var(--fs-ui);
 }
 
-.bp-resize-handle {
-  height: 4px; flex-shrink: 0; cursor: ns-resize; touch-action: none;   /* a finger drag resizes, the page doesn't take it */
-  background: var(--bg-splitter); border-top: 1px solid var(--bg-gutter);
-}
-.bp-resize-handle:hover { background: var(--bg-hover); }
-
-.bp-header {
-  height: var(--panel-title-h); flex-shrink: 0;
-  display: flex; align-items: stretch; gap: 12px;
-  background: var(--bg-header); border-bottom: 1px solid var(--bg-gutter);
-}
-.bp-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-label); }
-.bp-stripe { width: 4px; align-self: stretch; flex-shrink: 0; margin-right: 4px; }
-.bp-layer { color: var(--text-hi); font-weight: 600; white-space: nowrap; }
-.bp-sep { color: var(--text-faint); }
-.bp-clip { color: var(--text); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.bp-tabs { display: flex; align-items: stretch; }
-.bp-tab {
-  padding: 0 12px; background: none; border: none; border-bottom: 2px solid transparent;
-  color: var(--text-dim); font-size: var(--fs-meta); font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer;
-}
-.bp-tab:hover { color: var(--text-hi); }
-.bp-tab.active { background: var(--bg-tab-active); color: var(--text-hi); border-bottom-color: var(--select); }
-
-.bp-actions { margin-left: auto; display: flex; align-items: center; gap: 1px; }
-.bp-actions .chip { margin-right: 8px; }
-.bp-header .btn { height: 100%; }
-.btn.bp-icon { padding: 0; width: var(--target-min); }
 .bottom-panel .btn.ghost:disabled { background: transparent; color: var(--text-disabled); cursor: default; }
-
-.bp-body { flex: 1; overflow-y: auto; overflow-x: hidden; background: var(--bg-lane); }
-.bottom-panel.docked .bp-body, .bottom-panel.docked .bp-params, .bottom-panel.docked .bp-param-grid { min-width: 0; max-width: 100%; }   /* F1: dok se ni smel pomikati vstran */
-.bp-empty { color: var(--text-dim); font-size: var(--fs-ui); padding: 12px; }
-
-/* Property / parameter rows: 24px including the 1px black separator */
-.bp-row {
-  height: var(--row-h); display: flex; align-items: center; gap: 8px; padding-right: 8px;
-  background: var(--bg-lane); border-bottom: 1px solid var(--bg-gutter);
-}
-.bp-label {
-  width: 150px; flex-shrink: 0; text-align: right;
-  color: var(--text-dim); font-size: var(--fs-meta); text-transform: uppercase; letter-spacing: 0.05em;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.bp-val { color: var(--text); font-size: var(--fs-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bp-val.mono, .bp-num { font-family: var(--font-tc); font-variant-numeric: tabular-nums; }
-.bp-num { width: 88px; flex-shrink: 0; }
-.bp-row .btn { height: 20px; }
-.bp-row-action { height: 36px; }
-.bp-row-action .btn { height: var(--target-min); }
-
-/* input[type=range] prefix: must outrank the global range rule in tokens.css */
-input[type=range].bp-slider {
-  flex: 1; min-width: 60px;
-  background: linear-gradient(to right, var(--scope-fill, var(--live-fill)) var(--pct), var(--bg-track) var(--pct));
-}
-/* Scope colours: layer parameters green, clip parameters orange */
-.bp-params.scope-layer { --scope: var(--scope-layer); --scope-fill: #3f8a6c; }
-.bp-params.scope-clip { --scope: var(--scope-clip); --scope-fill: #a8732c; }
-.bp-params input[type=range].bp-slider::-webkit-slider-thumb { background: var(--scope); }
-.bp-tab.scope-layer.active { box-shadow: inset 0 -2px 0 var(--scope-layer); }
-.bp-tab.scope-clip.active { box-shadow: inset 0 -2px 0 var(--scope-clip); }
-.bp-param.animated .bp-label { color: var(--scope); }
-.bp-keynav { display: flex; align-items: center; flex-shrink: 0; }
-.bp-keynav .btn { min-width: 20px; padding: 0 3px; font-size: var(--fs-micro); }
-.bp-dur-slider { flex: 0 1 360px; }
-
-.bp-toggle { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: var(--fs-ui); cursor: pointer; }
-.bp-toggle:has(input:disabled) { color: var(--text-disabled); cursor: default; }
-
-/* FIRE: mint outline, filled only while hovered (mint fill = on air) */
-.btn.bp-fire { background: transparent; box-shadow: inset 0 0 0 1px var(--live); color: var(--live); }
-.btn.bp-fire:hover:not(:disabled) { background: var(--live); color: var(--text-on-live); }
-.btn.bp-fire:disabled { background: transparent; box-shadow: inset 0 0 0 1px var(--bg-splitter); color: var(--text-disabled); }
-
-.btn.bp-auto { font-size: var(--fs-label); color: var(--text-dim); }
-.bp-kind { margin-right: 6px; color: var(--text-faint); text-transform: none; }
-.bp-select {
-  flex: 1; min-width: 60px; height: 20px; padding: 0 4px;
-  background: var(--bg-control); color: var(--text); border: none; font-size: var(--fs-ui);
-}
-.bp-select:disabled { color: var(--text-disabled); background: var(--bg-track); }
-.bp-param-toggle { flex: 1; min-width: 60px; }
-.btn.bp-auto.on { color: var(--scope, var(--live)); }
-.btn.bp-auto.key { color: var(--scope, var(--live)); font-size: var(--fs-body); }
-
-/* Parameter sections */
-.bp-section {
-  width: 100%; height: var(--row-h); display: flex; align-items: center; gap: 6px; padding: 0 8px;
-  background: var(--bg-header); border: none; border-bottom: 1px solid var(--bg-gutter);
-  color: var(--text); font-size: var(--fs-meta); font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; text-align: left;
-}
-.bp-section:hover { background: var(--bg-hover); }
-.bp-arrow { width: 10px; color: var(--text-dim); }
-.bp-section-count { color: var(--text-dim); font-weight: 400; }
-/* Wide screens: parameters flow into columns instead of one very long slider */
-.bp-param-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
-  column-gap: 1px; background: var(--bg-gutter);
-}
-
-/* Cue list (layer selected, no specific clip) */
-.bp-cue-row {
-  height: var(--row-h); display: flex; align-items: center; gap: 10px; padding-left: 10px;
-  background: var(--bg-lane); border-bottom: 1px solid var(--bg-gutter);
-  font-size: var(--fs-ui); cursor: pointer;
-}
-.bp-cue-row:hover { background: var(--bg-hover); }
-.bp-cue-row.sel, .bp-cue-row:focus-visible { background: var(--bg-control); }
-.bp-cue-swatch { width: 10px; height: 10px; flex-shrink: 0; }
-.bp-cue-slot { width: 32px; flex-shrink: 0; color: var(--text-dim); font-size: var(--fs-meta); }
-.bp-cue-name { flex: 1; min-width: 0; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bp-cue-time, .bp-cue-dur { width: 96px; flex-shrink: 0; text-align: right; color: var(--text); }
-.bp-cue-dur { color: var(--text-dim); }
-.bp-cue-row .btn { height: 100%; }
 
 /* ── Panel parametrov v doku (F2e, BottomPanel.tsx): Arenin vrstni red, Clip · Layer · Group spodaj.
    Mere iz design/project/setup/Parameters.dc.html in Inspector.dc.html ── */
@@ -415,7 +298,7 @@ input.ip-tcin:disabled { color: var(--text-disabled); }
   background: var(--bg-well); border: 1px solid var(--border-field); border-radius: 0;
   color: var(--text); font-size: var(--fs-ui); outline: none;
 }
-.modal-inp:focus, .smpte-input:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.modal-inp:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
 .modal-inp-mid { width: 150px; }
 .modal-sel { width: 80px; cursor: pointer; }
 .modal-sel-wide { width: 220px; cursor: pointer; }
@@ -423,26 +306,9 @@ input.ip-tcin:disabled { color: var(--text-disabled); }
 .modal-tc { width: 120px; }
 .modal-textarea { width: 100%; height: auto; padding: 6px 8px; resize: none; line-height: 1.4; }
 
-.modal-radio { display: flex; align-items: center; gap: 5px; margin-right: 8px; color: var(--text); font-size: var(--fs-ui); cursor: pointer; }
-.modal-radio input[type=radio] { cursor: pointer; accent-color: var(--live-fill); }
-
 .modal-swatches { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 0 4px; }
 .modal-swatch { width: 24px; height: 24px; border: none; border-radius: 0; cursor: pointer; }
 .modal-swatch.on { outline: 2px solid var(--select); outline-offset: 1px; }
-
-/* SMPTE offset input */
-.smpte-row { display: flex; align-items: flex-start; gap: 2px; }
-.smpte-sep { color: var(--text-dim); font-family: var(--font-tc); font-size: var(--fs-label); line-height: var(--target-min); }
-.smpte-field { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.smpte-input {
-  width: 40px; height: var(--target-min); padding: 0 4px;
-  background: var(--bg-well); border: 1px solid var(--border-field); border-radius: 0;
-  color: var(--text-hi); font-size: var(--fs-label); text-align: center; outline: none;
-  -moz-appearance: textfield;
-}
-.smpte-input::-webkit-inner-spin-button,
-.smpte-input::-webkit-outer-spin-button { -webkit-appearance: none; }
-.smpte-label { color: var(--text-dim); font-size: var(--fs-meta); letter-spacing: 0.06em; }
 
 .modal-footer {
   flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px;
@@ -483,16 +349,11 @@ input.ip-tcin:disabled { color: var(--text-disabled); }
 .deck-val { display: inline-flex; align-items: center; gap: 6px; }
 .deck-val .deck-dot { width: 8px; height: 8px; background: var(--deck-color); flex-shrink: 0; }
 .deck-val.missing { color: var(--danger); }
-.deck-now { color: var(--text-dim); }
 .modal-check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: var(--fs-ui); cursor: pointer; }
 
 /* Why Save is disabled, next to it (not only in its tooltip) */
 .modal-footer-error { padding: 6px 16px 0; color: var(--danger); font-size: var(--fs-meta); text-align: right; }
 .btn.modal-primary:disabled { opacity: 0.4; cursor: default; }
-
-/* The cue's slot is empty in Arena (missing.ts) */
-.bp-missing { color: var(--danger); font-weight: 700; }
-.bp-tc { margin-left: var(--sp-2); color: var(--text-faint); }
 
 /* Keyboard shortcuts (ShortcutSheet.tsx) */
 .keys-sheet { width: 560px; max-width: calc(100vw - 32px); max-height: calc(100vh - 64px); display: flex; flex-direction: column; }
@@ -515,13 +376,6 @@ input.ip-tcin:disabled { color: var(--text-disabled); }
 
 /* Pregled avtomatizacij (desni panel, izmenično s CLIPS) */
 .auto-panel { width: 280px; }
-.auto-panel-manual {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
-  border: none; border-bottom: 1px solid var(--bg-gutter); background: color-mix(in srgb, var(--loop) 18%, var(--bg-well));
-  color: var(--loop); font-size: var(--fs-ui); font-weight: 700; text-align: left; cursor: pointer;
-}
-.auto-panel-manual span { color: var(--text-hi); font-weight: 600; white-space: nowrap; }
-.auto-panel-manual:hover { background: color-mix(in srgb, var(--loop) 28%, var(--bg-well)); }
 .ap-group { border-bottom: 1px solid var(--bg-gutter); }
 .ap-group-head {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px;
@@ -539,30 +393,12 @@ input.ip-tcin:disabled { color: var(--text-disabled); }
 .ap-name { font-size: var(--fs-label); font-weight: 600; color: var(--text-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ap-sub { font-size: var(--fs-meta); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ap-spark { flex-shrink: 0; }
-.ap-spark-base { stroke: var(--bg-splitter); stroke-width: 1; }
-.ap-spark-line { fill: none; stroke: color-mix(in srgb, var(--layer-color) 55%, var(--text-hi)); stroke-width: 1.5; }
 .ap-row.off .ap-name { color: var(--text-faint); text-decoration: line-through; }
-.ap-row.off .ap-spark-line { stroke: var(--text-faint); }
 .ap-row.ovr .ap-sub { color: var(--loop); }
-.ap-row.ovr .ap-spark-line { stroke: var(--loop); }
 .ap-row.broken .ap-name { color: var(--danger); }
-
-/* Inšpektor: trajanje kot timecode polje, brisanje daleč od ✕ */
-.bp-tc {
-  width: 104px; height: var(--target-min); padding: 0 6px; background: var(--bg-well); color: var(--text-hi);
-  border: none; box-shadow: inset 0 0 0 1px var(--border-field); font-size: var(--fs-label);
-}
-.bp-tc:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
-.bp-tc:disabled { color: var(--text-dim); box-shadow: none; background: transparent; }
-.btn.bp-delete { margin-left: auto; margin-right: 12px; }
-/* Fire in Delete clip vedno vidna na dnu inšpektorja (prej pod robom okna in 1400 px narazen) */
-.bp-row-action { position: sticky; bottom: 0; z-index: 2; background: var(--bg-header); box-shadow: 0 -1px 0 var(--bg-gutter); }
-.btn.bp-delete { margin-left: 24px; margin-right: 0; }
-.bp-val.bp-offline { color: var(--text-faint); }
 
 /* F3b: panel Automation kot pregled / navigator (skupina, njeni layerji zamaknjeni, ena vrstica na
    stezo z značko lastnika in mini krivuljo v slogu lastnika) */
-.auto-panel .auto-panel-manual { display: none; }
 .ap-manual {
   display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--bg-gutter);
   background: color-mix(in srgb, var(--loop) 14%, var(--bg-well)); font-size: var(--fs-label);

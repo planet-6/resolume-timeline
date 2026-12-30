@@ -78,7 +78,6 @@
 
   /* Metrics */
   --row-h: 24px;
-  --row-h-touch: 44px;
   --target-min: 24px;
   --panel-title-h: 24px;
   --tabs-h: 36px;      /* zgornja vrstica (F2a) */
@@ -88,24 +87,6 @@
   --group-none: #7a7a7a;  /* rail of a group without a Resolume colour tag */
   --browser-w: 260px;
   --radius-chip: 2px;
-
-  /* Legacy aliases - older rules still use these names */
-  --c0: var(--bg-gutter);
-  --c1: var(--bg-well);
-  --c2: var(--bg-lane);
-  --c3: var(--bg-lane-alt);
-  --c4: var(--bg-control);
-  --c5: var(--bg-gutter);
-  --c6: var(--bg-splitter);
-  --c7: var(--border-field);
-  --c8: var(--text-faint);
-  --c9: var(--text-dim);
-  --ca: var(--text);
-  --cb: var(--text-hi);
-  --blue: var(--select);
-  --blue2: var(--select);
-  --red: var(--danger-fill);
-  --red2: var(--danger);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -136,8 +117,6 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
 .btn:disabled { color: var(--text-disabled); background: var(--bg-track); cursor: default; }
 .btn.on-live { background: var(--live); color: var(--text-on-live); }
-.btn.on-select { background: var(--select); color: var(--text-on-live); }
-.btn.on-danger { background: var(--danger-fill); color: var(--text-hi); }
 .btn.ghost { background: transparent; color: var(--text-dim); }
 /* On/off toggle: "on" is a 2px underline, not a full fill (fills are reserved for states) */
 .btn.toggle.on { color: var(--text-hi); box-shadow: inset 0 -2px 0 var(--select); }
@@ -153,7 +132,6 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
   background: var(--bg-control); color: var(--text-dim);
 }
 .chip.live { background: var(--live-deep); color: var(--live); }
-.chip.live-outline { background: transparent; box-shadow: inset 0 0 0 1px var(--live); color: var(--live); }
 .chip.select { background: var(--select); color: var(--text-on-live); }
 .chip.next { background: transparent; box-shadow: inset 0 0 0 1px var(--next); color: var(--next); }
 .chip.warn { background: transparent; box-shadow: inset 0 0 0 1px var(--loop); color: var(--loop); }
@@ -197,11 +175,6 @@ input[type=checkbox] { accent-color: var(--text-dim); width: 14px; height: 14px;
 }
 .btn-sm:hover { background: var(--bg-hover); color: var(--text-hi); }
 .btn-sm.active { background: var(--select); color: var(--text-on-live); }
-.btn-icon {
-  min-width: 22px; height: 22px; background: transparent; border: none; cursor: pointer;
-  color: var(--text-dim); font-size: 13px; display: inline-flex; align-items: center; justify-content: center;
-}
-.btn-icon:hover { color: var(--text-hi); background: var(--bg-hover); }
 
 .spacer { flex: 1; }
 .dirty-dot { color: var(--select); font-size: 9px; margin-left: 5px; vertical-align: middle; }
