@@ -745,6 +745,9 @@ export default function App() {
     api.sessionGet().then((s: any) => { if (s?.rundown) adoptSession(s, s.rev ?? null) }, () => {})
       .finally(() => { st.busy = false; if (st.again) { st.again = false; fullFetchRef.current() } })
   }
+  const pushFailsRef = useRef(0)
+  const pushRetryRef = useRef<ReturnType<typeof setTimeout>>()
+  const catchUpRef = useRef<() => Promise<void>>(async () => {})
   const pushSession = useCallback(async () => {
     // One push at a time: the next one must carry the revision the previous one created
     if (pushingRef.current) return
@@ -760,30 +763,54 @@ export default function App() {
       // Samo novejša revizija: odgovor, ki pride za celim branjem seje, ne sme vzeti njene osnove
       if (ok && r.rev > (sessionRevRef.current ?? -1)) { sessionRevRef.current = r.rev; baseRef.current = cur.rundown }
       else if (r?.data) { sessionRevRef.current = null; baseRef.current = null; adoptSession(r.data, r.rev) }
-    } catch { lastSyncedRef.current = null /* retried with the next change */ }
+      pushFailsRef.current = 0
+    } catch {
+      // Ni prišlo do enginea: znova čez nekaj sekund (ali ob vrnjeni povezavi), ne šele z naslednjo spremembo
+      lastSyncedRef.current = null
+      const retry = () => {
+        clearTimeout(pushRetryRef.current)
+        pushRetryRef.current = setTimeout(() => { catchUpRef.current().catch(retry) }, Math.min(30000, 2000 * 2 ** pushFailsRef.current++))
+      }
+      retry()
+    }
     finally { pushingRef.current = false }
     // Changed while the push was on its way (not after a refusal: this UI now shows the
     // engine's session, its own state is the one that was refused)
     if (ok && !sameSynced({ ...autosaveRef.current }, lastSyncedRef.current)) pushSession()
   }, [adoptSession])
-  const fetchSession = useCallback(async (startup: boolean) => {
+  const fetchSession = useCallback(async () => {
     const s = await api.sessionGet()
     if (!s?.rundown) return
-    // At startup the newer of the engine's session and this window's own autosave wins; a
-    // tablet always shows the engine's
-    if (!startup || REMOTE || !_restored || (s.savedAt ?? 0) > _restored.savedAt) {
+    // The newer of the engine's session and this window's own autosave wins; a tablet always
+    // shows the engine's
+    if (REMOTE || !_restored || (s.savedAt ?? 0) > _restored.savedAt) {
       adoptSession(s, s.rev ?? null)
       // Notice only for unsaved work that autosave didn't write
-      if (startup && !REMOTE) setRestoredAt(s.showfile && !s.showfile.autosave && s.showfileDirty ? s.savedAt ?? null : null)
+      if (!REMOTE) setRestoredAt(s.showfile && !s.showfile.autosave && s.showfileDirty ? s.savedAt ?? null : null)
     } else { sessionRevRef.current = s.rev ?? null; baseRef.current = s.rundown }
   }, [adoptSession])
+  // Po izpadu povezave: seja enginea, in če je med tem ni spremenil nihče drug, še urejanje, ki do
+  // njega ni prišlo. Izbrani timeline in SHOW ostaneta enginova: GO, pritisnjen med izpadom, se ne
+  // sme zgoditi z zamudo
+  catchUpRef.current = async () => {
+    const s = await api.sessionGet()
+    if (!s?.rundown) return
+    if (lastSyncedRef.current || s.rev !== sessionRevRef.current) {
+      if (!lastSyncedRef.current && sessionRevRef.current !== null) infoStore.flash('Your last change did not get through: the timeline was changed on another device meanwhile', 8000)
+      adoptSession(s, s.rev ?? null)
+      return
+    }
+    if (rundownRef.current.some(e => e.id === s.activeId)) { activeIdRef.current = s.activeId; setActiveId(s.activeId) }
+    setShowMode(!!s.showMode)
+    setTimeout(pushSession, 250)
+  }
   useEffect(() => {
     let live = true, timer: ReturnType<typeof setTimeout> | undefined
     // A tablet must not push its empty start state over the real session: it only becomes
     // ready after reading it (retried until the app answers)
     // The app window with its own autosave can start without the engine; one without (a first
     // start, a fresh browser) waits for it like a tablet, or its empty state would replace it
-    const first = () => fetchSession(true).then(
+    const first = () => fetchSession().then(
       () => { if (live) setSessionReady(true) },
       () => { if (!live) return; if (REMOTE || !_restored) timer = setTimeout(first, 2000); else setSessionReady(true) })
     first()
@@ -793,8 +820,8 @@ export default function App() {
       if (!data) { fullFetchRef.current(); return }
       adoptSession(data, rev, prevRev)
     })
-    const unsubRe = api.onReconnect(() => { fetchSession(false).catch(() => {}) })
-    return () => { live = false; clearTimeout(timer); unsub(); unsubRe() }
+    const unsubRe = api.onReconnect(() => { catchUpRef.current().catch(() => {}) })
+    return () => { live = false; clearTimeout(timer); clearTimeout(pushRetryRef.current); unsub(); unsubRe() }
   }, [adoptSession, fetchSession])
   useEffect(() => {
     if (!sessionReady) return
