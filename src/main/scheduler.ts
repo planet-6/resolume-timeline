@@ -237,7 +237,7 @@ export class Scheduler {
   // ključ layerja → cue. Engine počisti layer samo, dokler je na njem tak clip (skok na mesto brez
   // clipa, drug timeline): clip, ki ga je operater sprožil z roko, ni naš in ostane, na kateremkoli
   // layerju. Za razliko od activeCue preživi UNLINK / RELINK; pozabi se, ko layer počistimo sami ali
-  // ko poizvedba pokaže, da clipa tam ni več (operater ga je zamenjal ali ugasnil).
+  // ko poizvedba pokaže, da clipa tam ni več (operater ga je zamenjal ali ugasnil). Po RELINK pove, kaj še igra (attach).
   private ownCue = new Map<number, ClipCue>()
   // Zagon sredi showa (po sesutju aplikacije): clipi timelinea so morda še v Areni, engine pa jih
   // ni povezal sam. Enkrat, iz prve kompozicije, ko je timeline naložen: clip, ki je povezan na
@@ -1666,8 +1666,8 @@ export class Scheduler {
       this.ownCue.delete(layer)
       this.restoreLayer(layer)
     }
-    // Clipi, ki so naši, pa jih zgornja zanka ne vidi (activeCue je po RELINK prazen; cue
-    // prejšnjega timelinea): ko jih v Areni ni več, layer ni več naš. Tu se nič ne pošlje.
+    // Clipi, ki so naši, pa jih zgornja zanka ne vidi (cue prejšnjega
+    // timelinea): ko jih v Areni ni več, layer ni več naš. Tu se nič ne pošlje.
     for (const [layer, cue] of this.ownCue) {
       if (this.activeCue.get(layer) === cue.id && cues.has(cue.id)) continue
       if (this.polledOn(layer, cue, layers, polledAt) !== false) continue
@@ -1762,9 +1762,14 @@ export class Scheduler {
     this.wasInside.clear()
     this.paramWinner.clear()
     this.tempoSent = null   // tempo timelinea gre spet v Areno
-    // Which clip is on air is not known any more (the operator may have triggered others):
-    // the next Play / move connects the timeline's clips again instead of only moving them
+    // Naš clip, ki po poizvedbah še igra (ownCue), se ne sproži znova: ponovni connect bi ga na izhodu za
+    // hip vrgel na začetek. Dobi samo položaj; če ga je operater ravno zamenjal, to med predvajanjem
+    // ugotovi superviseClips in clip sproži. Ostali se ob naslednjem premiku povežejo znova
     this.activeCue.clear()
+    for (const t of this.show?.tracks ?? []) if (t.type === 'layer') {
+      const layer = this.keyOf(t as LayerTrack), own = this.ownCue.get(layer)
+      if (own && (t as LayerTrack).clips.some(c => c.id === own.id)) this.activeCue.set(layer, own.id)
+    }
     this.forgetAir()
   }
 
