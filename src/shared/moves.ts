@@ -7,6 +7,9 @@ import type { FrameKeyframe } from './automation'
 /** Smallest change that counts as a move (normalised 0..1 range). */
 export const MIN_DELTA = 0.01
 
+/** Kratek del pod MIN_DELTA je še del počasnega prehoda, če do naslednjega ključa ni več kot toliko sličic (daljši je mirovanje). */
+const SLOW_GAP = 50
+
 export interface Move {
   from: number            // frame the move starts
   to: number              // frame it ends (= from for a step: hold, choice, on / off)
@@ -40,8 +43,19 @@ function stepMoves(kfs: readonly FrameKeyframe[]): Move[] {
 function rangeMoves(kfs: readonly FrameKeyframe[]): Move[] {
   const out: Move[] = []
   let cur: Move | null = null
+  // Posnetek (AUTO-KEY) je iz drobnih korakov: počasen fade 0 -> 100 % ima vsak korak pod MIN_DELTA. Koraki v isto
+  // smer se seštejejo v en prehod; vrne zadnji ključ takega niza
+  const small = (i: number) => i < kfs.length && kfs[i - 1].curve !== 'hold' && kfs[i].frame - kfs[i - 1].frame <= SLOW_GAP
+    && kfs[i].value !== kfs[i - 1].value && Math.abs(kfs[i].value - kfs[i - 1].value) < MIN_DELTA
+  const slowEnd = (i: number) => {
+    const dir = Math.sign(kfs[i].value - kfs[i - 1].value)
+    while (small(i + 1) && Math.sign(kfs[i + 1].value - kfs[i].value) === dir) i++
+    return i
+  }
   for (let i = 1; i < kfs.length; i++) {
-    const a = kfs[i - 1], b = kfs[i]
+    const a = kfs[i - 1]
+    if (small(i)) i = slowEnd(i)
+    const b = kfs[i]
     if (Math.abs(b.value - a.value) < MIN_DELTA) { cur = null; continue }   // flat: ends a move
     if (a.curve === 'hold' || b.frame === a.frame) {
       // A hold jumps at the next key
