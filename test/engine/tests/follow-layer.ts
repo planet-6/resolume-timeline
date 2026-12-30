@@ -32,7 +32,13 @@ function compFor(show: any, move: Map<number, number>) {
   return { decks: [{ id: 1, name: { value: 'A' }, selected: { value: true } }], layers: layers.map((t: any, i: number) => ({ id: t.resolumeLayerId, name: { value: t.name }, clips: slots[i], video: { opacity: { id: 1, valuetype: 'ParamRange', min: 0, max: 1, value: CUR } }, master: { id: 2, valuetype: 'ParamRange', min: 0, max: 1, value: CUR } })) }
 }
 const layersOf = (s: any) => s.tracks.filter((t: any) => t.type === 'layer')
-const F = (t: string, fps: number) => smpteToFrames(t, fps)
+// Isti casi se berejo na vsaki slicici: brez predpomnilnika je slo za razclenjevanje pol casa testa
+const framesOf = new Map<number, Map<string, number>>()
+const F = (t: string, fps: number) => {
+  let m = framesOf.get(fps); if (!m) framesOf.set(fps, m = new Map())
+  let f = m.get(t); if (f === undefined) m.set(t, f = smpteToFrames(t, fps))
+  return f
+}
 // Clip, ki ga layer igra na slicici f (zadnji zaceti cue, ki se ni koncan)
 function playing(t: any, f: number, fps: number) {
   let best: any = null, bs = -1
