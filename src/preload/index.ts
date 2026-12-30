@@ -39,8 +39,8 @@ const api = {
   getState: (): Promise<EngineState> => ipcRenderer.invoke('engine:getState'),
 
   loadShow: (): Promise<Show | null> => ipcRenderer.invoke('show:load'),
-  saveShow: (show: Show): Promise<string | null> => ipcRenderer.invoke('show:save', show),
-  openShowFile: (): Promise<{ show: Show; filePath: string } | null> => ipcRenderer.invoke('show:open'),
+  saveShow: (show: Show): Promise<string | { error: string } | null> => ipcRenderer.invoke('show:save', show),
+  openShowFile: (): Promise<{ show: Show; filePath: string } | { error: string } | null> => ipcRenderer.invoke('show:open'),
   loadShowDirect: (show: Show, seq?: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('show:loadDirect', show, seq),
   loadShowDelta: (sent: unknown, baseSeq: number, seq: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('engine:loadShowDelta', sent, baseSeq, seq),
   // LTC z vhoda kartice prek CoreAudio pomočnika (vsak kanal)
@@ -59,6 +59,7 @@ const api = {
   sessionSet: (data: unknown, baseRev: number | null): Promise<{ ok: boolean; rev: number; data?: any }> =>
     ipcRenderer.invoke('session:set', data, clientId, baseRev),
   onSession: on<{ data: any; from: string | null; rev: number }>('session:changed'),
+  onSessionWritten: on<{ error: string | null }>('session:written'),
   onReconnect: (_cb: () => void) => () => {},   // IPC doesn't drop
   onTransportCmd: on<{ cmd: 'play' | 'stop' | 'locate'; frame: number; playing: boolean; from: string | null }>('transport:cmd'),
   getRemoteServer: (): Promise<RemoteInfo> => ipcRenderer.invoke('remote:get'),
@@ -68,7 +69,7 @@ const api = {
   openOnUsbTablet: (serial: string): Promise<string | null> => ipcRenderer.invoke('remote:openUsb', serial),
   onRemoteChanged: on<RemoteInfo>('remote:changed'),
 
-  showfileOpen: (): Promise<{ data: any; path: string | null } | null> => ipcRenderer.invoke('showfile:open'),
+  showfileOpen: (): Promise<{ data: any; path: string | null } | { error: string } | null> => ipcRenderer.invoke('showfile:open'),
   showfileSaveAs: (name: string): Promise<string | null> => ipcRenderer.invoke('showfile:saveAs', name),
   showfileWrite: (path: string, data: unknown): Promise<{ ok: boolean; savedAt?: number; error?: string }> =>
     ipcRenderer.invoke('showfile:write', path, data),

@@ -452,6 +452,11 @@ export default function App() {
     _restored?.showfile && !_restored.showfile.autosave && _restored.showfileDirty ? _restored.savedAt : null)
   const [showfileSavedAt, setShowfileSavedAt] = useState<number | null>(null)
   const [showfileError, setShowfileError] = useState<string | null>(null)
+  // Datoteka, ki se ni odprla, uvozila, izvozila ali preimenovala: opozorilo v vrstici zdravja
+  const [fileNotice, setFileNotice] = useState<{ title: string; detail: string } | null>(null)
+  // Engine ne more zapisati seje (poln disk, pravice): po sesutju bi zadnje delo izginilo
+  const [sessionUnsaved, setSessionUnsaved] = useState<string | null>(null)
+  useEffect(() => REMOTE ? undefined : api.onSessionWritten?.((r: { error: string | null }) => setSessionUnsaved(r.error)), [])
   const [autosaveFailed, setAutosaveFailed] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showKeys, setShowKeys] = useState(false)   // the keyboard shortcuts sheet (?)
@@ -1446,7 +1451,8 @@ export default function App() {
     let path = sf.path
     if (path) {
       const r = await api.showfileRename(path, name).catch(() => null)
-      if (r?.path) path = r.path
+      if (!r?.ok) { setFileNotice({ title: 'Showfile not renamed', detail: 'the file could not be renamed: the name stays as it was' }); return }
+      path = r.path
     }
     setShowfile(s => ({ ...s, name, path }))
   }, [])
@@ -2100,6 +2106,8 @@ export default function App() {
     if (REMOTE) return   // files live on the computer running the app
     const result = await api.openShowFile()
     if (!result) return
+    if ('error' in result) { setFileNotice({ title: 'Timeline not imported', detail: result.error }); return }
+    setFileNotice(null)
     const idx = rundown.length
     const entry = makeShowEntry(result.show, null, idx)
     recordRundown()
@@ -2320,14 +2328,18 @@ export default function App() {
   // Export the active timeline as its own file (a copy; the showfile keeps it too)
   const handleExportTimeline = useCallback(async () => {
     if (REMOTE || !activeShowEntry) return   // files live on the computer running the app
-    await api.saveShow(activeShowEntry.show)
+    const r = await api.saveShow(activeShowEntry.show)
+    if (r) setFileNotice(typeof r === 'object' ? { title: 'Timeline not exported', detail: r.error } : null)
   }, [activeShowEntry])
 
   const handleOpenShowfile = useCallback(async () => {
     if (REMOTE) return
     const result = await api.showfileOpen()
     if (!result) return
-    if (!isShowfile(result.data)) { setShowfileError('That file is not a showfile.'); return }
+    if ('error' in result || !isShowfile(result.data)) {
+      setFileNotice({ title: 'Showfile not opened', detail: 'error' in result ? result.error : 'the file has no timelines' })
+      return
+    }
     const d: ShowfileData = result.data
     if (!(await flushShowfile())) return   // zadnje spremembe prejšnjega showfilea
     const entries = d.entries.map(e => e.type === 'show' ? { ...e, filePath: null, dirty: false } : e)
@@ -2345,7 +2357,7 @@ export default function App() {
     setRundown(entries); setActiveId(active)
     setShowfile({ name: d.name, path: result.path, autosave: d.autosave !== false, settings })
     setShowfileDirty(!result.path)
-    setShowfileError(null); setRestoredAt(null)
+    setShowfileError(null); setFileNotice(null); setRestoredAt(null)
   }, [clearSelection])
 
   // The app menu (File, Edit): the same commands as the top bar and the keys. Edit › Undo in a
@@ -3764,7 +3776,9 @@ export default function App() {
   const healthExtras = useMemo<HealthExtra[]>(() => [
     ...(ltcError && !REMOTE ? [{ key: 'ltc-input', level: 'warn' as const, title: ltcError.text, hint: ltcError.raw, onDismiss: () => setLtcError(null) }] : []),
     ...(autosaveFailed ? [{ key: 'autosave', level: 'warn' as const, title: 'Autosave failed', detail: 'not enough storage: save the timeline manually (⌘S)', onDismiss: () => setAutosaveFailed(false) }] : []),
-  ], [ltcError, autosaveFailed])
+    ...(sessionUnsaved ? [{ key: 'session', level: 'danger' as const, title: 'Session not saved', detail: 'the disk is full or not writable: a crash would lose the last changes', hint: sessionUnsaved }] : []),
+    ...(fileNotice ? [{ key: 'file', level: 'warn' as const, title: fileNotice.title, detail: fileNotice.detail, onDismiss: () => setFileNotice(null) }] : []),
+  ], [ltcError, autosaveFailed, sessionUnsaved, fileNotice])
   const healthNotes = useMemo<HealthNote[]>(() => restoredAt && !autosaveFailed ? [{
     key: `restored-${restoredAt}`, title: 'Restored unsaved changes',
     detail: `from the last session (${new Date(restoredAt).toLocaleString('en-GB')}). Autosave is off: save with ⌘S.`,
@@ -3788,7 +3802,9 @@ export default function App() {
       detail: `from the last session (${new Date(restoredAt).toLocaleString('en-GB')}). Autosave is off: save with ⌘S.`,
       onDismiss: () => setRestoredAt(null),   // brez New showfile (F6, P0)
     }] : []),
-  ], [ltcError, autosaveFailed, restoredAt])
+    ...(sessionUnsaved ? [{ key: 'session', level: 'warn' as const, text: 'Session not saved', detail: 'the disk is full or not writable: a crash would lose the last changes', hint: sessionUnsaved, onDismiss: () => setSessionUnsaved(null) }] : []),
+    ...(fileNotice ? [{ key: 'file', level: 'warn' as const, text: fileNotice.title, detail: fileNotice.detail, onDismiss: () => setFileNotice(null) }] : []),
+  ], [ltcError, autosaveFailed, restoredAt, sessionUnsaved, fileNotice])
   const relink = useCallback(() => requestUnlink(false), [requestUnlink])
   const dismissRecError = useCallback(() => setArenaRec({ error: null }), [setArenaRec])
   const moveBlocked = showMode ? 'leave SHOW to move them' : engineState.playing ? 'stop to move them'

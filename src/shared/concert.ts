@@ -77,9 +77,37 @@ export function isValidShow(s: any): s is Show {
   return !!s && typeof s === 'object' && Number.isFinite(s.frameRate) && s.frameRate >= 1 && s.frameRate <= 120 &&
     !!s.clock && typeof s.clock === 'object' && !!s.resolume && typeof s.resolume.host === 'string' &&
     Number.isFinite(s.resolume.oscPort) && Number.isFinite(s.resolume.restPort) &&
-    (s.markers === undefined || (Array.isArray(s.markers) && s.markers.every((m: any) => m && isTime(m.time)))) &&
+    Array.isArray(s.markers) && s.markers.every((m: any) => m && isTime(m.time)) &&
     (s.tempoMap === undefined || isTempoMap(s.tempoMap, isTime)) &&
     Array.isArray(s.tracks) && s.tracks.every(isTrack)
+}
+
+/** Timeline iz datoteke: seznam markerjev, ki ga ročno urejena ali tuja datoteka nima, je prazen
+ *  (okno ga bere brez preverjanja). Nič drugega se ne dopolnjuje. */
+export const fillShow = (s: any): any => s && typeof s === 'object' && s.markers == null ? { ...s, markers: [] } : s
+
+/** Vnosi rundowna iz datoteke ali seje: polja, brez katerih bi se kartica ali show view sesula,
+ *  dobijo privzeto vrednost. Poln vnos ostane isti objekt. */
+export function fillEntries(entries: unknown): unknown {
+  if (!Array.isArray(entries)) return entries
+  return entries.map((e: any) => {
+    if (!e || typeof e !== 'object') return e
+    const need: Record<string, unknown> = e.type === 'break'
+      ? { label: 'Break', duration: '00:20:00:00', color: '#333333', notes: '' }
+      : { color: '#56636e', notes: '' }
+    const missing = Object.entries(need).filter(([k]) => typeof e[k] !== 'string' || (k === 'duration' && !isTime(e[k])))
+    const show = e.type === 'show' ? fillShow(e.show) : undefined
+    return missing.length || show !== e.show ? { ...e, ...Object.fromEntries(missing), ...(show !== e.show ? { show } : {}) } : e
+  })
+}
+
+/** Zakaj rundowna iz datoteke ni mogoče odpreti: katera pesem je poškodovana. null = je v redu. */
+export function rundownProblem(entries: unknown): string | null {
+  if (!Array.isArray(entries) || !entries.length) return 'there are no timelines in it'
+  const i = entries.findIndex(e => !isValidRundown([e]))
+  if (i < 0) return null
+  const e = entries[i] as any, name = e?.type === 'show' && typeof e.show?.name === 'string' ? ` ("${e.show.name}")` : ''
+  return `entry ${i + 1}${name} is damaged`
 }
 
 /** A rundown read from storage or another UI can be used: entries with ids, valid shows. */

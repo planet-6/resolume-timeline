@@ -3,7 +3,7 @@ import { join } from 'path'
 import { readFileSync, writeFileSync } from 'fs'
 import crypto from 'crypto'
 import { loadAudioFile, AUDIO_EXTENSIONS } from './audio-file'
-import { EngineHost, appDataDir, showfilesDir, readShowfile } from './engine-host'
+import { EngineHost, appDataDir, showfilesDir, readShowfile, readShowJson } from './engine-host'
 import { SHOWFILE_EXT, showfileFileName } from '../shared/showfile'
 import { WebServer, lanAddresses } from './web-server'
 import { UsbTablets } from './usb-tablet'
@@ -86,18 +86,14 @@ ipcMain.handle('show:save', async (_e, show: Show) => {
     title: 'Save timeline', filters: SHOW_FILTER, defaultPath: `${show.name ?? 'show'}.json`,
   })
   if (!filePath) return null
-  writeFileSync(filePath, JSON.stringify(show, null, 2))
+  try { writeFileSync(filePath, JSON.stringify(show, null, 2)) } catch (e) { return { error: String((e as Error).message ?? e) } }
   return filePath
 })
 
 ipcMain.handle('show:open', async () => {
   const { filePaths } = await dialog.showOpenDialog({ title: 'Open timeline', filters: SHOW_FILTER, properties: ['openFile'] })
-  if (!filePaths[0]) return null
   // Only a timeline the app can run (a showfile or any other JSON would crash the editor)
-  try {
-    const show = JSON.parse(readFileSync(filePaths[0], 'utf-8'))
-    return isValidShow(show) ? { show, filePath: filePaths[0] } : null
-  } catch { return null }
+  return filePaths[0] ? readShowJson(filePaths[0]) : null
 })
 
 // Showfile: open (also an old .concert.json, converted) and choose where to save it
@@ -145,10 +141,15 @@ const remote: RemoteSettings = (() => {
   // A short or missing key (older settings, edited file) is replaced
   if (typeof r.key !== 'string' || r.key.length < 32) {
     r.key = newKey()
-    try { writeFileSync(REMOTE_FILE, JSON.stringify(r, null, 2)) } catch {}
+    try { writeFileSync(REMOTE_FILE, JSON.stringify(r, null, 2)) } catch (e) { console.warn('[remote]', e) }
   }
   return r
 })()
+let remoteSaveError: string | null = null
+const saveRemote = () => {
+  try { writeFileSync(REMOTE_FILE, JSON.stringify(remote, null, 2)); remoteSaveError = null }
+  catch (e) { remoteSaveError = `Tablet settings could not be saved: ${(e as Error).message}`; console.warn('[remote]', e) }
+}
 const webServer = new WebServer(host, join(__dirname, '../renderer'))
 const usb = new UsbTablets()
 let remoteError: string | null = null
@@ -158,7 +159,7 @@ function remoteInfo() {
   const urls = lan.map(a => `http://${a.address}:${remote.port}/?k=${remote.key}`)
   // urls[0] is the one to use (the QR code); the rest are other networks (virtual ones flagged)
   return { enabled: remote.enabled, running: webServer.running, port: remote.port, urls,
-    networks: lan.map(a => ({ name: a.name, virtual: a.virtual })), error: remoteError,
+    networks: lan.map(a => ({ name: a.name, virtual: a.virtual })), error: remoteError ?? remoteSaveError,
     network: remote.network, usbAutoOpen: remote.usbAutoOpen, usbUrl: `http://localhost:${remote.port}/?k=${remote.key}`, usb: usb.status() }
 }
 
@@ -174,8 +175,6 @@ async function applyRemote() {
   usb.setAutoOpen(remote.usbAutoOpen ? `http://localhost:${remote.port}/?k=${remote.key}` : null)
   usb.setPorts(remote.enabled && webServer.running ? [remote.port] : [])
 }
-
-const saveRemote = () => { try { writeFileSync(REMOTE_FILE, JSON.stringify(remote, null, 2)) } catch {} }
 
 // ── Mini show window (one laptop, no tablet: floats over Resolume) ──────────────
 

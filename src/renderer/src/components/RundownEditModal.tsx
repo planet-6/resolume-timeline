@@ -25,6 +25,16 @@ interface Updates {
   tempo?: { bpm?: number; beatsPerBar?: number; downbeat?: string; tempoResync?: 'start' | 'off' }  // undefined = none / default
 }
 
+/** Dolžina premora: 20 (minute), 20:00, 1:20:00 ali s sličicami; null = ni čas. */
+function breakDuration(raw: string): string | null {
+  const p = raw.trim().split(/[:;]/)
+  if (p.length > 4 || !p.every(x => /^\d{1,3}$/.test(x))) return null
+  const n = p.map(Number)
+  const [h, m, s, f] = n.length === 4 ? n : n.length === 3 ? [...n, 0] : [0, n[0], n[1] ?? 0, 0]
+  if (s > 59 || f > 99 || h > 99 || (n.length > 2 && m > 59)) return null
+  return [h + Math.floor(m / 60), m % 60, s, f].map(x => String(x).padStart(2, '0')).join(':')
+}
+
 export type TcSource = 'internal' | 'ltc-a' | 'ltc-b'
 const TC_RE = /^(\d{2}):([0-5]\d):([0-5]\d)[:;](\d{2})$/
 
@@ -87,7 +97,8 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
   const dbMatch = TC_RE.exec(downbeat.trim())
   const dbValid = !!dbMatch && Number(dbMatch[1]) < 24 && Number(dbMatch[4]) < Math.round(fps)
   const tempoValid = entry.type !== 'show' || (bpmValid && bpbValid && dbValid && freewheelValid)
-  const invalidReason = entry.type !== 'show' ? undefined
+  const breakTc = entry.type === 'break' ? breakDuration(duration) : null
+  const invalidReason = entry.type !== 'show' ? (breakTc ? undefined : 'Duration must be minutes, MM:SS or HH:MM:SS')
     : !tcValid ? `Start TC must be HH:MM:SS:FF (frames below ${Math.round(fps)})`
     : !bpmValid ? `BPM must be ${BPM_MIN}–${BPM_MAX}, or empty for none`
     : !bpbValid ? `Beats per bar must be a whole number ${BEATS_PER_BAR_MIN}–${BEATS_PER_BAR_MAX}`
@@ -97,7 +108,10 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
 
   const handleSave = () => {
     const updates: Updates = { color, notes }
-    if (entry.type === 'break') { updates.label = label || 'Break'; updates.duration = duration }
+    if (entry.type === 'break') {
+      if (!breakTc) return
+      updates.label = label || 'Break'; updates.duration = breakTc
+    }
     else {
       if (name.trim()) updates.name = name.trim()
       if (!tcValid || !tempoValid) return

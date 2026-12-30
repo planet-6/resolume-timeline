@@ -1,7 +1,7 @@
 // Crash/refresh recovery: the whole session (all timelines, unsaved edits included) is
 // mirrored to localStorage and restored on the next start. The showfile on disk is written by
 // its own autosave (App.tsx) or by Save.
-import { isValidRundown, type RundownEntry } from '../../shared/concert'
+import { fillEntries, isValidRundown, type RundownEntry } from '../../shared/concert'
 import type { ShowfileMeta } from '../../shared/showfile'
 
 const KEY = 'resolume-timeline:autosave:v1'
@@ -20,7 +20,8 @@ export function loadAutosave(): AutosaveData | null {
     const raw = localStorage.getItem(KEY)
     if (!raw) return null
     const data = JSON.parse(raw) as AutosaveData
-    return isValidRundown(data.rundown) ? data : null
+    const rundown = fillEntries(data.rundown)
+    return isValidRundown(rundown) ? { ...data, rundown } : null
   } catch (e) {
     console.warn('[autosave] restore failed', e)
     return null

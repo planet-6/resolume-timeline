@@ -11,10 +11,10 @@ import { Transport, smpteToFrames } from './transport'
 import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
 import { CompositionGate } from './composition-gate'
-import { openEventLog } from './event-log'
+import { logEvent, openEventLog } from './event-log'
 import { Scheduler, type LaneTarget, type FreeTarget } from './scheduler'
 import { rv } from '../shared/resolume'
-import { isValidRundown, isValidShow, type RundownEntry } from '../shared/concert'
+import { fillEntries, fillShow, isValidRundown, isValidShow, rundownProblem, type RundownEntry } from '../shared/concert'
 import { applyDelta, applyShowDelta } from '../shared/sessionDelta'
 import { cachedStringify } from '../shared/cachedJson'
 import { NativeLtc, listInputs, type NativeLtcMsg } from './ltc-native'
@@ -50,22 +50,39 @@ export function freeShowfilePath(dir: string, name: string, keep?: string): stri
   }
 }
 
-/** Reads a showfile, or an old .concert.json (timelines in their own files) as one. */
-export function readShowfile(file: string): { data: unknown; path: string | null } | null {
+/** Reads a showfile, or an old .concert.json (timelines in their own files) as one.
+ *  { error }: kaj je z datoteko narobe, za operaterja (null je samo preklican dialog). */
+export function readShowfile(file: string): { data: unknown; path: string | null } | { error: string } {
+  const base = path.basename(file)
   try {
     const d = JSON.parse(fs.readFileSync(file, 'utf8'))
-    if (isShowfile(d)) return { data: d, path: file }
-    if (!Array.isArray(d?.entries)) return null
+    // Naša datoteka, ki ne prestane pregleda: povej, kaj je narobe. Ne kot .concert.json (tam bi
+    // izpadle vse pesmi, tudi dobre: filePath je v showfileu vedno null)
+    if (d?.format === SHOWFILE_FORMAT) {
+      const data = { ...d, entries: fillEntries(d.entries) }
+      return isShowfile(data) ? { data, path: file } : { error: `${base}: ${rundownProblem(data.entries)}` }
+    }
+    if (!Array.isArray(d?.entries)) return { error: `${base} is not a showfile` }
     const entries = d.entries.map((e: any, i: number) => {
       if (e.type !== 'show') return { id: e.id ?? `b${i}`, type: 'break', label: e.label ?? 'Break', duration: e.duration ?? '00:20:00:00', color: e.color ?? '#333333', notes: e.notes ?? '' }
       let show = null
       try { show = e.filePath ? JSON.parse(fs.readFileSync(e.filePath, 'utf8')) : null } catch { /* missing file */ }
-      return show && { id: e.id ?? `s${i}`, type: 'show', show, filePath: null, dirty: false, color: e.color ?? '#56636e', notes: e.notes ?? '' }
+      return show && { id: e.id ?? `s${i}`, type: 'show', show: fillShow(show), filePath: null, dirty: false, color: e.color ?? '#56636e', notes: e.notes ?? '' }
     }).filter(Boolean)
     const name = d.name || path.basename(file).replace(/\.concert\.json$|\.json$/, '')
     // Converted: saved as a new showfile (path null), the old files stay as they are
     return { data: { format: SHOWFILE_FORMAT, version: 1, name, savedAt: Date.now(), activeId: entries[0]?.id, autosave: true, entries }, path: null }
-  } catch { return null }
+  } catch (e) { return { error: e instanceof SyntaxError ? `${base} is damaged (not valid JSON)` : `${base}: ${(e as Error).message}` } }
+}
+
+/** Reads a timeline exported as its own file. */
+export function readShowJson(file: string): { show: Show; filePath: string } | { error: string } {
+  const base = path.basename(file)
+  try {
+    const d = JSON.parse(fs.readFileSync(file, 'utf8')), show = fillShow(d)
+    if (isValidShow(show)) return { show, filePath: file }
+    return { error: d?.format === SHOWFILE_FORMAT ? `${base} is a showfile: use Open` : `${base} is not a timeline` }
+  } catch (e) { return { error: e instanceof SyntaxError ? `${base} is damaged (not valid JSON)` : `${base}: ${(e as Error).message}` } }
 }
 
 /** The UI session: what the renderer autosaves (rundown, active timeline, concert file, SHOW mode). */
@@ -119,8 +136,11 @@ export class EngineHost {
   constructor() {
     try {
       const s = JSON.parse(fs.readFileSync(this.sessionFile, 'utf8'))
-      if (isValidRundown(s?.rundown)) this.session = s
+      const rundown = fillEntries(s?.rundown)
+      if (isValidRundown(rundown)) this.session = { ...s, rundown }
     } catch { /* first start */ }
+    // Seja, ki se ne prebere: kopija ostane, preden jo prvo shranjevanje prepiše
+    if (!this.session) try { fs.copyFileSync(this.sessionFile, this.sessionFile.replace(/\.json$/, '.damaged.json')) } catch { /* datoteke ni */ }
     this.noteSessionActive(this.session?.activeId)
     // Arena z naslova iz nastavitev projekta v seji, še preden se okno oglasi (sicer bi engine prve
     // sekunde spraševal privzeti 127.0.0.1:8080, ki je lahko druga Arena)
@@ -299,6 +319,14 @@ export class EngineHost {
   private sessionWriting = false
   private sessionWriteAgain = false
   private sessionSyncWritten = false
+  // Izid zapisa seje oknu (opozorilo v vrstici zdravja): seja, ki je ni na disku, po sesutju izgine
+  private sessionError: string | null = null
+  private sessionWritten(e: unknown) {
+    const error = e ? String((e as Error).message ?? e) : null
+    if (error !== this.sessionError) logEvent(error ? `session not saved: ${error}` : 'session saved again')
+    if (error || this.sessionError) this.emit('session:written', { error })
+    this.sessionError = error
+  }
   flushSession(sync = false) {
     if (this.sessionTimer) { clearTimeout(this.sessionTimer); this.sessionTimer = null }
     if (!this.session) return
@@ -308,18 +336,18 @@ export class EngineHost {
         fs.writeFileSync(tmp, cachedStringify(this.session))
         fs.renameSync(tmp, this.sessionFile)
         this.sessionSyncWritten = true
-      } catch (e) { console.warn('[session] write failed', e) }
+      } catch (e) { this.sessionWritten(e) }
       return
     }
     if (this.sessionWriting) { this.sessionWriteAgain = true; return }
     this.sessionWriting = true
     const tmp = `${this.sessionFile}.async.tmp`
     let text: string
-    try { text = cachedStringify(this.session) } catch (e) { this.sessionWriting = false; console.warn('[session] write failed', e); return }
+    try { text = cachedStringify(this.session) } catch (e) { this.sessionWriting = false; this.sessionWritten(e); return }
     fs.promises.writeFile(tmp, text)
       // Preimenovanje sinhrono takoj po preverjanju: zapis ob izhodu ne more priti vmes
       .then(() => { if (this.sessionSyncWritten) fs.unlinkSync(tmp); else fs.renameSync(tmp, this.sessionFile) })
-      .catch(e => console.warn('[session] write failed', e))
+      .then(() => this.sessionWritten(null), e => this.sessionWritten(e))
       .finally(() => {
         this.sessionWriting = false
         if (this.sessionWriteAgain && !this.sessionSyncWritten) { this.sessionWriteAgain = false; this.flushSession() }

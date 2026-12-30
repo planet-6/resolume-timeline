@@ -4,6 +4,8 @@
 // remote (window.__TL_REMOTE__): the app on the computer keeps LTC, audio and the show sync.
 // File dialogs are replaced with <input type=file> and downloads.
 import type { Show } from '../../shared/show'
+import { fillEntries, fillShow, isValidShow, rundownProblem } from '../../shared/concert'
+import { SHOWFILE_FORMAT, isShowfile } from '../../shared/showfile'
 
 const w = window as any
 
@@ -122,10 +124,14 @@ if (!w.timeline) {
     return name
   }
 
-  const openShowFile = async (): Promise<{ show: Show; filePath: string } | null> => {
+  // Ista pravila kot engine (readShowJson, readShowfile): null = preklicano, { error } = zakaj ne gre
+  const openShowFile = async (): Promise<{ show: Show; filePath: string } | { error: string } | null> => {
     const file = await pickFile('.json,application/json')
     if (!file) return null
-    try { return { show: JSON.parse(await file.text()), filePath: file.name } } catch { return null }
+    try {
+      const show = fillShow(JSON.parse(await file.text()))
+      return isValidShow(show) ? { show, filePath: file.name } : { error: `${file.name} is not a timeline` }
+    } catch { return { error: `${file.name} is damaged (not valid JSON)` } }
   }
 
   // A tablet or phone (touch is its primary pointer) only ever shows the show view, and runs as a
@@ -155,7 +161,7 @@ if (!w.timeline) {
     locate: (frame: number) => rpc('locate', frame, clientId),
     getState: () => rpc('getState'),
 
-    loadShow: async () => (await openShowFile())?.show ?? null,
+    loadShow: async () => { const r = await openShowFile(); return r && 'show' in r ? r.show : null },
     saveShow: async (show: Show) => download(`${show.name ?? 'show'}.json`, show),
     openShowFile,
     loadShowDirect: (show: Show, seq?: number) => rpc('loadShowDirect', show, seq),
@@ -172,6 +178,7 @@ if (!w.timeline) {
     sessionGet: () => rpc('sessionGet'),
     sessionSet: (data: unknown, baseRev: number | null) => rpc('sessionSet', data, clientId, baseRev),
     onSession: on('session:changed'),
+    onSessionWritten: on('session:written'),
     onReconnect: (cb: () => void) => { reconnectCbs.add(cb); return () => { reconnectCbs.delete(cb) } },
     onLink: (cb: (up: boolean) => void) => { linkCbs.add(cb); cb(linkUp); return () => { linkCbs.delete(cb) } },
     onTransportCmd: on('transport:cmd'),
@@ -187,7 +194,11 @@ if (!w.timeline) {
     showfileOpen: async () => {
       const file = await pickFile('.rtshow,.json,application/json')
       if (!file) return null
-      try { return { data: JSON.parse(await file.text()), path: null } } catch { return null }
+      try {
+        const d = JSON.parse(await file.text()), data = { ...d, entries: fillEntries(d?.entries) }
+        return isShowfile(data) ? { data, path: null }
+          : { error: d?.format === SHOWFILE_FORMAT ? `${file.name}: ${rundownProblem(data.entries)}` : `${file.name} is not a showfile` }
+      } catch { return { error: `${file.name} is damaged (not valid JSON)` } }
     },
     showfileSaveAs: async () => null,
     showfileWrite: (path: string, data: unknown) => rpc('showfileWrite', path, data),
