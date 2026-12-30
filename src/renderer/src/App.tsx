@@ -2157,7 +2157,7 @@ export default function App() {
     // timecode arrives (never on the internal clock from the old timeline's position).
     // The engine loads it and locates in one step: a plain locate would still recall the old one.
     const entry = rundownRef.current.find(e => e.id === id)
-    if (engineSelected && entry?.type !== 'show') return
+    if (engineSelected && !entry) return
     if (!engineSelected) selectInEngine(entry, id)
     else { clearTimeout(engineLoadRef.current.timer); engineLoadRef.current.timer = undefined; engineSentRef.current = null }
     audioEngineRef.current.stop()
@@ -2170,9 +2170,9 @@ export default function App() {
   // cannot skip an entry.
   const selectEntryRef = useRef(handleSelectEntry)
   selectEntryRef.current = handleSelectEntry
-  // Follow TC z vhoda kartice: engine je timeline že naložil in ustavil, okno ga samo izbere
-  useEffect(() => REMOTE ? undefined : api.onLtcFollow?.(({ id }: { id: string }) => {
-    if (typeof id === 'string') selectEntryRef.current(id, true)
+  // Follow TC z vhoda kartice ali GO s tablice: engine je timeline že naložil in ustavil, okno ga samo izbere
+  useEffect(() => REMOTE ? undefined : api.onLtcFollow?.(({ id, from }: { id: string; from?: string }) => {
+    if (typeof id === 'string' && (!from || from !== api.clientId)) selectEntryRef.current(id, true)
   }), [])
   const lastGoRef = useRef(0)
   const handleGo = useCallback((direction: 1 | -1) => {

@@ -476,6 +476,9 @@ export class EngineHost {
       this.loadShow(show)
       this.transport.locate(0)
       this.scheduler.recallNow()
+      // Izbira s tablice: okno jo prevzame takoj. Sicer bi zanjo izvedelo šele iz seje, ki ob izpadu
+      // povezave ne pride: engine bi vodil eno pesem, vsi zasloni bi kazali drugo
+      if (from && from !== 'ltc' && this.activeEntryId) this.emit('ltc:follow', { id: this.activeEntryId, from })
       return this.transportCmd('locate', from)
     },
     sessionGet: () => this.session && { ...this.session, rev: this.rev },

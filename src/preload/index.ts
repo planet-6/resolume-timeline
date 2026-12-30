@@ -51,7 +51,7 @@ const api = {
   // entryId: vnos rundowna (engine po njem ve, kateremu timelineu pripada LTC z vhoda kartice)
   selectShow: (show: Show, entryId?: string): Promise<null> => ipcRenderer.invoke('show:select', show, undefined, entryId),
   // Engine je z LTC z vhoda kartice sam izbral timeline (Follow TC) ali začel REC ARENA (F5c)
-  onLtcFollow: on<{ id: string }>('ltc:follow'),
+  onLtcFollow: on<{ id: string; from?: string }>('ltc:follow'),
   onLtcRec: on<{ phase: 'starting' | 'cancelled' | 'started'; ok?: boolean; file?: string | null; dir?: string; cancelled?: boolean }>('ltc:rec'),
   sessionGet: (): Promise<any> => ipcRenderer.invoke('session:get'),
   sessionSet: (data: unknown, baseRev: number | null): Promise<{ ok: boolean; rev: number; data?: any }> =>

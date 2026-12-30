@@ -279,6 +279,7 @@ async function start(opts = {}) {
   const api = {
     port, oscPort, writes, log, playing, store, params, DECKS, LAYERS, SLOTS, LEN,
     get selected() { return selected }, get loaded() { return loaded }, get up() { return up },
+    holdWs: ms => { wsHold = Date.now() + ms },   // Arena zastane: zapise prek WebSocketa obdela pozneje, po vrsti
     setStall: ms => { stall = ms }, setLoad: ms => { load[0] = ms; load[1] = ms },
     // ── operater (1-based kot v Areni) ──
     select,                                                       // klik na zavihek decka
