@@ -1190,6 +1190,22 @@ export class Scheduler {
     m.set(JSON.stringify(ref.path), { ref, id })
   }
 
+  /** Ali parameter na playheadu vodi steza zdajšnjega timelinea (tudi že končana): njena vrednost gre v Areno znova. */
+  keepDriven(paramId: number): boolean {
+    if (!this.show || this.detached) return false
+    const fps = this.show.frameRate, T = this.automationFrame()
+    let kept = false
+    for (const [a] of this.lanesByParam.get(paramId) ?? []) {
+      if (a.enabled === false || !a.keyframes.length || this.overridden.has(a.id)) continue
+      const t = this.show.tracks.find(t => (t.type === 'layer' || t.type === 'group') && (t as LayerTrack).automations.some(x => x.id === a.id))
+      if (t?.type === 'layer' && this.followedCueAt(a, (t as LayerTrack).clips, T, fps) === -2) continue
+      if (a.outside !== 'hold' && T < frameKeyframes(a.keyframes, fps, t => smpteToFrames(t, fps))[0].frame) continue
+      this.owed.add(a.id); kept = true
+    }
+    if (kept) this.updateAllAutomation(T)
+    return kept
+  }
+
   private async flushResets(clip: any) {
     const owed = this.owedResets.get(clip?.id)
     if (!owed || !this.show) return

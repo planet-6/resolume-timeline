@@ -565,6 +565,9 @@ export class EngineHost {
       const worker = async () => {
         while (next < ids.length) {
           const i = next++, id = ids[i], ref = refs?.[i]
+          // Playhead je že za prvo točko (skok sredi pesmi): parameter vodi steza novega timelinea, tudi
+          // če se je že končala. Default bi pokazal layer, ki mora biti črn
+          if (id && this.scheduler.keepDriven(id)) continue
           const done = id ? await this.rest.resetParam(id) : false
           // Steza novega timelinea je lahko vrednost poslala pred vrnitvijo: pošlje jo znova
           if (id) this.scheduler.forgetParam(id)
