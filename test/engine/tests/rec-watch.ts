@@ -1,3 +1,4 @@
+// @real-time @split: snemalnik caka na fs.watch, obvestila sistema pridejo v pravem casu
 // REC ARENA: Arena posnetek lahko zakljuci sama (fiksno trajanje), caka na naslednji clip ali ga ne shrani (nastavitve njene
 // plosce Recording). Lazni snemalnik pise datoteke tako kot Arena 7.24.1 (izmerjeno 28. 12. 2026): med snemanjem ftyp + wide +
 // mdat z dolzino 0, kazalo moov sele ob koncu; brez slik ostane 36 B in po Stop datoteke ni vec.
