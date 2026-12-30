@@ -50,6 +50,10 @@ async function main() {
     fs.writeFileSync(path.join(DIR, 'pozna.mov'), HEAD); await sleep(700); late.dispose()
     return { ok: !r.ok && r.cancelled === true && ms < 200 && sent.join() === '1,0,0' && !got.length, detail: `${JSON.stringify(r)}, ukazi ${sent}` }
   })
+  await scenario('rec-watch/sistem ne javi nove datoteke: posnetek se vseeno zacne', async () => {
+    const real = fs.watch; (fs as any).watch = () => ({ close() {} })
+    try { await take(end); rec.stop(); await sleep(1700); return { ok: true, detail: path.basename(file) } } finally { (fs as any).watch = real }
+  })
   await scenario('rec-watch/okvarjena ali prazna datoteka ni zakljucena', async () => {
     const f = path.join(DIR, 'x.mov'), out: boolean[] = []
     for (const b of [Buffer.alloc(0), Buffer.from('abc'), Buffer.alloc(40), HEAD, Buffer.concat([atom('ftyp', 20, 12), atom('mdat', 4_000_000)])]) { fs.writeFileSync(f, b); out.push(await movFinished(f)) }

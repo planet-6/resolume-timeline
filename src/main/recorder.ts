@@ -11,6 +11,7 @@ import type { OscClient } from './osc-client'
 const PREFS = path.join(os.homedir(), 'Documents', 'Resolume Arena', 'Preferences', 'config.xml')
 const DEFAULT_DIR = path.join(os.homedir(), 'Documents', 'Resolume Arena', 'Recorded')
 const START_TIMEOUT_MS = 1500
+const POLL_MS = 100
 const WATCH_MS = 500
 const STOP_AGAIN_MS = 300
 // Toliko časa po začetku brez ene same zapisane slike: Arena najbrž čaka na naslednji clip. Piše v
@@ -77,6 +78,7 @@ export class ArenaRecorder {
         done = true
         this.cancelStart = null
         clearTimeout(timer)
+        clearInterval(poll)
         watcher?.close()
         if (ok && file && this.recording && take === this.take) this.watch(file, t0, take)
         resolve({ ok, latencyMs: Date.now() - t0, file, dir, ...(cancelled ? { cancelled } : {}) })
@@ -91,6 +93,12 @@ export class ArenaRecorder {
         })
       } catch { /* folder missing: fall back to the timeout */ }
       const timer = setTimeout(() => finish(false, null), START_TIMEOUT_MS)
+      // Sistem obvestilo o novi datoteki lahko izpusti (videno v preskusih): posnetek bi prekinili, čeprav
+      // Arena snema. Mapo zato vsakih 100 ms pogledamo še sami
+      const poll = setInterval(() => {
+        const name = safeList(dir).find(n => !n.startsWith('.') && !before.has(n) && isFile(path.join(dir, n)))
+        if (name) finish(true, path.join(dir, name))
+      }, POLL_MS)
       this.recording = true
       console.info('[recorder] start → watching', dir)
       this.osc.send('/composition/recorder/record', 1)
