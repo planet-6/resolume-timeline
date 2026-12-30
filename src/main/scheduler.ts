@@ -712,7 +712,10 @@ export class Scheduler {
     if (this.arenaTempo) this.arenaTempo.value = value
     if (this.detached || !this.arenaTempo || !Number.isFinite(value)) return
     const target = this.tempoTarget(this.transport.now())
-    if (target == null || Math.abs(value - target) < TEMPO_EPS) return
+    // Timeline brez BPM ali FREE: tempo je operaterjev. Kar smo poslali prej, ne velja več (sicer naslednji
+    // timeline z istim tempom kot zadnji poslani ne bi poslal ničesar)
+    if (target == null) { if (this.tempoSent !== null && Math.abs(value - this.tempoSent) >= TEMPO_EPS) this.tempoSent = null; return }
+    if (Math.abs(value - target) < TEMPO_EPS) return
     const now = Date.now()
     const echo = (this.recentSent.get(this.arenaTempo.id) ?? []).some(e => now - e.at < ECHO_MS && Math.abs(Number(e.value) - value) < TEMPO_EPS)
     if (echo) return

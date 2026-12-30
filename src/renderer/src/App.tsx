@@ -3888,9 +3888,10 @@ export default function App() {
           const n = normalizeTempoMap(prev.tempoMap.map((p, i) => i === at ? { ...p, bpm } : p), toF, '00:00:00:00')
           return n ? { ...prev, bpm: n.bpm, tempoMap: n.tempoMap } : prev
         })}
+        entryId={activeId}
         arenaBpm={arenaTempo ? arenaTempo.value : null}
         onToggleLinkTempo={() => setShow(prev => ({ ...prev, linkTempo: prev.linkTempo === false ? undefined : false }))}
-        onPushTempo={() => { if (arenaTempo && show.bpm) api.setParamById(arenaTempo.id, show.bpm) }}
+        onPushTempo={bpm => { if (arenaTempo) api.setParamById(arenaTempo.id, bpm) }}
         dockWidth={dockColumnW}
         ltcError={ltcError?.text ?? null}
         health={healthCell}

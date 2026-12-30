@@ -36,9 +36,10 @@ interface Props {
   onUnlink: (on: boolean) => void
   onLocate: (frame: number) => void
   onSetBpm: (bpm: number | undefined) => void   // undefined = no BPM
+  entryId: string             // aktivni timeline: odprto polje BPM velja samo zanj
   arenaBpm: number | null                        // Resolume's composition tempo (null = offline)
   onToggleLinkTempo: () => void
-  onPushTempo: () => void                         // send this timeline's BPM to Arena now
+  onPushTempo: (bpm: number) => void              // send this tempo to Arena now
   // SETUP (F2b): celica Health (App jo sestavi) in širina stolpca doka, s katerim se poravna
   health?: ReactNode
   dockWidth?: number            // širina stolpca doka od desnega roba okna (0 = zaprt: Health 360)
@@ -57,7 +58,7 @@ const DANGER_S = 10
 
 export function TransportBar({
   engineState, show, offsetFrames, endFrame, ltcActive, ltcOffset, ltcOutside, followTc, onToggleFollowTc, anyLtcTimeline, recordArmed, onToggleRecord, arenaRec, onToggleArenaRec,
-  readOnly, onPlay, onStop, stopArmed, detached, onUnlink, onLocate, onSetBpm, arenaBpm, onToggleLinkTempo, onPushTempo,
+  readOnly, onPlay, onStop, stopArmed, detached, onUnlink, onLocate, onSetBpm, entryId, arenaBpm, onToggleLinkTempo, onPushTempo,
   health, dockWidth = 0, ltcError,
 }: Props) {
   // The timeline's own rate: the engine's state only follows on its next push (a showfile
@@ -148,7 +149,7 @@ export function TransportBar({
         <span className="tr-value mono">{endFrame === 0 ? '--:--:--:--' : framesToSmpte(remaining, fps)}</span>
       </div>
 
-      <BpmBlock show={show} readOnly={readOnly} onSetBpm={onSetBpm}
+      <BpmBlock key={entryId} show={show} readOnly={readOnly} onSetBpm={onSetBpm}
         arenaBpm={arenaBpm} onToggleLink={onToggleLinkTempo} onPush={onPushTempo} />
 
       <div className="tr-cell tr-rec">
@@ -195,12 +196,13 @@ export function TransportBar({
 // BPM display / inline editor + tap tempo. Always visible ("-" without a BPM).
 function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: {
   show: Show | null; readOnly: boolean; onSetBpm: (bpm: number | undefined) => void
-  arenaBpm: number | null; onToggleLink: () => void; onPush: () => void
+  arenaBpm: number | null; onToggleLink: () => void; onPush: (bpm: number) => void
 }) {
   const tempo = show ? tempoOf(show) : null
   // Z avtomatizacijo tempa: tempo na playheadu (vpis spremeni odsek pod playheadom, App.onSetBpm)
   const frame = useFrame()
   const bpm = tempo?.map ? Math.round(bpmAt(tempo, frame) * 10) / 10 : show?.bpm
+  const sent = tempo?.map ? roundBpm(bpmAt(tempo, frame)) : show?.bpm   // kot ga pošlje engine (0,01); bpm je za prikaz
   const has = validBpm(bpm)
   const sig = `${tempo?.beatsPerBar ?? show?.beatsPerBar ?? 4}/4`
   const [editing, setEditing] = useState(false)
@@ -214,6 +216,7 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
   useEffect(() => () => clearTimeout(settleTimer.current), [])
   const inputRef = useRef<HTMLInputElement>(null)
   const closedRef = useRef(false)   // Enter / Esc already handled: the blur that follows must not commit again
+  const openTextRef = useRef('')
   const taps = useRef<number[]>([])
   const [tapCount, setTapCount] = useState(0)
   const tapTimer = useRef<ReturnType<typeof setTimeout>>()
@@ -227,7 +230,8 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
 
   const startEdit = () => {
     if (readOnly || !show) return
-    setText(has ? String(roundBpm(bpm)) : '')
+    openTextRef.current = has ? String(roundBpm(bpm)) : ''
+    setText(openTextRef.current)
     closedRef.current = false
     setEditing(true)
   }
@@ -235,6 +239,7 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
     if (!valid || closedRef.current) return
     closedRef.current = true
     setEditing(false)
+    if (text === openTextRef.current) return   // nič vpisanega: tempo se je medtem lahko premaknil (prehod v mapi)
     const next = parsed === undefined ? undefined : roundBpm(parsed)
     if (next !== bpm) onSetBpm(next)
   }
@@ -272,13 +277,13 @@ function BpmBlock({ show, readOnly, onSetBpm, arenaBpm, onToggleLink, onPush }: 
           // resynced at every bar line while playing). Arena at another tempo = amber, click to push.
           // Right after a change Arena still reports the old tempo until the next poll: no warning then.
           const linked = show?.linkTempo !== false
-          const off = linked && !settling && arenaBpm != null && Math.abs(arenaBpm - (bpm as number)) >= 0.01
+          const off = linked && !settling && arenaBpm != null && Math.abs(arenaBpm - (sent as number)) >= 0.01
           const r = (v: number) => Math.round(v * 10) / 10
           const click = (e: React.MouseEvent) => {
             if (performance.now() - lastClickRef.current < 600) return   // no double-click push + unlink
             lastClickRef.current = performance.now()
             if (e.altKey || !off) { onToggleLink(); return }             // Alt-click: (un)link in any state
-            onPush(); settle()
+            onPush(sent as number); settle()
           }
           return (
             <button className={`bpm-link ${off ? 'off' : linked ? 'on' : ''}`} tabIndex={-1}
