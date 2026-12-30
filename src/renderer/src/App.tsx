@@ -1528,11 +1528,12 @@ export default function App() {
       }).catch(() => {})
     }
     const key = JSON.stringify(targets)
-    if (key !== sentTargetsRef.current && !REMOTE) {
+    // Ne pred sejo in kompozicijo: prazen seznam bi ob ponovnem nalaganju okna ustavil steze, ki tečejo
+    if (key !== sentTargetsRef.current && !REMOTE && sessionReady && composition) {
       sentTargetsRef.current = key
       api.setTargets(targets)
     }
-  }, [show, composition, setShow, clipCacheTick])
+  }, [show, composition, setShow, clipCacheTick, sessionReady])
 
   // The engine gets the timeline after every edit. A drag or a REC pass edits 60 times a second,
   // and each load is a full copy over IPC that the engine re-parses: at most every 50 ms (the
