@@ -223,7 +223,7 @@ export class AudioEngine {
   // novejšim nalaganjem, zvoka ne zamenja več (z Workerjem je dekodiranje asinhrono)
   private loadToken = 0
   /** Nobeno nalaganje na poti ne nastavi več zvoka (App ob preklopu timelinea). */
-  cancelLoads() { this.loadToken++ }
+  cancelLoads() { this.loadToken++; this._waveformGen++ }   // tudi val prejšnjega zvoka
 
   /** Zvok iz datoteke (ArrayBuffer se porabi). `key` (pot) ga shrani za naslednjič. `again` da
    *  isto datoteko še enkrat, če se Worker sesuje (ArrayBuffer je že prenesen vanj): sicer bi bila

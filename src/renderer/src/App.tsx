@@ -2412,8 +2412,9 @@ export default function App() {
   }, [audioLoaded, audioDuration, show.audioTrack, syncShow])
 
   // Prebran zvok postane zvok timelinea (zamenja prejšnjega, gain in začetek ostaneta)
-  const applyAudioFile = useCallback(async (result: { filePath: string; data: Uint8Array } | null) => {
-    if (!result) return false
+  // forId: timeline, za katerega je bil zvok izbran; med branjem in dekodiranjem je operater lahko izbral drugega
+  const applyAudioFile = useCallback(async (result: { filePath: string; data: Uint8Array } | null, forId: string) => {
+    if (!result || activeIdRef.current !== forId) return false
     // Varnost showa: med predvajanjem se zvok ne menja (zamenjava ga najprej ustavi)
     if (engineRef.current.playing) { console.warn('[audio] not replaced while playing'); return false }
     const prevPath = loadedAudioPathRef.current
@@ -2427,6 +2428,7 @@ export default function App() {
       })
       return false
     }
+    if (activeIdRef.current !== forId) return false
     setAudioMissing(null)
     const name = result.filePath.split('/').pop() ?? 'audio'
     setShow(prev => ({
@@ -2441,19 +2443,21 @@ export default function App() {
 
   const handleLoadAudioTrack = useCallback(async () => {
     if (REMOTE) return   // files live on the computer running the app
-    await applyAudioFile(await api.openAudioFile())
+    const id = activeIdRef.current
+    await applyAudioFile(await api.openAudioFile(), id)
   }, [applyAudioFile])
 
   // Zvok, spuščen iz Finderja. Electron pozna pravo pot (File.path), zato se datoteka bere
   // kot ob izbiri (tudi pretvorba MP3 ipd.); brskalnik pozna samo ime in vsebino.
   const handleDropAudioFile = useCallback(async (file: File) => {
     if (REMOTE) return
+    const id = activeIdRef.current
     // V appu prava pot (webUtils v preloadu); v brskalniku samo ime
     const path = api.filePathOf?.(file) || undefined
     const result = path
       ? await api.readAudioFile(path)
       : { filePath: file.name, data: new Uint8Array(await file.arrayBuffer()) }
-    await applyAudioFile(result)
+    await applyAudioFile(result, id)
   }, [applyAudioFile])
 
   const handleRemoveAudioTrack = useCallback(() => {
@@ -2467,7 +2471,8 @@ export default function App() {
   // Each show has its own audio track: load it when switching shows or after a restore
   const wantedAudioPath = show.audioTrack?.filePath ?? null
   useEffect(() => {
-    if (wantedAudioPath === loadedAudioPathRef.current) return
+    // Brez zvoka vedno: zvok prejšnjega timelinea se morda še nalaga in bi pristal na tem
+    if (wantedAudioPath && wantedAudioPath === loadedAudioPathRef.current) return
     unloadAudio()
     setAudioMissing(null)
     // A tablet doesn't play the audio track: no need to pull the whole file over Wi-Fi
