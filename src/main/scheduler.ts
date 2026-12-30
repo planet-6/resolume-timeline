@@ -79,11 +79,11 @@ const linkSig = (cue: ClipCue) => `${cue.id}|${follows(cue)}|${mediaStartOf(cue)
 function clipAt(lt: LayerTrack, T: number, fps: number): ClipCue | null {
   let best: ClipCue | null = null, bestF = -1
   for (const c of lt.clips) {
-    const f = smpteToFrames(c.time, fps)
+    const f = timeF(c, fps)
     if (f <= T && f > bestF) { best = c; bestF = f }
   }
   if (!best) return null
-  const dur = smpteToFrames(best.duration, fps)
+  const dur = durF_(best, fps)
   return dur === 0 || T < bestF + dur ? best : null
 }
 
@@ -2114,14 +2114,15 @@ export class Scheduler {
         const pre = Math.ceil((PREROLL_MS / 1000) * fps)
         for (const clip of lt.clips) {
           const sf = timeF(clip, fps)
-          const target = this.deckIndexOf(clip)
-          const crossDeck = target !== 0 && target !== this.homeDeck && this.decks.length > 0
-          // Razrezan clip, ki teče naprej, se ne pripravlja (connect bi ga zagnal znova)
-          const act = lt.clips.find(c => c.id === this.activeCue.get(layer))
-          const goesOn = !!act && act !== clip && continuesFrom(act, clip, t => smpteToFrames(t, fps))
-          if (crossDeck && !goesOn && sf - pre > lo && sf - pre <= hi && !this.prerolled.has(clip.id)) {
+          // Najprej čas (ta tick ga ima en clip od stotih), šele potem deck in iskanje po layerju
+          if (sf - pre > lo && sf - pre <= hi && !this.prerolled.has(clip.id)) {
+            const target = this.deckIndexOf(clip)
+            const crossDeck = target !== 0 && target !== this.homeDeck && this.decks.length > 0
+            // Razrezan clip, ki teče naprej, se ne pripravlja (connect bi ga zagnal znova)
+            const act = crossDeck ? lt.clips.find(c => c.id === this.activeCue.get(layer)) : undefined
+            const goesOn = !!act && act !== clip && continuesFrom(act, clip, t => smpteToFrames(t, fps))
             // Layer postane naš šele ob connectu (connectCue), ne že zdaj
-            this.prerolled.set(clip.id, this.connectCue(layer, clip, clip.release ? 40 : 0, Date.now() + ((sf - hi) / fps) * 1000))
+            if (crossDeck && !goesOn) this.prerolled.set(clip.id, this.connectCue(layer, clip, clip.release ? 40 : 0, Date.now() + ((sf - hi) / fps) * 1000))
           }
           if (sf > lo && sf <= hi) {
             let prepared = false
