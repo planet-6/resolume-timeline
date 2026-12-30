@@ -1796,20 +1796,25 @@ export class Scheduler {
   noteSent(paramId: number, value: number | string | boolean) {
     const now = Date.now()
     this.sentAt = now
-    const list = (this.recentSent.get(paramId) ?? []).filter(e => now - e.at < this.echoMs(now))
+    let list = this.recentSent.get(paramId)
+    if (!list) this.recentSent.set(paramId, list = [])
+    while (list.length && now - list[0].at >= LATE_ECHO_MS) list.shift()
     list.push({ value, at: now })
-    this.recentSent.set(paramId, list)
   }
 
-  // Koliko časa šteje vrednost, ki jo Arena vrne, za naš odmev: med nalaganjem decka lahko zamuja
-  private echoMs(now: number) { return this.recordArmed || now - this.deckChangedAt < LATE_ECHO_MS ? LATE_ECHO_MS : ECHO_MS }
+  // Koliko časa šteje vrednost, ki jo Arena vrne, za naš odmev. Arena, ki med prehodom zastane, vrne naše
+  // vrednosti šele, ko dohiti: steza bi šla v MANUAL in obstala sredi prehoda. Izbire in stikala imajo malo
+  // vrednosti (operater, ki stikalo vrne, ni odmev): zanje dolgo samo med nalaganjem decka
+  private echoMs(now: number, t: LaneTarget) {
+    return (t.kind !== 'choice' && t.kind !== 'boolean') || now - this.deckChangedAt < LATE_ECHO_MS ? LATE_ECHO_MS : ECHO_MS
+  }
 
   private isEcho(paramId: number, value: number | string | boolean, t: LaneTarget): boolean {
     const now = Date.now()
     if (now - (this.resetAt.get(paramId) ?? 0) < ECHO_MS) return true
     return (this.recentSent.get(paramId) ?? []).some(e => { const age = now - e.at
       // Pozen odmev mora biti natanko poslana vrednost, sicer bi počasen premik roke štel za našega
-      return age < ECHO_MS ? sameValue(e.value, value, t) : !this.recordArmed && age < this.echoMs(now) && sameValue(e.value, value, t, AUTOMATION_STEP) })
+      return age < ECHO_MS ? sameValue(e.value, value, t) : !this.recordArmed && age < this.echoMs(now, t) && sameValue(e.value, value, t, AUTOMATION_STEP) })
   }
 
   private emitOverrides() { this.eventCb?.('engine:overrides', Object.fromEntries(this.overridden)) }
