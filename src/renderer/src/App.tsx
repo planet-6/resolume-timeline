@@ -51,6 +51,7 @@ import { infoStore } from './infoStore'
 import { LAYOUT_EVENT } from './components/ViewMenu'
 import { MIDI_EVENT, MidiRouter, loadMidiMap, saveMidiMap, startMidi, type MidiAction, type MidiMap, type MidiStatus } from './midi'
 import { applyDelta, deltaRundown, deltaShow } from '../../shared/sessionDelta'
+import { withFrameRate } from '../../shared/frameRate'
 import { ShowView } from './components/show/ShowView'
 import { ShowMain } from './components/show/ShowMain'
 import { ShowBand, ShowHealth, type HealthNotice } from './components/show/ShowBand'
@@ -2275,18 +2276,19 @@ export default function App() {
     name?: string; clock?: { source: Show['clock']['source']; offset: string; freewheelFrames: number }; frameRate?: number
     tempo?: Pick<Show, 'bpm' | 'beatsPerBar' | 'downbeat' | 'tempoResync'>   // undefined fields = none / default
   }) => {
-    const edited = (show: Show): Show => {
+    const edited = (before: Show): Show => {
+      const refps = updates.frameRate !== undefined && updates.frameRate !== before.frameRate
+      // Najprej vsi časi v novi fps (ista sekunda), potem polja okna (ta so že v novi)
+      const show = refps ? withFrameRate(before, updates.frameRate!) : before
       const renamed = updates.name !== undefined && updates.name !== show.name
       const reclocked = !!updates.clock && (updates.clock.source !== show.clock.source || updates.clock.offset !== show.clock.offset
         || updates.clock.freewheelFrames !== show.clock.freewheelFrames)
-      const refps = updates.frameRate !== undefined && updates.frameRate !== show.frameRate
       const t = updates.tempo
       const retimed = !!t && (t.bpm !== show.bpm || (t.beatsPerBar ?? 4) !== (show.beatsPerBar ?? 4)
         || (t.downbeat || '00:00:00:00') !== (show.downbeat || '00:00:00:00') || (t.tempoResync ?? 'off') !== (show.tempoResync ?? 'off'))
-      return renamed || reclocked || retimed || refps ? {
+      return renamed || reclocked || retimed ? {
         ...show,
         ...(renamed ? { name: updates.name! } : {}),
-        ...(refps ? { frameRate: updates.frameRate! } : {}),
         ...(reclocked ? { clock: { ...show.clock, ...updates.clock } } : {}),
         ...(retimed ? { bpm: t!.bpm, beatsPerBar: t!.beatsPerBar, downbeat: t!.downbeat, tempoResync: t!.tempoResync } : {}),
         // BPM v ✎ je začetni tempo: prva točka mape mu sledi; brez BPM ni mape tempa

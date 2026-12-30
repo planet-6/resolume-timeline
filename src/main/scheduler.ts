@@ -436,7 +436,10 @@ export class Scheduler {
       const lt = t as LayerTrack
       if (lt.resolumeLayerIndex >= 1 && typeof lt.resolumeLayerId === 'number') this.storedPos.set(lt.resolumeLayerId, lt.resolumeLayerIndex)
     }
-    if (show.frameRate !== this.transport.fps) this.transport.setFps(show.frameRate)
+    if (show.frameRate !== this.transport.fps) {
+      if (this.lastFrame >= 0) this.lastFrame = Math.round(this.lastFrame * show.frameRate / this.transport.fps)
+      this.transport.setFps(show.frameRate)
+    }
     this.transport.freewheelFrames = show.clock.freewheelFrames ?? 5
     // Edits arrive many times while playing; resetting lastFrame here would skip the
     // cues between the last tick and now.

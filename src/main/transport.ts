@@ -93,7 +93,9 @@ export class Transport {
   }
 
   setFps(fps: number) {
-    const currentFrame = this.now()
+    // Ista sekunda v novih sličicah: timeline ob menjavi fps ostane na svojih sekundah (withFrameRate)
+    const currentFrame = Math.round(this.now() * fps / this.fps)
+    if (this.ltcFrame !== null) { this.ltcFrame = Math.round(this.ltcFrame * fps / this.fps); this.ltcShown = -Infinity; this.ltcShownExact = -Infinity }
     this.fps = fps
     if (this.playing) this.play(currentFrame)
     else this.frame = currentFrame

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { frameStore } from '../frameStore'
 import { useEscape } from './useEscape'
 import type { RundownEntry, BreakEntry, ShowEntry } from '../../../shared/concert'
+import { retime } from '../../../shared/frameRate'
 import { TAG_COLORS } from '../theme'
 import { framesToSmpte } from './timeUtils'
 import { BPM_MIN, BPM_MAX, BEATS_PER_BAR_MIN, BEATS_PER_BAR_MAX, DEFAULT_BEATS_PER_BAR, roundBpm } from '../grid'
@@ -54,6 +55,19 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
     && t.offset === startTc.trim().replace(';', ':'))
   // Frame rate and freewheel are the timeline's own (the LTC inputs are the project's, in ⚙)
   const [fps, setFps] = useState(entry.type === 'show' ? (entry as ShowEntry).show.frameRate : 25)
+  // Časa v oknu gresta v novi fps (ista sekunda), kot vsi časi timelinea ob shranjevanju (withFrameRate)
+  const changeFps = (next: number) => {
+    if (entry.type !== 'show') return
+    const own = entry.show.frameRate
+    // Nespremenjen čas vedno iz shranjenega: preklapljanje fps sem in tja ga ne zamakne za sličico
+    const conv = (s: string, stored: string) => {
+      const v = s.trim().replace(';', ':')
+      return v === retime(stored, own, fps) ? retime(stored, own, next) : retime(v, fps, next)
+    }
+    setFps(next)
+    setStartTc(s => conv(s, entry.show.clock.offset || ZERO_TC))
+    setDownbeat(s => conv(s, entry.show.downbeat || ZERO_TC))
+  }
   const [freewheelText, setFreewheelText] = useState(String(clock?.freewheelFrames ?? 5))
   const freewheelNum = Number(freewheelText.trim())
   const freewheelValid = Number.isInteger(freewheelNum) && freewheelNum >= 0 && freewheelNum <= 300
@@ -152,7 +166,7 @@ export function RundownEditModal({ entry, otherTimelines, onSave, onClose, isAct
               </div>
               <div className="modal-row">
                 <span className="modal-label">FPS</span>
-                <select className="modal-inp modal-sel" value={fps} onChange={e => setFps(Number(e.target.value))}>
+                <select className="modal-inp modal-sel" value={fps} onChange={e => changeFps(Number(e.target.value))}>
                   {[24, 25, 30, 50, 60].map(f => <option key={f} value={f}>{f} fps</option>)}
                 </select>
               </div>
