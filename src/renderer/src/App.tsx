@@ -3113,12 +3113,17 @@ export default function App() {
       const s = smpteToFrames(c.time, fr), d = smpteToFrames(c.duration, fr)
       return followsCue(lane, c) && f0 >= s && f0 < s + Math.max(1, d)
     }) : undefined
+    // Clip brez dolžine ali v celoti skrit nima točk pod seboj: njegove so do začetka naslednjega clipa
+    const from = cue ? smpteToFrames(cue.time, fr) : 0
+    const next = cue ? t!.clips.reduce((m, c) => { const s = smpteToFrames(c.time, fr); return s > from && s < m ? s : m }, Infinity) : 0
+    const exact = cue ? cueLaneKeys(t!, cue, fr).filter(x => x.lane.id === lane.id).flatMap(x => x.keys) : []
+    const under = exact.length || !cue ? exact
+      : lane.keyframes.map(kf => ({ f: smpteToFrames(kf.time, fr), kf })).filter(k => k.f >= from && k.f < next)
     laneClipboardRef.current = {
       lane,
       keys: lane.keyframes.map(k => ({ frame: smpteToFrames(k.time, fr), value: k.value, ease: k.ease, ...(k.option !== undefined ? { option: k.option } : {}),
         ...(k.bend ? { bend: k.bend } : {}), ...(k.seg ? { seg: k.seg } : {}) })),
-      cueKeys: cue ? cueLaneKeys(t!, cue, fr).filter(x => x.lane.id === lane.id).flatMap(x => x.keys)
-        .map(({ f, kf }) => ({ ...kf, frame: f - smpteToFrames(cue.time, fr) })) : null,
+      cueKeys: under.length ? under.map(({ f, kf }) => ({ ...kf, frame: f - from })) : null,
     }
     setLaneClipboard(lane.ref?.label ?? lane.name)
   }, [])
