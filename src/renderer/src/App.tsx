@@ -1691,6 +1691,19 @@ export default function App() {
   // Drug fps (timeline, ✎): dekoder teče naprej, opozorilo presodi naslednja sličica
   useEffect(() => { ltcWarningRef.current = null; ltcDecoderRef.current.setFps(fps) }, [fps])
 
+  // Vhod okna (getUserMedia), ki ga ob zagonu ni bilo ali je bil iztaknjen: ko se naprave spremenijo, signala
+  // pa ni, se dekoder zažene znova. Vhod kartice (native:) to dela v enginu
+  const [ltcRestart, setLtcRestart] = useState(0)
+  const ltcActiveRef = useRef(ltcActive); ltcActiveRef.current = ltcActive
+  useEffect(() => {
+    const md = navigator.mediaDevices
+    if (REMOTE || !ltcShouldRun || ltcDeviceId.startsWith('native:') || !md?.addEventListener) return
+    let t: ReturnType<typeof setTimeout> | undefined
+    const changed = () => { clearTimeout(t); t = setTimeout(() => { if (!ltcActiveRef.current) setLtcRestart(n => n + 1) }, 1500) }
+    md.addEventListener('devicechange', changed)
+    return () => { clearTimeout(t); md.removeEventListener('devicechange', changed) }
+  }, [ltcShouldRun, ltcDeviceId])
+
   useEffect(() => {
     const decoder = ltcDecoderRef.current
     const gen = ++ltcGenRef.current
@@ -1767,7 +1780,7 @@ export default function App() {
       // LTC izklopljen (ne samo druga naprava ali kanal): transport takoj, ne šele čez ~1,2 s (ltcWatch)
       if (!ltcShouldRunRef.current) api.sendLtcStop()
     }
-  }, [ltcShouldRun, ltcDeviceId, ltcChannelIdx])
+  }, [ltcShouldRun, ltcDeviceId, ltcChannelIdx, ltcRestart])
 
   // ── Snap to grid (per show, like rulerMode) ────────────────────────────────
 
