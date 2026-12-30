@@ -149,9 +149,6 @@ const EMPTY_SHOW: Show = {
   markers: [], tracks: [],
 }
 
-// Mirrors the Resolume layer list into the show. Tracks whose layer is gone from the
-// composition are kept (they hold cues/automation). Returns `show` unchanged when
-// nothing differs, so a periodic sync does not mark the show dirty.
 // Colour shown for a track: Resolume's colour tag wins while one is set; clearing the tag in
 // Resolume restores the colour the app had assigned
 function withTagColor<T extends { color?: string; appColor?: string }>(t: T, tag: string | undefined): T {
@@ -178,12 +175,6 @@ function keepView(show: Show, cur: Show): Show {
 const shallowSame = (a: object, b: object) =>
   Object.keys({ ...a, ...b }).every(k => (a as any)[k] === (b as any)[k])
 
-// Mirrors the Resolume layer list (and Arena layer groups) into the show, in Resolume's
-// order with each group track placed directly before its member layers. Tracks whose layer is
-// gone are kept when they hold cues / automation, empty ones are dropped. Another composition
-// in Arena (none of the timeline's layers, missing.ts) adds nothing: its layers would land on
-// the timeline. Returns `show` unchanged when nothing differs, so the periodic sync does not
-// mark the show dirty.
 const FOLLOW_TC_KEY = 'resolume-timeline:followTc'
 // Follow TC was a per-machine setting before it was per showfile: it seeds the first one
 const LEGACY_FOLLOW_TC = (() => { try { return localStorage.getItem(FOLLOW_TC_KEY) === '1' } catch { return false } })()
@@ -195,6 +186,12 @@ const CONFIRM_MIN_MS = 400
 // LTC: kateremu timelineu pripada (ltcOwner), Follow TC, "outside", REC ARENA in izguba so v
 // shared/ltcFollow.ts, skupaj z enginom (vhod kartice), da se vhoda okna in kartice ne razideta
 
+// Mirrors the Resolume layer list (and Arena layer groups) into the show, in Resolume's
+// order with each group track placed directly before its member layers. Tracks whose layer is
+// gone are kept when they hold cues / automation, empty ones are dropped. Another composition
+// in Arena (none of the timeline's layers, missing.ts) adds nothing: its layers would land on
+// the timeline. Returns `show` unchanged when nothing differs, so the periodic sync does not
+// mark the show dirty.
 function syncLayers(show: Show, comp: ResolumeComposition): Show {
   // Druga kompozicija: nič se ne doda, steze ostanejo (offline, da scheduler ne pošilja)
   const foreign = !!foreignComposition(show, comp)
@@ -462,7 +459,6 @@ export default function App() {
   const [showKeys, setShowKeys] = useState(false)   // the keyboard shortcuts sheet (?)
   const [setlistOpen, setSetlistOpen] = useState(false)   // Setlist (⌘L, F4)
   const closeSetlist = useCallback(() => setSetlistOpen(false), [])
-  // Povečaj (F7, tipka `): v SETUP ostanejo samo glave, ravnilo, steze in tanek transport
   useEffect(() => {
     const open = () => setShowKeys(true)
     window.addEventListener(SHORTCUTS_EVENT, open)
@@ -477,7 +473,6 @@ export default function App() {
   // Playhead locked: SHOW mode while playing (only GO / the clock move it)
   const showLockedRef = () => showModeRef.current && engineRef.current.playing
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null)
-  // Small portrait screen (the tablet link opened on a phone): the remote control instead of the timeline
   // SHOW mode in the Tablet style (and always on a phone): the show view instead of the editor
   const phoneRemote = useShowViewActive(showMode)
   // Tablets and phones on the LAN link stay awake while the app is open (show view on a desk)
@@ -486,7 +481,6 @@ export default function App() {
 
   useEffect(() => { activeIdRef.current = activeId }, [activeId])
 
-  // LTC decoder: global singleton
   const ltcDecoderRef = useRef(new LTCDecoder())
   const [ltcActive, setLtcActive] = useState(false)
   // Napaka ali opozorilo vhoda LTC: besedilo za operaterja ("LTC A: no access…"), surovo samo v namigu
@@ -495,7 +489,6 @@ export default function App() {
   // after the next LTC timeline's start TC): the active timeline doesn't run
   const [ltcOutside, setLtcOutside] = useState(false)
 
-  // Audio engine
   const audioEngineRef = useRef(new AudioEngine())
   audioEngineRef.current.silent = REMOTE
   const [audioLoaded, setAudioLoaded] = useState(false)
@@ -519,7 +512,7 @@ export default function App() {
   // The project's rig settings (⚙): the showfile's. One from before they were per showfile
   // takes them from its timeline (and keeps them, see below)
   const settings: ProjectSettings = useMemo(() => completeSettings(showfile.settings) ?? settingsFromShow(activeShowEntry?.show, LEGACY_FOLLOW_TC),
-    [showfile.settings, activeShowEntry?.show])   // eslint-disable-line react-hooks/exhaustive-deps
+    [showfile.settings, activeShowEntry?.show])
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   // Follow TC: incoming LTC selects the timeline whose TC range it is in (per showfile)
@@ -877,7 +870,7 @@ export default function App() {
     const len = Math.max(range.b - range.a, fpsRef.current)
     setPxPerFrame(clampPpf(canvasW() / (len * 1.1)))
     setScrollFrame(Math.max(0, range.a - len * 0.05))
-  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
   const zoomBack = useCallback(() => {
     const v = zoomBackRef.current.pop()
     infoStore.set(v ? 'Back to the previous zoom' : 'No earlier zoom to go back to')
@@ -907,7 +900,7 @@ export default function App() {
     setPxPerFrame(next)
     setScrollFrame(scroll)
     return next
-  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
   const zoomKeysRef = useRef({ zoomBack, zoomKey })
   zoomKeysRef.current = { zoomBack, zoomKey }
   // Desni dok (F3): zavihki CLIPS / AUTOMATION v traku ob desnem robu; odprti zavihek se zapomni
@@ -994,7 +987,6 @@ export default function App() {
   const showRef = useRef(show)
   showRef.current = show
 
-  /** ⌘Z / ⌘⇧Z: the timeline as it was before the last edit / after the last undo. */
   /** Before a change of the rundown itself: one undo step. `whole`: entries whose content
    *  comes back too (another timeline's ✎ edits, cues moved to another layer); otherwise each timeline keeps its own edits. */
   const recordRundown = useCallback((whole?: readonly string[]) => {
@@ -1062,7 +1054,7 @@ export default function App() {
     const restored = keepView(target.show, cur)
     const comp = compositionRef.current
     syncShow(comp ? syncLayers(restored, comp) : restored)
-  }, [syncShow])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [syncShow])
   const undoRef = useRef(undo)
   undoRef.current = undo
   const selectedTrackIdx = (() => {
@@ -1192,7 +1184,7 @@ export default function App() {
     autoScrollRef.current = true
     const f = frameStore.get(), vf = canvasW() / pxPerFrame
     setScrollFrame(prev => f >= prev && f <= prev + vf * 0.75 ? prev : Math.max(0, f - Math.floor(vf * 0.25)))
-  }, [showMode])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showMode])
 
   // ── Engine tick ────────────────────────────────────────────────────────────
 
@@ -1313,7 +1305,6 @@ export default function App() {
   const recordFreeRef = useRef<(paramId: number, value: number, option?: string) => void>(() => {})
   const handleReenable = useCallback((ids?: string[]) => { api.reenableAutomation(ids) }, [])
 
-  // Resolume's composition tempo (BPM link)
   // Resolume layer transition per timeline layer (seconds; clip changes blend over it): drawn
   // as a ramp at each clip start. The key keeps the map stable across polls (canvas props).
   const transitionKey = useMemo(() => show.tracks.map(t => {
@@ -1363,8 +1354,6 @@ export default function App() {
     return out
   }, [show.tracks, overrides])
 
-  // The same array while the decks stay the same: a new one every composition poll (2 s)
-  // repainted the whole timeline
   // Cues on an empty slot, layers / groups Arena doesn't have (stable while nothing changes)
   const missingNow = useMemo(() => missingOf(show, composition), [show, composition])
   const missingK = missingKey(missingNow)
@@ -1373,6 +1362,8 @@ export default function App() {
   const movedK = useMemo(() => JSON.stringify([...new Set(rundown.flatMap(e => e.type === 'show'
     ? movedClips((e as ShowEntry).show, composition).map(m => `${m.name}: ${m.from} → ${m.to}`) : []))]), [rundown, composition])
   const movedNames = useMemo(() => JSON.parse(movedK) as string[], [movedK])
+  // The same array while the decks stay the same: a new one every composition poll (2 s)
+  // repainted the whole timeline
   const decksKey = JSON.stringify(decksOf(composition))
   const decks = useMemo(() => JSON.parse(decksKey) as ReturnType<typeof decksOf>, [decksKey])
   const selectedDeck = decks.find(d => d.selected)
@@ -1409,7 +1400,7 @@ export default function App() {
       setShowfileDirty(key !== savedKeyRef.current)
     }, 300)
     return () => clearTimeout(t)
-  }, [sessionReady, rundown, showfile.name, showfile.settings])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionReady, rundown, showfile.name, showfile.settings])
 
   const writeShowfile = useCallback(async (path: string, name: string) => {
     const { rundown: rd, activeId: aid, showfile: sf } = autosaveRef.current
@@ -1765,7 +1756,6 @@ export default function App() {
       // LTC izklopljen (ne samo druga naprava ali kanal): transport takoj, ne šele čez ~1,2 s (ltcWatch)
       if (!ltcShouldRunRef.current) api.sendLtcStop()
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ltcShouldRun, ltcDeviceId, ltcChannelIdx])
 
   // ── Snap to grid (per show, like rulerMode) ────────────────────────────────
@@ -1862,10 +1852,10 @@ export default function App() {
       if ((e.code === 'KeyH' || e.key.toLowerCase() === 'h') && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.repeat && !showModeRef.current) {
         e.preventDefault()
         if (e.altKey) { rowsAutoStore.set(false); rowKeysRef.current.setDensity(densityRef.current === 'compact' ? 'normal' : 'compact') }
-        else rowKeysRef.current.setRowsAuto(!rowsAutoRef.current)   // H: Rows Auto / Fixed
+        else rowKeysRef.current.setRowsAuto(!rowsAutoRef.current)
         return
       }
-      // ⌥1 / ⌥2: zavihka desnega doka (CLIPS, AUTOMATION)
+      // ⌥0 do ⌥3: zavihki desnega doka
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.repeat && ['Digit0', 'Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
         e.preventDefault()
         if (e.code === 'Digit1') toggleRightPanel('clips')
@@ -2034,9 +2024,9 @@ export default function App() {
     clearTimeout(stopTimerRef.current)
     stopArmedRef.current = null; setStopArmed(null)
   }, [])
+  const armedAtRef = useRef(0)
   /** SHOW mode while playing: true the first time (armed, do nothing), true again only after
    *  the confirmation window; false = go ahead. */
-  const armedAtRef = useRef(0)
   const needsConfirm = useCallback((what: string) => {
     // Unlinked (the emergency switch) counts as running: Arena still plays the show
     const running = engineRef.current.playing || !!engineRef.current.detached
@@ -2112,7 +2102,7 @@ export default function App() {
     setActiveId(entry.id)
     selectInEngine(entry, entry.id); audioEngineRef.current.stop()
     clearSelection(); setScrollFrame(0)
-  }, [rundown.length])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rundown.length])
 
   // Kopija timelinea ali premora takoj za njim (kontekstni meni zavihka, Setlist)
   const handleDuplicateEntry = useCallback((id: string) => {
@@ -2123,7 +2113,7 @@ export default function App() {
       : { ...(src as BreakEntry), id: newEntryId(), label: `${(src as BreakEntry).label || 'Break'} copy` }
     recordRundown()
     setRundown(prev => insertAfter(prev, copy, id))
-  }, [recordRundown])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [recordRundown])
 
   // Import a timeline exported as a file: it becomes part of this showfile
   const handleImportTimeline = useCallback(async () => {
@@ -2145,7 +2135,7 @@ export default function App() {
     const entry = makeBreakEntry()
     recordRundown()
     setRundown(prev => insertAfter(prev, entry, afterId))
-  }, [recordRundown])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [recordRundown])
 
   const rundownRef = useRef(rundown)
   rundownRef.current = rundown
@@ -2211,7 +2201,6 @@ export default function App() {
     else if (engineRef.current.playing) stopRef.current()
     else playRef.current()
   }, () => { setMidiLearn(null); setMidiMap({ ...midiRouter.map }); saveMidiMap(midiRouter.map) }),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   [])
   // Postavitve (F7, VIEW › Layout): pripravljena razporeditev panelov za delo
   useEffect(() => {
@@ -2229,7 +2218,7 @@ export default function App() {
     }
     window.addEventListener(LAYOUT_EVENT, onLayout)
     return () => window.removeEventListener(LAYOUT_EVENT, onLayout)
-  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
   useEffect(() => {
     const open = () => setMidiOpen(true)
     window.addEventListener(MIDI_EVENT, open)
@@ -2439,7 +2428,6 @@ export default function App() {
     setAudioLoaded(false); setWaveformInfo(null)
   }, [])
 
-  // data null = že dekodiran v predpomnilniku AudioEngine (F2: GO ne bere in ne dekodira znova)
   // Ključ predpomnilnika dekodiranega zvoka: pot + velikost + čas spremembe (datoteka, zamenjana na
   // disku, se naloži znova); brez poti (spust v brskalniku: samo ime) se ne shranjuje
   const audioCacheKey = async (path: string): Promise<string | null> => {
@@ -2447,6 +2435,7 @@ export default function App() {
     const st: { size: number; mtimeMs: number } | null = await api.audioFileStat(path).catch(() => null)
     return st ? `${path}|${st.size}|${st.mtimeMs}` : null
   }
+  // data null = že dekodiran v predpomnilniku AudioEngine (F2: GO ne bere in ne dekodira znova)
   const loadAudioIntoEngine = useCallback(async (filePath: string, data: Uint8Array | null, s: Show, cacheKey?: string | null) => {
     unloadAudio()
     const gen = audioLoadGenRef.current
@@ -2518,8 +2507,7 @@ export default function App() {
     await applyAudioFile(await api.openAudioFile(), id)
   }, [applyAudioFile])
 
-  // Zvok, spuščen iz Finderja. Electron pozna pravo pot (File.path), zato se datoteka bere
-  // kot ob izbiri (tudi pretvorba MP3 ipd.); brskalnik pozna samo ime in vsebino.
+  // Zvok, spuščen iz Finderja: v appu se bere kot ob izbiri (tudi pretvorba MP3 ipd.)
   const handleDropAudioFile = useCallback(async (file: File) => {
     if (REMOTE) return
     const id = activeIdRef.current
@@ -3155,7 +3143,7 @@ export default function App() {
     if (json && !resolveRef(json, ref.scope === 'clip' && cue ? { ...ref, clipId: cue.clipId } : ref))
       return `${ref.label} is not on ${cue ? `clip "${cue.clipName}"` : `"${t.name}"`}`
     return null
-  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
 
   const handlePasteLaneRef = useRef<(ti: number, ci?: number) => void>(() => {})
   const handlePasteLane = useCallback((trackIdx: number, cueIdx?: number) => {
@@ -3232,7 +3220,7 @@ export default function App() {
     const items = convertItems(cb.keys.map(({ frame, ...k }) => ({ ...k, offsetFrames: frame - at })),
       cb.lane.kind ?? 'range', lane.kind ?? 'range', opts)
     handlePasteKeyframes(trackIdx, autoIdx, at, items)
-  }, [laneStatus])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [laneStatus])
 
   // ◇/◆ in the inspector (After Effects stopwatch + Resolve keyframe button): start
   // animating with a keyframe at the playhead, or toggle the keyframe at the playhead
@@ -3596,7 +3584,7 @@ export default function App() {
     }, items)
   }, [editLanes])
 
-  // Paste keeps relative timing from the playhead; pasted keyframes replace ones at the same time
+  // Pasted keyframes start at atFrame and replace ones at the same time
   const handlePasteKeyframes = useCallback((trackIdx: number, autoIdx: number, atFrame: number,
     items: KeyframePasteItem[]) => {
     editLanes((lane, _ti, _ai, fr) => {
@@ -3714,7 +3702,7 @@ export default function App() {
     if (!keep && endFrame > 0) fitWhole()
     pendingViewRef.current = null
     fitPendingRef.current = null; viewOwnerRef.current = activeId
-  }, [endFrame, activeId, audioSettled])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [endFrame, activeId, audioSettled])
   useEffect(() => {
     if (REMOTE || viewOwnerRef.current !== activeId) return
     const t = setTimeout(() => { delete viewsRef.current[activeId]; viewsRef.current[activeId] = { ppf: pxPerFrame, sf: scrollFrame, w: canvasW() }; saveViews(viewsRef.current) }, 600)
@@ -3838,7 +3826,6 @@ export default function App() {
       ltcName={show.clock.source === 'ltc-b' ? 'LTC B' : 'LTC A'} fps={fps}
       onReenable={reenableGuarded} onReconnect={handleReconnect} onRelink={relink} onDismissRecError={dismissRecError} moveClips={moveClips} />
   // alarms je nov seznam ob vsakem renderju App: ključ iz vsebine, da celica ne riše z vsakim
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [JSON.stringify(alarms), manualLanes, healthExtras, healthNotes, show.clock.source, fps, reenableGuarded, handleReconnect, relink, dismissRecError, moveClips])
 
   if (phoneRemote) return (
@@ -3936,8 +3923,6 @@ export default function App() {
         onReconnect={handleReconnect}
       />
       </PanelBoundary>
-
-      {/* SETUP: napaka vhoda LTC in obnovljena seja sta v celici Health, SHOW: v vrstici zdravja (noben pas ne potisne slike) */}
 
       {!showMode && <PanelBoundary name="Transport bar" resetKey={activeId}>
       <TransportBar

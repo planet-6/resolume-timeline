@@ -121,8 +121,6 @@ function realToNorm(text: string, r: LaneRange): number | null {
 
 // ── Layout ────────────────────────────────────────────────────────────────────
 
-// One entry per automation index (indices stay aligned with track.automations); a hidden
-// lane (auto.visible === false) has h = 0 and is skipped by every draw and hit test.
 // A lane's keyframes as drawn (frame, normalized value, curve), sorted by time then index.
 // Cached per keyframes array (never changed in place): parsing every time on every frame is
 // what made long, dense lanes slow.
@@ -142,6 +140,8 @@ function firstKeyAt(keys: LaneKey[], frame: number): number {
   return lo
 }
 
+// One entry per automation index (indices stay aligned with track.automations); a hidden
+// lane (auto.visible === false) has h = 0 and is skipped by every draw and hit test.
 // lead: združena steza clipa (F8) v vrstici druge steze; group: vodja vrstice z več stezami;
 // spans: sličice clipov steze (za izbiro steze pod kazalcem v združeni vrstici)
 // parts (F3b): steza parametra clipa, ki velja samo nad kosi svojega clipa (spans): med kosi se
@@ -1796,9 +1796,6 @@ function TimelineCanvasImpl({
   const getLayout = useCallback(() => buildLayout(tracks, clipH, autoH, scrollY, order, fps, !!automationMode),
     [tracks, autoLaneHeights, layerRowHeights, scrollY, automationMode])
 
-  /** The clip under the cursor and which part: the title bar selects and moves it (Live: only
-   *  the clip bar is draggable), the body selects time like the background, the edges change
-   *  its start / length. */
   // Ročaja za fade: ne v SHOW, ne na dotik, samo na dovolj velikem clipu, ki ima opacity v Areni
   // Način A (F3b): telo clipa ureja krivuljo, ročaja se skrijeta
   const fadeHandles = (ci: number, ti: number, blockW: number, bodyH: number) =>
@@ -1809,6 +1806,9 @@ function TimelineCanvasImpl({
   const xfadeHandle = (ci: number, ti: number, blockW: number, bodyH: number) =>
     !readOnly && !TOUCH && !automationMode && blockW >= 48 && bodyH >= 26 && canEdit(ti) && cutPrev(tracks[ti] as LayerTrack, fps)[ci] >= 0
   const xfadeDragRef = useRef<{ trackIdx: number; cueIdx: number; sf: number; max: number; len: number; moved: boolean } | null>(null)
+  /** The clip under the cursor and which part: the title bar selects and moves it (Live: only
+   *  the clip bar is draggable), the body selects time like the background, the edges change
+   *  its start / length. */
   const hitTestClip = useCallback((x: number, y: number): { trackIdx: number; cueIdx: number; part: 'title' | 'body' | 'left' | 'right' | 'fadeIn' | 'fadeOut' | 'xfade' } | null => {
     const layout = getLayout()
     const ti = getTrackAtY(layout, y)
@@ -1849,7 +1849,7 @@ function TimelineCanvasImpl({
       : left > 0 && x <= cx + left ? 'left'
       : TOUCH || y < by + titleH || bh - titleH < BODY_MIN_H ? 'title' : 'body'
     return { trackIdx: ti, cueIdx: hitIdx, part }
-  }, [tracks, fps, pxPerFrame, scrollFrame, getLayout, readOnly, clipFadeUnavailable, fadeKey, automationMode])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tracks, fps, pxPerFrame, scrollFrame, getLayout, readOnly, clipFadeUnavailable, fadeKey, automationMode])
 
   /** The line of a lane under the cursor: the breakpoints around it and its value at f. */
   const hitSegment = (x: number, y: number, ti: number, ai: number, lane: AutoLaneLayout, f: number) => {
@@ -2185,8 +2185,7 @@ function TimelineCanvasImpl({
       const p = kd.primary
       if (!kd.items.length) { draw(); return }
 
-      // Time: whole frames. Snap on: the nearest grid line, or a nearby target (marker, clip
-      // edge, other key, playhead) when that is nearer. Snap off: nearby targets only.
+      // Time: whole frames. Snap off: nearby targets only.
       const rawKf = p.f0 + (lock === 'y' ? 0 : (x - kd.startX) / pxPerFrame)
       let tf = Math.round(rawKf)
       let snapF: number | null = null
@@ -2554,7 +2553,7 @@ function TimelineCanvasImpl({
     tappedKfRef.current = null
     setHoverKf(null); setContextMenu(null); setValueMenu(null)
     if (kfDragRef.current || bendDragRef.current) resetDrag()
-  }, [tracksProp])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tracksProp])
 
   // While a drag is active, follow the mouse on the window so leaving the canvas
   // neither drops nor freezes the drag.
@@ -2633,9 +2632,9 @@ function TimelineCanvasImpl({
   const [toolSlot, setToolSlot] = useState<HTMLElement | null>(null)
   useEffect(() => { if (TOUCH) setToolSlot(document.getElementById('touch-edit-slot')) }, [])
   const fingersRef = useRef(new Map<number, { x: number; y: number }>())
+  const pressRef = useRef<{ id: number; x: number; y: number; moved: boolean; long: boolean; timer: number | null; pan?: { x: number; y: number }; scrollOnly?: boolean; deferred?: boolean } | null>(null)
   // Zoom and scroll as the gesture has set them: a touch screen sends both fingers' moves within
   // one frame, before React re-renders with the new props
-  const pressRef = useRef<{ id: number; x: number; y: number; moved: boolean; long: boolean; timer: number | null; pan?: { x: number; y: number }; scrollOnly?: boolean; deferred?: boolean } | null>(null)
   const viewRef = useRef({ ppf: pxPerFrame, scroll: scrollFrame, y: scrollY })
   // Middle-button drag (Live's hand): the last pointer position while it pans
   const midPanRef = useRef<{ x: number; y: number } | null>(null)
@@ -2660,7 +2659,7 @@ function TimelineCanvasImpl({
   const contentH = useMemo(() => {
     const lay = buildLayout(tracks, clipH, autoH, 0, order, fps).filter(l => l && !l.hidden)
     return lay.reduce((m, l) => Math.max(m, l.y + l.totalH - TRACKS_TOP), 0)
-  }, [tracks, order, layerRowHeights, autoLaneHeights])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tracks, order, layerRowHeights, autoLaneHeights])
   const viewH = Math.max(0, containerH - TRACKS_TOP)
   const maxScrollY = Math.max(0, contentH - viewH)
   const clampScrollY = (y: number) => Math.round(Math.max(0, Math.min(maxScrollY, y)))
@@ -2826,7 +2825,7 @@ function TimelineCanvasImpl({
     const t = pressRef.current?.timer
     if (t != null) clearTimeout(t)
     resetDrag()
-  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [])
 
   // ── Double click ───────────────────────────────────────────────────────────
   // Lane background: a breakpoint (Live). Option + double-click on a segment: straight again.
@@ -2933,7 +2932,6 @@ function TimelineCanvasImpl({
   // ── Keyboard: edits on the selection (Live's Edit menu) ────────────────────
   // Capture phase on window, so Delete/Backspace never also reaches the App.
 
-  /** Rows of a selection that can be edited (not locked, lanes not broken). */
   // Združena vrstica (F8): izbira vrstice zajame vse steze v njej (vsaka ima svoje clipe)
   const withMerged = (rows: Row[]): Row[] => rows.flatMap(r => {
     if (!r.laneId) return [r]
@@ -2943,6 +2941,7 @@ function TimelineCanvasImpl({
     const followers = lt.automations.filter(a => a.id !== r.laneId && lead.get(a.id) === r.laneId).map(a => ({ trackId: r.trackId, laneId: a.id }))
     return [r, ...followers]
   })
+  /** Rows of a selection that can be edited (not locked, lanes not broken). */
   const editableRows = (rows: Row[]) => withMerged(rows).filter(r => {
     const ti = tracks.findIndex(t => t.id === r.trackId)
     if (ti < 0 || !canEdit(ti)) return false
@@ -3871,7 +3870,6 @@ function kfGlyph(ctx: CanvasRenderingContext2D, c: CurveName, x: number, y: numb
   else ctx.arc(x, y, r * 0.85, 0, Math.PI * 2)
 }
 
-// Small label box next to a point, kept inside the canvas and below the ruler
 // Clip, iz katerega vsak clip layerja reže (indeks; -1 = pred njim ni clipa tik ob njem ali pa
 // clip samo teče naprej): tam velja lastni prehod reza (ClipCue.xfade). Isto pravilo kot v engineu
 // (cutBefore, continuesFrom), po seznamu clipov (urejanje naredi novega)
@@ -3914,6 +3912,7 @@ function drawTransitionRamp(ctx: CanvasRenderingContext2D, x: number, top: numbe
   ctx.fillStyle = rgba(T.next, 0.45); ctx.fill()
 }
 
+// Small label box next to a point, kept inside the canvas and below the ruler
 function drawTip(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, W: number, top: number) {
   ctx.font = `11px ${T.fontUi}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
   const bw = Math.ceil(ctx.measureText(text).width) + 12, bh = 18

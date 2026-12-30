@@ -124,7 +124,7 @@ function usePlayheadCueId(clips: ClipCue[] | undefined, fps: number): string | n
   useEffect(() => {
     setId(calc())
     return frameStore.subscribe(() => { const n = calc(); setId(p => p === n ? p : n) })
-  }, [clips, fps])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clips, fps])
   return id
 }
 
@@ -164,7 +164,7 @@ function ParamPanel({
     if (!lane) return
     const scope: Tab = lane.ref?.scope === 'clip' ? 'clip' : groupTrack?.automations.includes(lane) ? 'group' : 'layer'
     setTabSel({ key: selKey, tab: scope })
-  }, [selectedLaneId])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedLaneId])
 
   // Lastnik parametrov zavihka: indeks vrstice, steze, kosi
   const ownerIdx = tab === 'group' ? groupIdx : trackIdx
@@ -207,7 +207,7 @@ function ParamPanel({
     const next = () => { if (!stopped) timer = setTimeout(() => { (document.hidden || !frameStore.visible ? Promise.resolve() : poll()).catch(() => {}).finally(next) }, 400) }
     poll().catch(() => {}).finally(next)
     return () => { stopped = true; clearTimeout(timer) }
-  }, [srcKey])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [srcKey])
 
   const [filter, setFilter] = useState('')
   const [animOnly, setAnimOnly] = useState(false)
@@ -241,7 +241,6 @@ function ParamPanel({
     return keys.size
   }
 
-  // Naslov: ime layerja / clipa / skupine
   const pieces = track && clipCue ? track.clips.filter(c => c.clipId === clipCue.clipId)
     .sort((a, b) => smpteToFrames(a.time, fps) - smpteToFrames(b.time, fps)) : []
   const part = clipCue && pieces.length > 1 ? ` · part ${pieces.indexOf(clipCue) + 1} of ${pieces.length}` : ''
@@ -737,7 +736,6 @@ function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missin
             <button className="btn ip-fire" tabIndex={-1} onMouseDown={noFocus} disabled={missing} title={missing ? 'The slot is empty in Arena' : 'Fire the clip in Arena now'}
               onClick={() => api.fireClip(cue, track.resolumeLayerIndex)}><span className="ip-fire-tri">▶</span>Fire</button>
             <span className="ip-flex" />
-            {/* Brisanje: dva klika */}
             <button className={`btn ip-del${delArmed ? ' armed' : ''}`} tabIndex={-1} onMouseDown={noFocus} disabled={ro}
               onClick={() => { if (delArmed) onDeleteCue(trackIdx, cueIdx); else setDelArmed(true) }}
               onMouseLeave={() => setDelArmed(false)}

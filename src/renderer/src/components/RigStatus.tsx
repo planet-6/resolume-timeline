@@ -48,7 +48,7 @@ export function RigStatus({ connected, host, oscPort, restPort, deck, ltc, playi
     ;(window as any).timeline?.ltcNativeInputs?.().then((list: { uid: string; name: string }[]) => {
       if (Array.isArray(list)) setLabels(p => ({ ...p, ...Object.fromEntries(list.map(d => [NATIVE_PREFIX + d.uid, d.name])) }))
     }).catch(() => {})
-  }, [open])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open])
 
   const info = tablet.info
   const usbTabs = usbLinked(info)

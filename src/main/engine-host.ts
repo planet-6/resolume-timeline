@@ -85,7 +85,7 @@ export function readShowJson(file: string): { show: Show; filePath: string } | {
   } catch (e) { return { error: e instanceof SyntaxError ? `${base} is damaged (not valid JSON)` : `${base}: ${(e as Error).message}` } }
 }
 
-/** The UI session: what the renderer autosaves (rundown, active timeline, concert file, SHOW mode). */
+/** The UI session: what the renderer autosaves (rundown, active timeline, showfile, SHOW mode). */
 export interface Session { savedAt: number; rundown: unknown; [k: string]: unknown }
 
 type Sink = (channel: string, payload: unknown) => void

@@ -152,8 +152,8 @@ export interface LtcFrameDecision {
   lostAfterMs: number
 }
 
-/** Odločitve za zaporedje sličic enega zagona dekoderja (spomin: Follow TC enkrat na timeline,
- *  ustavitev "outside" enkrat na izbrani timeline). */
+/** Odločitve za zaporedje sličic enega zagona dekoderja (spomin: Follow TC isti timeline zahteva
+ *  znova šele po FOLLOW_RETRY_MS, ustavitev "outside" enkrat na izbrani timeline). */
 export class LtcFollower {
   private outsideFor: string | null = null      // izbrani timeline, ki smo ga že ustavili kot "outside"
   private followedTo: string | null = null

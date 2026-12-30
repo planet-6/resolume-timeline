@@ -78,7 +78,6 @@ export function RundownStrip({
     setFileOpen(false)
     if (what === 'new') onNewShowfile(); else onOpenShowfile()
   }
-  // "Saved 21:04" ticks over to the right minute without a re-render from elsewhere
   const savedLabel = saveError ? 'Not saved'
     : showfileDirty ? (autosave && showfilePath ? 'Saving…' : 'Unsaved')
     : savedAt ? `Saved ${new Date(savedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`

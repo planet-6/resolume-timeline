@@ -132,7 +132,6 @@ export function CardRow({ rundown, activeId, playing, confirmEntryId, dockWidth,
   // Puščici premakneta za eno kartico
   const page = (dir: 1 | -1) => scrollRef.current?.scrollBy({ left: dir * (CARD_W + 1), behavior: 'smooth' })
 
-  // Premikanje z vlečenjem
   const [dragId, setDragId] = useState<string | null>(null)
   const [drop, setDrop] = useState<{ id: string; side: 'before' | 'after' } | null>(null)
   const dropOn = (targetId: string, side: 'before' | 'after') => {

@@ -51,8 +51,8 @@ const XFADE_LEAD_MS = 200
 const XFADE_SETTLE_MS = 500       // toliko po koncu mešanja se vrne prehod layerja
 const XFADE_POLL_GUARD_MS = 200   // poizvedba, začeta prej kot toliko po našem pošiljanju, kaže staro vrednost
 const XFADE_EPS = 0.005           // sekunde: manjša razlika ni sprememba
-// Naslov OSC, ki nosi mesto layerja ali skupine (stare steze brez `ref`)
 const BOOT_ASK_MAX = 48            // zagon sredi showa: največ toliko clipov drugih deckov vprašamo po id-ju
+// Naslov OSC, ki nosi mesto layerja ali skupine (stare steze brez `ref`)
 const LAYER_ADDR = /^\/composition\/layers\/(\d+)(?=\/)/
 const GROUP_ADDR = /^\/composition\/groups\/(\d+)(?=\/)/
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -166,8 +166,6 @@ export class Scheduler {
   private arbCands = new Map<string, { auto: AutomationSubTrack; track: LayerTrack | GroupTrack; prio: number; rank: number }>()
   private arbAll: { auto: AutomationSubTrack; inside: boolean }[] = []
   private targets = new Map<string, LaneTarget>()
-  // Manual changes in Resolume on automated parameters: last value we sent / last value seen
-  // per lane, lanes suspended because the operator took over, and whether changes are recorded
   // Values sent per parameter id in the last ECHO_MS: Resolume reports them back with some
   // lag, so a read matching any of them is our own echo, anything else is the operator
   private recentSent = new Map<number, { value: number | string | boolean; at: number }[]>()
@@ -799,9 +797,8 @@ export class Scheduler {
     this.queueRecord(`param:${id}`, normalize(p.target, value), p.target.kind === 'choice' ? String(value) : undefined, id)
   }
 
-  // Playing over a bar line resyncs Arena's beat, so clips the operator triggers by hand
-  // (and Arena's beat-synced effects) run in phase with the timeline's bars
-  // Arena's beat resynced to the timeline's bars (linked tempo) only when the timeline asks for it
+  // Clips the operator triggers by hand and Arena's beat-synced effects then run in phase with the
+  // timeline's bars: Arena's beat resynced to the timeline's bars (linked tempo) only when the timeline asks for it
   // (Beat resync: Once; off by default), once: at the first bar line after Play or a jump. Both clocks then run at the same tempo and stay together to a few ms over a
   // song. Pressing it every bar (the old way) made beat-synced content in Arena jump each bar: the
   // line is seen on the next frame, so the press lands up to a frame late.
@@ -980,7 +977,6 @@ export class Scheduler {
       if (atMs !== undefined) { const d = atMs - Date.now(); if (d > 0) await sleep(d) }
       // Another clip or timeline, or (preroll) Stop or a jump while it waited: not on air now
       if (!wanted()) return
-      // Vrednosti stez v clip, preden se pokaže: sicer začne s tem, kar je shranjeno v decku
       // Clip, ki ga v reži ni, je lahko v Areni premaknjen: v drug stolpec (isti clip) ali na drug layer
       let away = false
       if (slot?.id !== cue.clipId) {
@@ -989,6 +985,7 @@ export class Scheduler {
         if (moved) slot = moved
         else away = !!clips
       }
+      // Vrednosti stez v clip, preden se pokaže: sicer začne s tem, kar je shranjeno v decku
       if (!opts.fire && slot?.id === cue.clipId) {
         // Priprava ne sme zadržati ali preprečiti sprožitve: zastoj ali napaka = clip gre v eter brez nje
         const prepare = async () => {
@@ -1778,13 +1775,13 @@ export class Scheduler {
   // Parameters the app reset to their default: the change that follows is ours, not the operator's
   private resetAt = new Map<number, number>()
 
-  /** Hand overridden lanes back to the timeline (all, or the given ids). */
   /** Sličica za vrednosti ob urejanju: med predvajanjem točna (decimalna), kot jo pošilja tick;
    *  zaokrožena bi bila do pol sličice zadaj in vrednosti bi skakale naprej in nazaj. */
   private automationFrame() {
     return this.transport.playing ? this.transport.exactFrame() : this.transport.now()
   }
 
+  /** Hand overridden lanes back to the timeline (all, or the given ids). */
   reenable(ids?: string[]) {
     for (const id of ids ?? [...this.overridden.keys()]) {
       this.overridden.delete(id)

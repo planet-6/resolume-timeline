@@ -11,7 +11,7 @@
 // Transport clipa: pozicija v ms, ki se zares premika, dokler je clip povezan (Connected), smer '>' in streznik tece;
 // loop ovije pozicijo; smer '||' ustavi; speed mnozi; playmodeaway 'Restart' ob povezavi postavi pozicijo na 0
 // (zakasnitev RESTART_LAG_MS: izmerjeno "pristane na naslednji sliki Arene").
-// Kar je NAGIBANO (ni izmerjeno), je oznaceno z "UGANJENO" spodaj in v poroclilu.
+// Kar je NAGIBANO (ni izmerjeno), je oznaceno z "UGANJENO" spodaj.
 'use strict'
 const http = require('http'), dgram = require('dgram'), net = require('net')
 const { WebSocketServer } = require('ws')

@@ -214,7 +214,7 @@ export class AudioEngine {
     }
   }
 
-  // Vsako nalaganje (load, useCached, unload) dobi svojo številko: dekodiranje, ki se konča za
+  // Vsako nalaganje (load, useCached, cancelLoads) dobi svojo številko: dekodiranje, ki se konča za
   // novejšim nalaganjem, zvoka ne zamenja več (z Workerjem je dekodiranje asinhrono)
   private loadToken = 0
   /** Nobeno nalaganje na poti ne nastavi več zvoka (App ob preklopu timelinea). */

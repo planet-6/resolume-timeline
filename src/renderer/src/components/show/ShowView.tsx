@@ -711,7 +711,7 @@ export function useLayerWeights(model: ShowModel, tempo: Tempo | null, fps: numb
     let t = 0
     const unsub = frameStore.subscribe(() => { if (!t) t = window.setTimeout(() => { t = 0; upd() }, 500) })
     return () => { unsub(); clearTimeout(t) }
-  }, [model, span, fixedFrame])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model, span, fixedFrame])
   return useMemo(() => key ? key.split(',').map(Number) : [], [key])
 }
 
@@ -819,12 +819,12 @@ function SectionName({ name }: { name: string }) {
   return <span className="sv-sec-name"><span>{m ? m[1] : name}</span>{m && <b>{m[2]}</b>}</span>
 }
 
-// The layer tag in its own column, so a text that wraps keeps its indent
 // Within one moment: the section, then what moves, then the clips
 export const ORDER: Record<ShowEvent['kind'], number> = { section: 0, move: 1, steps: 1, clip: 2, clear: 3 }
 
 export function eventText(ev: ShowEvent, laneStatus: LaneStatusMap, gone?: ReadonlySet<string>): ReactNode {
   if (ev.kind === 'section') return <span className="sv-it-text" style={{ color: ev.marker.color }}>◆ {ev.marker.name || 'Marker'}</span>
+  // The layer tag in its own column, so a text that wraps keeps its indent
   const ly = <span className="sv-ly mono">{ev.layer.tag}</span>
   const empty = ev.kind === 'clip' && gone?.has(ev.cueId) ? <b className="sv-gone">EMPTY SLOT</b> : null
   const text = ev.kind === 'clip'

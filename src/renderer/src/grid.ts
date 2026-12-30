@@ -109,7 +109,7 @@ function ladder(beatsPerBar: number): number[] {
 }
 
 /** Major = coarsest-to-finest first rung at least ~80 px apart (labelled); minor = finest rung that
- *  divides the major and is at least ~12 px apart (drawn). Mirrors rulerSteps in TimelineCanvas. */
+ *  divides the major and is at least ~12 px apart (drawn). */
 export function musicalSteps(ppf: number, t: Pick<Tempo, 'bpm' | 'fps' | 'beatsPerBar' | 'maxBpm'>, majorPx = 80, minorPx = 12): MusicalSteps {
   // Z mapo po najhitrejšem tempu: najkrajša doba je tista, ki mora imeti dovolj prostora
   const beatPx = beatFrames(t.maxBpm ?? t.bpm, t.fps) * ppf
@@ -192,13 +192,13 @@ export const SNAP_GRID_LABEL: Record<SnapGrid, string> = {
 }
 const GRID_BEATS: Partial<Record<SnapGrid, number>> = { beat: 1, '1/2': 0.5, '1/4': 0.25, '1/8': 0.125 }
 
-/** Snap setting in effect: on / 'auto' when unset; a grid size the show cannot offer right now
- *  (musical without a BPM, 1 s / frame with one) behaves as 'auto'. */
 /** Grid sizes offered: musical in BARS mode, timecode otherwise (snap to the lines you see). */
 export function snapGridsFor(show: Pick<Show, 'bpm' | 'rulerMode'>): readonly SnapGrid[] {
   return rulerModeOf(show) === 'bars' ? MUSICAL_SNAP_GRIDS : TC_SNAP_GRIDS
 }
 
+/** Snap setting in effect: on / 'auto' when unset; a grid size the show cannot offer right now
+ *  (musical outside BARS mode, 1 s / frame in it) behaves as 'auto'. */
 export function snapOf(show: Pick<Show, 'snap' | 'bpm' | 'rulerMode'>): SnapSettings {
   const s = show.snap
   const list = snapGridsFor(show)

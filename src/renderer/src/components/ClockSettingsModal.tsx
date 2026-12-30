@@ -124,7 +124,7 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
       probeInputChannels(id).then(n => { if (!cancelled && n != null) setChannelCountByDevice(prev => ({ ...prev, [id]: n })) })
     }
     return () => { cancelled = true }
-  }, [ltcA.device, ltcB.device, audioInputs, nativeInputs])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ltcA.device, ltcB.device, audioInputs, nativeInputs])
 
   useEffect(() => {
     let cancelled = false
@@ -151,7 +151,6 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
   const handleSave = () => {
     if (invalid) return
     onSave({
-      // "http://10.0.0.5:8080/ " → "10.0.0.5": ports have their own fields
       resolume: { host: cleanHost(host), oscPort, restPort },
       ltcA: ltcSettings(ltcA, settings.ltcA, offsetA), ltcB: ltcSettings(ltcB, settings.ltcB, offsetB),
       audioOut: {
@@ -172,7 +171,6 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
         </div>
 
         <div className="modal-body">
-          {/* ── Audio ── */}
           <div className="modal-section">
             <div className="modal-section-title">Audio</div>
             <Row label="Audio output">
@@ -229,7 +227,6 @@ export function ClockSettingsModal({ settings, showfileName, fps, onSave, onClos
             </Row>
           </div>
 
-          {/* ── Resolume ── */}
           <div className="modal-section">
             <div className="modal-section-title">Resolume</div>
             <Row label="Host">

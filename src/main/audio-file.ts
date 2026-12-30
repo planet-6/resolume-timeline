@@ -19,7 +19,6 @@ export async function loadAudioFile(filePath: string): Promise<{ filePath: strin
   // Only audio files: the path can come from a show file or the dev bridge
   const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
   if (!AUDIO_EXTENSIONS.includes(ext)) return null
-  // Check if already WAV — skip conversion
   const isWav = filePath.toLowerCase().endsWith('.wav')
 
   if (!isWav) {

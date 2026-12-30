@@ -381,11 +381,11 @@ export function LaneHeaders({
 
   // Native non-passive listener: React's wheel handler is passive and cannot preventDefault
   const viewportRef = useRef<HTMLDivElement>(null)
-  // Sticky layer: while a layer's lanes fill the top of the view and its own row has scrolled
-  // away, a band names it (TimelineCanvas draws the same band over the lanes)
   // Vrstni red kot v Areni (najvišji layer zgoraj); enak kot na platnu
   const order = useMemo(() => displayOrder(tracks), [tracks])
   const innerRef = useRef<HTMLDivElement>(null)
+  // Sticky layer: while a layer's lanes fill the top of the view and its own row has scrolled
+  // away, a band names it (TimelineCanvas draws the same band over the lanes)
   const [sticky, setSticky] = useState<number | null>(null)
   useLayoutEffect(() => {
     const inner = innerRef.current
@@ -717,7 +717,6 @@ export function LaneHeaders({
     )
   }
 
-  // Eye + n: lanes hidden from the view; click shows them all again
   // The layer's transition time in Resolume (clip changes on it blend over it); click to set.
   // A value just set shows at once, until the next composition poll reports it.
   const transitionChip = (lt: LayerTrack) => {
@@ -743,6 +742,7 @@ export function LaneHeaders({
     setTrPop(null)
   }
 
+  // Eye + n: lanes hidden from the view; click shows them all again
   const hiddenChip = (lt: LayerTrack, i: number) => {
     const n = lt.automations.filter(a => a.visible === false).length
     if (!n) return null
@@ -1212,7 +1212,7 @@ export function LaneHeaders({
   )
 }
 
-// Second line of a layer header: what Resolume is actually playing on this layer
+// Live line of a layer header: what Resolume is actually playing on this layer
 function LiveStrip({ layer, clips, fps, offline, connected }: {
   layer: ResolumeLayer | null; clips: ClipCue[]; fps: number; offline: boolean; connected: boolean
 }) {

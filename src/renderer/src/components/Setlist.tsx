@@ -21,9 +21,8 @@ function nameWithoutNumber(e: RundownEntry, num: string): string {
 // V SHOW (F4b, S15) je list ob desnem robu čez stolpec COMING, pod kontrolnim pasom: UNLINK, GO in
 // STOP ostanejo vidni in delujejo na prvi pritisk (pritisk zunaj lista ga ne zapre; Esc, ✕, ⌘L ga).
 
-// Dolžina kot na preglednem traku in pri REMAINING (F9): konec zadnjega clipa ali zvoka, ne
-// nastavljena dolžina timelinea (ta je bila 1:00, trak 0:50)
-/** Konec vsebine v sli\u010dicah (0 = prazen timeline); tudi kartice v SETUP (CardRow). */
+/** Konec vsebine v sličicah (0 = prazen timeline): zadnji clip ali zvok, kot na preglednem traku in pri
+ *  REMAINING, ne nastavljena dolžina timelinea (ta je bila 1:00, trak 0:50). Tudi kartice v SETUP. */
 export function contentEndFrames(sh: ShowEntry['show']): number {
   const fps = sh.frameRate, toF = (t: string) => { const [h, m, s, f] = t.split(':').map(Number); return ((h * 60 + m) * 60 + s) * fps + f }
   let end = 0

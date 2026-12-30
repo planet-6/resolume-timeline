@@ -11,7 +11,7 @@ export interface Show {
   tempoMap?: TempoPoint[]
   beatsPerBar?: number      // time signature numerator (default 4)
   downbeat?: string         // SMPTE, timeline position of bar 1 beat 1 (timeline-relative, default 00:00:00:00)
-  linkTempo?: boolean       // push bpm to Resolume's composition tempo + resync its beat (default true)
+  linkTempo?: boolean       // push bpm to Resolume's composition tempo (default true); beat: tempoResync
   // Arena's beat resynced to the bars while playing (linked tempo): 'start' once, at the first bar
   // line after Play / a jump; missing / 'off' (default) never. (Every bar made beat-synced content
   // in Arena jump each bar: the press lands up to a frame late. Both clocks keep the same tempo.)
@@ -47,7 +47,7 @@ export interface Show {
 /** Sprememba tempa: od `time` je tempo `bpm`; `ramp` = linearen prehod do BPM naslednje točke. */
 export interface TempoPoint { time: string; bpm: number; ramp?: true }
 
-// ── Audio track (single, project-level) ──────────────────────────────────────
+// ── Audio track (one per timeline) ──────────────────────────────────────
 export interface AudioTrack {
   id: string
   type: 'audio'

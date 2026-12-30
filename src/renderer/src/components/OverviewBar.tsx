@@ -150,7 +150,6 @@ export function OverviewBar({
 
   // App rebuilds `decks` on every render; key it by content so the model isn't rebuilt per tick
   const deckKey = decks.map(d => `${d.id}:${d.index}:${d.name}:${d.color}`).join('|')
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableDecks = useMemo(() => decks, [deckKey])
   const model = useMemo(() => buildModel(tracks, markers, fps, stableDecks), [tracks, markers, fps, stableDecks])
 
