@@ -4,7 +4,8 @@
 // procesu, zato se da vedeti, kdaj zares nihce nima dela: takrat cas skoci na naslednji casovnik. Medtem ko kdo dela ali je
 // kaj na poti (REST, WebSocket, OSC, disk), tece cas normalno. Vrstni red in razmiki casovnikov so taki kot v pravem casu.
 //
-// Zamenjani so globalni setTimeout / setInterval, Date in performance.now. Notranji casovniki Node.js (http, net) ostanejo pravi.
+// Zamenjani so globalni setTimeout / setInterval, AbortSignal.timeout, Date in performance.now. AbortSignal.timeout zato, ker z njim
+// engine omeji zahteve REST: v pravem casu bi zastoj lazne Arene minil, preden bi se zahteva iztekla. Casovniki v http in net ostanejo pravi.
 // Ne velja za test, ki caka na drug proces ali na obvestila sistema (fs.watch): tak ima v prvih vrsticah "@real-time".
 'use strict'
 const dc = require('diagnostics_channel'), dgram = require('dgram')
@@ -25,6 +26,7 @@ performance.now = perfNow
 
 // ── casovniki: kopica po (cas, vrstni red) ──
 const heap = []
+const lastAt = new Map()   // zakasnitev -> zadnji cas: enako dolga casovnika se sprozita po vrsti, kot v Node.js (zamuda ju ne zamenja)
 let seq = 0, driving = false
 const before = (a, b) => a.at < b.at || (a.at === b.at && a.seq < b.seq)
 function push(t) { let i = heap.push(t) - 1; while (i > 0) { const p = (i - 1) >> 1; if (!before(t, heap[p])) break; heap[i] = heap[p]; i = p } heap[i] = t }
@@ -37,7 +39,7 @@ function pop() {
 const byId = new Map()
 class Timer {
   constructor(fn, ms, args, repeat) { this.fn = fn; this.ms = ms >= 1 && ms <= 2147483647 ? Math.trunc(ms) : 1; this.args = args; this.repeat = repeat; this.live = true; this.reffed = true; this.entry = null; this.arm() }
-  arm() { this.entry = { at: perfNow() + this.ms + Math.random() * LATE_MS, seq: ++seq, timer: this }; push(this.entry); if (!driving) { driving = true; soon(drive) } }
+  arm() { const at = Math.max(perfNow() + this.ms + Math.random() * LATE_MS, lastAt.get(this.ms) ?? 0); lastAt.set(this.ms, at); this.entry = { at, seq: ++seq, timer: this }; push(this.entry); if (!driving) { driving = true; soon(drive) } }
   ref() { this.reffed = true; return this }
   unref() { this.reffed = false; return this }
   hasRef() { return this.reffed }
@@ -49,6 +51,7 @@ const clear = t => { if (typeof t === 'number' || typeof t === 'string') t = byI
 globalThis.setTimeout = (fn, ms, ...args) => new Timer(fn, ms, args, false)
 globalThis.setInterval = (fn, ms, ...args) => new Timer(fn, ms, args, true)
 globalThis.clearTimeout = globalThis.clearInterval = clear
+AbortSignal.timeout = ms => { const c = new AbortController(); new Timer(() => c.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms, [], false); return c.signal }
 
 // ── kaj je na poti ──
 // TCP: oba konca vsake povezave sta v tem procesu. Kar je en konec poslal, mora drugi prebrati; zaprt konec mora drugi opaziti.

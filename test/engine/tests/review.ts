@@ -1,5 +1,5 @@
 // Napake, ki jih je 27. 12. 2026 nasel pregled kode: manjkajoc clip ne sme zadrzati drugih cuejev, zastoj Arene ne sme
-// clipa zagnati znova, UNLINK in menjava pesmi prekliceta connect, ki se caka, roka na skakajoci stezi je MANUAL.
+// clipa zagnati znova, UNLINK in menjava pesmi prekliceta connect, ki se caka (oboje ima tudi nasprotni preskus), roka na skakajoci stezi je MANUAL.
 import * as mock from '../mock-arena.cjs'
 import { sleep, scenario, finish, until } from '../lib'
 import { openWindow } from '../window'
@@ -39,13 +39,15 @@ async function main() {
     const k = arena.connects(A).length - n
     return { ok: k === 1, detail: `sprozen ${k}x` }
   })
-  await scenario('review/UNLINK med zastojem: nic ne pride v eter', async () => {
-    await reset(1); const n = arena.connects(A).length
-    api.locate(sec(2)); api.play(); await sleep(700); arena.setStall(2600); await sleep(1000)
-    const sentBefore = Date.now(); w.eng.scheduler.detach(); await sleep(2200); arena.setStall(0); await sleep(1500)
-    const extra = arena.connects(A).length - n
+  // Arena je na drugem decku: connect caka v enginu na preklop. UNLINK ga mora preklicati, brez UNLINK pa gre v eter
+  for (const unlink of [true, false]) await scenario(`review/connect, ki caka na deck, ${unlink ? 'UNLINK preklice' : 'brez UNLINK gre v eter'}`, async () => {
+    await reset(2); arena.clear(2); await sleep(300); const n = arena.connects(H).length
+    arena.setStall(600); api.locate(sec(10)); api.play(); await sleep(100)
+    if (unlink) w.eng.scheduler.detach()
+    await sleep(2500); arena.setStall(0); await sleep(2500)
+    const k = arena.connects(H).length - n
     w.eng.scheduler.attach()
-    return { ok: extra <= 1, detail: `connectov ${extra} (zahteva, ki jo je Arena ze imela, se ne da preklicati), po UNLINK poslanih OSC ${arena.connects(A).filter((e: any) => e.t > sentBefore + 2700).length}` }
+    return { ok: k === (unlink ? 0 : 1), detail: `clip sprozen ${k}x` }
   })
   await scenario('review/GO, ko connect prejsnje pesmi se caka', async () => {
     await reset(1); const n = arena.connects(H).length

@@ -62,7 +62,9 @@ async function main() {
   for (const seed of [1, 2]) {
     await scenario(`deck-switch/seed ${seed}`, async () => {
       const r = await run(seed)
-      const ok = r.bad.length === 0 && r.relinks === 0 && r.manual === 0 && r.refsOk
+      // Vrednost za stezo sme zaostati samo hip ob preklopu (izmerjeno 0 do 12 vzorcev od 1600)
+      const valuesOk = r.checked > 1000 && r.wrong <= r.checked * 0.02
+      const ok = r.bad.length === 0 && r.relinks === 0 && r.manual === 0 && r.refsOk && valuesOk
       return { ok, detail: `tuje vrednosti ${r.bad.length}${r.bad.length ? ' (' + r.bad.slice(0, 3).join('; ') + ')' : ''}, preveze ${r.relinks}, lazni MANUAL ${r.manual}, cue/steze kazejo na prave clipe ${r.refsOk}; vrednost != steza ${r.wrong}/${r.checked}, pisanj na mrtev id ${r.dead}` }
     })
   }

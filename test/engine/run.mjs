@@ -5,6 +5,7 @@
 //   npm run test:engine -- --real-time        v pravem casu (za primerjavo, ce kaksen rezultat ni jasen)
 //   npm run test:engine -- --jobs 1           datoteka za datoteko (kadar meritve casov motijo drugi programi)
 //   npm run test:engine -- mid-clip           samo datoteke (tests/*.ts) ali scenariji, katerih ime ustreza (regex, brez razlike velikosti)
+//   npm run test:engine -- review/UNLINK      datoteka / del imena scenarija
 //   npm run test:engine -- --src /pot/do/src  isti preskusi proti drugi kopiji kode (src/ z main, renderer, shared), npr. za primerjavo
 //                                             stare in nove kode:  git archive HEAD src | tar -x -C "$TMPDIR/stara"
 //   --verbose                                 izpis engina in lazne Arene (privzeto samo vrstice rezultatov)
@@ -15,8 +16,8 @@
 // se ne dotakneta) in z lazno Areno na nakljucnih prostih vratih, zato lahko tece vec datotek hkrati. Preskusi vecino casa
 // samo cakajo (sleep): skip-clock.cjs preskoci uro naprej, kadar v procesu nihce nima dela in ni nicesar na poti. Izjema so
 // datoteke z "@real-time" v prvih vrsticah (drug proces, fs.watch). Najdaljse datoteke gredo prve, da na koncu ne tece ena sama.
-// Vsak scenarij izpise vrstico PASS / FAIL; izhodna koda je 1, ce je kakrsenkoli FAIL ali ce datoteka ni dokoncala.
-// Preskusi, ki padejo na zdajsnji kodi, so v tem stanju PRICAKOVANI (popravek se pise); preskus se ne oslabi, da bi presel.
+// Vsak scenarij izpise vrstico PASS / FAIL; izhodna koda je 1, ce je kakrsenkoli FAIL, ce datoteka ni dokoncala, ce je tick enginea
+// vrgel izjemo (engine jo ujame in tece naprej, zato je scenarij ne opazi) ali ce filter ne ustreza nicemur. Preskus se ne oslabi, da bi presel.
 import * as esbuild from 'esbuild'
 import path from 'path'
 import fs from 'fs'
@@ -57,10 +58,11 @@ const files = fs.readdirSync(path.join(here, 'tests')).filter(f => f.endsWith('.
 const re = filter ? new RegExp(filter, 'i') : null
 const fileRe = filter ? new RegExp(filter.split('/')[0], 'i') : null    // 'skupina/del imena scenarija': datoteka je pred poševnico
 let selected = fileRe ? files.filter(f => fileRe.test(f)) : files
-const scenarioFilter = re && !selected.length   // filter ne ustreza nobeni datoteki: velja za imena scenarijev v vseh
-if (scenarioFilter) selected = files
+const anyFile = re && !selected.length           // filter ne ustreza nobeni datoteki: velja za imena scenarijev v vseh
+if (anyFile) selected = files
+const scenarioFilter = anyFile || filter.includes('/')
 
-let fails = 0, total = 0, crashed = 0
+let fails = 0, total = 0, crashed = 0, tickErrors = 0
 const t0 = Date.now()
 console.log(`engine tests, src: ${src}${filter ? `, filter: ${filter}` : ''}`)
 // Trajanje pozna sele tek; za vrstni red zadosca velikost datoteke: vec scenarijev, dlje tece
@@ -92,11 +94,11 @@ async function runFile({ f, i, only }) {
   })
   const tf = Date.now()
   const child = spawn(process.execPath, [...(inRealTime(f) ? [] : ['-r', path.join(here, 'skip-clock.cjs')]), out], {
-    cwd: here, stdio: ['ignore', 'pipe', verbose ? 'inherit' : 'pipe'],
+    cwd: here, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, HOME: home, TEST_HOME: home, TEST_FILTER: only, NODE_PATH: path.join(repo, 'node_modules') },
   })
-  let buf = '', done = false, stderr = ''
-  child.stderr?.on('data', d => { stderr += d; if (stderr.length > 20000) stderr = stderr.slice(-20000) })
+  let buf = '', done = false, stderr = '', ticks = 0
+  child.stderr.on('data', d => { if (verbose) process.stderr.write(d); stderr += d; if (String(d).includes('[scheduler] tick error')) ticks++; if (stderr.length > 20000) stderr = stderr.slice(-20000) })
   const line = l => {
     if (l.startsWith('@@RESULT\t')) {
       const [, st, name, detail] = l.split('\t'); total++; if (st !== 'PASS') fails++
@@ -110,10 +112,12 @@ async function runFile({ f, i, only }) {
   clearTimeout(killer)
   if (buf) line(buf)
   if (!done) { crashed++; console.log(`CRASH ${f}: proces je koncal brez zakljucka (koda ${code})${stderr ? '\n' + stderr.split('\n').slice(-8).join('\n') : ''}`) }
+  if (ticks) { tickErrors++; console.log(`TICK  ${name}: tick enginea je vrgel izjemo\n${stderr.split('\n').filter(Boolean).slice(-8).join('\n')}`) }
   if (verbose) console.log(`   (${name}: ${((Date.now() - tf) / 1000).toFixed(0)} s)`)
 }
 await Promise.all([...aside.map(runFile), ...Array.from({ length: Math.min(jobs, queue.length) }, async () => { while (queue.length) await runFile(queue.shift()) })])
 if (!keep) fs.rmSync(tmp, { recursive: true, force: true })
 const s = ((Date.now() - t0) / 1000).toFixed(0)
-console.log(`\n${total - fails} PASS, ${fails} FAIL${crashed ? `, ${crashed} CRASH` : ''} of ${total} scenarios, ${s} s`)
-process.exit(fails || crashed ? 1 : 0)
+console.log(`\n${total - fails} PASS, ${fails} FAIL${crashed ? `, ${crashed} CRASH` : ''}${tickErrors ? `, ${tickErrors} TICK ERROR` : ''} of ${total} scenarios, ${s} s`)
+if (!total) console.log(`filter "${filter}" ne ustreza nobenemu scenariju`)
+process.exit(fails || crashed || tickErrors || !total ? 1 : 0)

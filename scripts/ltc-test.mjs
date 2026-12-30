@@ -256,7 +256,11 @@ function evaluate(c) {
       } else {
         maxLatency = Math.max(maxLatency, m.at - s.frameEnd[k + i])
       }
-      if (m.fps !== undefined) detFps.add(m.fps + (m.df ? 'df' : ''))
+      if (m.fps !== undefined) {
+        detFps.add(m.fps + (m.df ? 'df' : ''))
+        // Aplikacija iz tega opozori na napacen fps signala
+        if (m.fps !== fmt.nom || !!m.df !== !!fmt.df) errors.push(`seg${si + 1} #${k + i}: detected ${m.fps}${m.df ? 'df' : ''}, signal is ${fmt.nom}${fmt.df ? 'df' : ''}`)
+      }
     })
     if (bad > 3) errors.push(`seg${si + 1}: ... ${bad} mismatches total`)
     // A frame's last bit is only known at the next frame's opening transition, so when the

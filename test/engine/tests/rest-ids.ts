@@ -19,7 +19,11 @@ async function main() {
   await scenario('rest-ids/pravi id-ji gredo kot prej', async () => {
     const r = [await rest.connectClipById(1797879315646), (await rest.clipById(5))?.id, await rest.connectClip(1, 2), await rest.selectDeck(1),
       await rest.setParamById(7, 1), await rest.resetParam(7), (await rest.getJson('/composition/layers/1/clips/2'))?.id, !!(await rest.getComposition())]
-    return { ok: r.every(Boolean) && seen.length === 8, detail: `${r}; ${seen.length} zahtev` }
+    const want = ['POST /api/v1/composition/clips/by-id/1797879315646/connect', 'GET /api/v1/composition/clips/by-id/5',
+      'POST /api/v1/composition/layers/1/clips/2/connect', 'POST /api/v1/composition/decks/1/select', 'PUT /api/v1/parameter/by-id/7',
+      'POST /api/v1/parameter/by-id/7/reset', 'GET /api/v1/composition/layers/1/clips/2', 'GET /api/v1/composition']
+    const off = want.map((u, i) => seen[i] === u ? '' : `${seen[i]} namesto ${u}`).filter(Boolean)
+    return { ok: r.every(Boolean) && seen.length === want.length && !off.length, detail: off.join('; ') || `${seen.length} zahtev na prave naslove` }
   })
   srv.close(); finish()
 }

@@ -9,9 +9,9 @@ export function report(name: string, ok: boolean, detail = '') {
 }
 export const wanted = (name: string) => !only || only.test(name)
 /** Scenarij: napaka (izjema) je FAIL, ne podre celega testa. */
-export async function scenario(name: string, fn: () => Promise<{ ok: boolean; detail?: string } | void>) {
+export async function scenario(name: string, fn: () => Promise<{ ok: boolean; detail?: string }>) {
   if (!wanted(name)) return
-  try { const r = await fn(); report(name, r ? r.ok : true, r?.detail ?? '') }
+  try { const r = await fn(); report(name, r.ok, r.detail) }
   catch (e: any) { report(name, false, `izjema: ${e?.message ?? e}`) }
 }
 /** Pocaka, da pogoj velja neprekinjeno `stableMs`; najvec `maxMs`. Vrne cas do prvega izpolnjenja ali -1. */

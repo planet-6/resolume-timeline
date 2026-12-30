@@ -108,7 +108,8 @@ async function main() {
       const lates: number[] = []; let miss = 0
       for (const c of cues) { const w = (c.start - 1) * 1000, e = l.find((e: any) => e.clip === id(c.deck, c.layer, c.slot) && Math.abs(e.at - w) < 700); if (e) lates.push(e.at - w); else miss++ }
       lates.sort((a, b) => a - b)
-      return { ok: !miss && l.length === cues.length, detail: `${l.length} connects for ${cues.length} cues, missed ${miss}, late median ${lates[lates.length >> 1]} max ${lates.at(-1)} min ${lates[0]}` } } finally { await x.end() }
+      // Izmerjeno: -20 do 258 ms (najpoznejsi so clipi skritega decka)
+      return { ok: !miss && l.length === cues.length && lates[0] > -80 && lates[lates.length >> 1] < 120 && lates.at(-1)! < 400, detail: `${l.length} connects for ${cues.length} cues, missed ${miss}, late median ${lates[lates.length >> 1]} max ${lates.at(-1)} min ${lates[0]}` } } finally { await x.end() }
   })
   finish()
 }
