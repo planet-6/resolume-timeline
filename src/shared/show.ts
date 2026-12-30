@@ -251,4 +251,6 @@ export interface EngineState {
   fps: number
   resolumeConnected: boolean
   detached?: boolean   // the emergency switch: the timeline let go of Arena (engine-host setDetached)
+  ltcLed?: boolean     // LTC ta hip vodi transport: PLAY in STOP sta zaklenjena (izhod je UNLINK)
+  ltcOff?: boolean     // po UNLINK in PLAY: timeline teče na notranjo uro, LTC se do RELINK ne upošteva
 }

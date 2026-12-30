@@ -1,3 +1,4 @@
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE } from '../../ltcLock'
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { frameStore, useFrame, useFrameEvery } from '../../frameStore'
 import type { Show } from '../../../../shared/show'
@@ -60,6 +61,8 @@ interface Props {
   manualArmed: boolean          // SHOW mode: first "give back" press done
   setupArmed: boolean           // SHOW mode while playing: first SETUP press done
   detached: boolean             // UNLINK pressed: the timeline let go of Arena (the emergency switch)
+  ltcLed: boolean               // LTC vodi: PLAY in STOP zaklenjena
+  ltcOff: boolean               // UNLINK, nato PLAY: notranja ura, LTC se ne upošteva
   onUnlink: (on: boolean) => void
   arenaRec: ArenaRecState
   alarms: Alarm[]
@@ -110,7 +113,7 @@ export function ShowView(p: Props) {
   const next = p.rundown[idx + 1] ?? null
   const isBreak = entry?.type === 'break'
   // SHOW mode while playing: the playhead only moves with the clock and GO
-  const locked = (p.showMode && p.playing) || p.detached
+  const locked = (p.showMode && p.playing) || p.detached || p.ltcLed
   // No link to the engine: taps would go nowhere, so nothing pretends to work
   const off = !useEngineLink()
 
@@ -147,13 +150,13 @@ export function ShowView(p: Props) {
       <Band {...p} off={off} locked={locked} phone={phone} idx={idx} isBreak={isBreak} />
       {off && <div className="sv-offline">No connection to the app · reconnecting…</div>}
       {p.detached && !off && <div className="sv-unlinked" role="alert">
-        <b>UNLINKED</b> Arena plays on its own · nothing is sent, timecode is ignored · RELINK follows timecode again
+        <b>UNLINKED</b> Arena plays on its own · nothing is sent, timecode is ignored · PLAY goes on without it · RELINK follows it again
       </div>}
       {phone
         ? <PhoneHead rundown={p.rundown} entry={entry} next={next} idx={idx} fps={p.fps} tempo={p.tempo} offsetFrames={p.offsetFrames}
             endFrame={p.endFrame} playing={p.playing && !off} detached={p.detached} />
         : <Head rundown={p.rundown} entry={entry} next={next} idx={idx} fps={p.fps} tempo={p.tempo} offsetFrames={p.offsetFrames}
-            endFrame={p.endFrame} model={isBreak ? EMPTY_MODEL : model} playing={p.playing && !off} showMode={p.showMode} detached={p.detached} />}
+            endFrame={p.endFrame} model={isBreak ? EMPTY_MODEL : model} playing={p.playing && !off} showMode={p.showMode} detached={p.detached} ltcOff={p.ltcOff} />}
       {phone
         ? <PhoneSection isBreak={isBreak} entry={entry} next={next} fps={p.fps} endFrame={p.endFrame} model={model} tempo={p.tempo}
             locked={locked} disabled={off} onSeek={p.onSeek} onLocate={p.onLocate} />
@@ -205,7 +208,7 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean; idx: n
   const count = p.isBreak ? 'BREAK' : `${songNumber(p.rundown, p.idx)} / ${String(songCount(p.rundown)).padStart(2, '0')}`
   // LTC: "LTC A · OK" / "LTC A · NO SIGNAL"; notranja ura samo "INT"
   // (telefon brez signala samo "LTC A" z rdečo piko: NO LTC je v vrstici alarmov pod pasom)
-  const clockState = p.clockOk === null ? p.clockLabel : `${p.clockLabel}${p.clockOk ? ' · OK' : p.phone ? '' : ' · NO SIGNAL'}`
+  const clockState = p.ltcOff ? `${p.clockLabel} · OFF` : p.clockOk === null ? p.clockLabel : `${p.clockLabel}${p.clockOk ? ' · OK' : p.phone ? '' : ' · NO SIGNAL'}`
   // Zdravje: stalno mesto (nič ne premakne pasu); brez alarmov "All OK". Telefon: svoja vrstica pod
   // pasom (samo, ko je kaj), skupaj z REC, da pas ostane ena vrstica z UNLINK in VIEW
   const alarmsEl = (
@@ -234,7 +237,7 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean; idx: n
       <span className={`sv-dot engine ${p.off ? 'bad' : 'ok'}`}>{p.off ? 'No link' : 'Engine'}</span>
       {/* Without the link, Resolume's state is unknown here */}
       <span className={`sv-dot arena ${p.off ? 'unknown' : p.resolumeConnected ? 'ok' : 'bad'}`}>Arena</span>
-      <span className={`sv-dot clock ${p.clockOk === null ? 'plain' : p.clockOk ? 'ok' : 'bad'}`}>{clockState}</span>
+      <span className={`sv-dot clock ${p.ltcOff || p.clockOk === null ? 'plain' : p.clockOk ? 'ok' : 'bad'}`}>{clockState}</span>
       {p.awake === 'lock' && <span className="sv-dot ok sv-awake" title="The screen stays on while this page is open">Awake</span>}
       {p.awake === 'video' && <span className="sv-dot unknown sv-awake"
         title="The screen is kept on by a hidden video, which not every browser honours: set the tablet's screen timeout to its longest, or open the show view over USB (localhost)">Awake?</span>}
@@ -248,7 +251,7 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean; idx: n
       {/* Arena recording out in the band only while it is armed or runs (its state and its stop) */}
       {!p.phone && (p.arenaRec.armed || recording) && rec(false)}
       {/* Telefon: UNLINK v pasu desno, daleč od STOP (S05); 16 px do VIEW */}
-      {p.phone && <UnlinkButton detached={p.detached} off={p.off} onUnlink={p.onUnlink} />}
+      {p.phone && <UnlinkButton detached={p.detached} ltcOff={p.ltcOff} off={p.off} onUnlink={p.onUnlink} />}
       {/* This device only: show size, full screen; and at the bottom what is rarely used and must
           not be hit by accident: leaving SHOW mode, recording in Arena (S13) */}
       <ViewMenu showMode={p.showMode} playing={p.playing} className="sv-setup sv-view" label={p.phone ? 'VIEW' : <>VIEW <small>▾</small></>} band>
@@ -305,15 +308,16 @@ function RecButton({ rec, fps, stopArmed, disabled, menu, onToggle }: {
   )
 }
 
-function UnlinkButton({ detached, off, onUnlink }: { detached: boolean; off: boolean; onUnlink: (on: boolean) => void }) {
+function UnlinkButton({ detached, ltcOff, off, onUnlink }: { detached: boolean; ltcOff: boolean; off: boolean; onUnlink: (on: boolean) => void }) {
   // The emergency switch: one tap lets go (nothing changes on the output), one tap relinks
+  const relink = detached || ltcOff
   return (
-    <button className={`sv-btn unlink${detached ? ' on' : ''}`} disabled={off} {...keep}
-      onClick={() => { buzz(); onUnlink(!detached) }}
-      aria-label={detached ? 'Relink the timeline to its clock' : 'Unlink: the timeline stops, Arena keeps playing'}
-      title={detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; GO works as usual'
-        : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline lets go of Arena. Clips in Arena play on, nothing more is sent, timecode is ignored'}>
-      <span className="sv-lb">{detached ? 'RELINK' : 'UNLINK'}</span>
+    <button className={`sv-btn unlink${relink ? ' on' : ''}`} disabled={off} {...keep}
+      onClick={() => { buzz(); onUnlink(!relink) }}
+      aria-label={relink ? 'Relink the timeline to its clock' : 'Unlink: the timeline stops, Arena keeps playing'}
+      title={detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual'
+        : relink ? LTC_OFF_TITLE : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline lets go of Arena. Clips in Arena play on, nothing more is sent, timecode is ignored'}>
+      <span className="sv-lb">{relink ? 'RELINK' : 'UNLINK'}</span>
     </button>
   )
 }
@@ -337,9 +341,9 @@ function NextName({ rundown, idx, next }: { rundown: RundownEntry[]; idx: number
   return <span className="sv-next-name" title={entryName(next)}>{next.type === 'show' ? `${num} ${nameWithoutNumber(next, num)}` : entryName(next)}</span>
 }
 
-function Head({ rundown, entry, next, idx, fps, tempo, offsetFrames, endFrame, model, playing, showMode, detached }: {
+function Head({ rundown, entry, next, idx, fps, tempo, offsetFrames, endFrame, model, playing, showMode, detached, ltcOff }: {
   rundown: RundownEntry[]; entry: RundownEntry | undefined; next: RundownEntry | null; idx: number; fps: number; tempo: Tempo | null
-  offsetFrames: number; endFrame: number; model: ShowModel; playing: boolean; showMode: boolean; detached: boolean
+  offsetFrames: number; endFrame: number; model: ShowModel; playing: boolean; showMode: boolean; detached: boolean; ltcOff: boolean
 }) {
   const isBreak = entry?.type === 'break'
   const src = entry?.type === 'show' ? entry.show.clock.source : 'internal'
@@ -366,7 +370,7 @@ function Head({ rundown, entry, next, idx, fps, tempo, offsetFrames, endFrame, m
         </div>
       ) : (
         <Position fps={fps} tempo={tempo} offsetFrames={offsetFrames} model={model} playing={playing} detached={detached}
-          waits={!playing && showMode && !detached && ltc ? `◷ WAITS FOR ${ltc} · ${start}` : null} />
+          waits={ltcOff ? 'LTC OFF · INTERNAL CLOCK' : !playing && showMode && !detached && ltc ? `◷ WAITS FOR ${ltc} · ${start}` : null} />
       )}
       {isBreak
         ? <BreakTime entry={entry as BreakEntry} fps={fps} />
@@ -869,7 +873,7 @@ function Controls(p: Props & { prev: RundownEntry | null; next: RundownEntry | n
   return (
     <section className="sv-ctl">
       {/* Tablica: UNLINK levo, 24 px praznine do BACK (telefon: v pasu) */}
-      {!p.phone && <UnlinkButton detached={p.detached} off={p.off} onUnlink={p.onUnlink} />}
+      {!p.phone && <UnlinkButton detached={p.detached} ltcOff={p.ltcOff} off={p.off} onUnlink={p.onUnlink} />}
       {!p.phone && <div className="sv-ctl-gap" aria-hidden="true" />}
       <button {...keep} className={`sv-btn prev${prevArmed ? ' armed' : ''}`} disabled={!p.prev || p.off} onClick={() => { buzz(); p.onGo(-1) }}
         aria-label={p.prev ? `Back to ${entryName(p.prev)}` : 'No previous timeline'}>
@@ -877,18 +881,18 @@ function Controls(p: Props & { prev: RundownEntry | null; next: RundownEntry | n
           ? <><span className="sv-again">AGAIN</span><span className="sv-lb">← BACK</span><ArmBar key="back" /></>
           : <><span className="sv-ic">←</span><span className="sv-lb">BACK</span></>}
       </button>
-      <button {...keep} className={`sv-btn stop${p.stopArmed ? ' armed' : p.playing ? ' ready' : ''}`} disabled={p.off} onClick={() => { buzz(); p.onStop() }}
+      <button {...keep} className={`sv-btn stop${p.stopArmed ? ' armed' : p.playing && !p.ltcLed ? ' ready' : ''}`} disabled={p.off || p.ltcLed} title={p.ltcLed ? LTC_LOCK_TITLE : undefined} onClick={() => { buzz(); p.onStop() }}
         aria-label={p.stopArmed ? 'Stop: tap again to confirm' : 'Stop'}>
         {p.stopArmed
           ? <><span className="sv-again">AGAIN</span><span className="sv-lb">{recording ? 'STOP + REC' : 'STOP'}</span><ArmBar key="stop" /></>
-          : <><span className="sv-sq" /><span className="sv-lb">STOP</span></>}
+          : <><span className="sv-sq" /><span className="sv-lb">{p.ltcLed ? 'LTC' : 'STOP'}</span></>}
       </button>
       {/* Only STOP stops: a second "did it register?" tap on PLAY must not end the show */}
       <button {...keep} className={`sv-btn play${p.playing ? ' on' : ''}${p.arenaRec.armed && !recording && !p.playing ? ' rec-armed' : ''}`}
-        disabled={p.off || p.detached || (p.isBreak && !p.playing)} aria-pressed={p.playing}
+        disabled={p.off || p.ltcLed || (p.isBreak && !p.playing)} aria-pressed={p.playing}
         onClick={() => { if (p.playing) return; buzz(); p.onPlay() }}>
         <span className="sv-ic">{p.arenaRec.armed && !recording && !p.playing ? <><span className="sv-rec-dot">●</span>▶</> : '▶'}</span>
-        <span className="sv-lb">{p.playing ? 'PLAYING' : p.arenaRec.armed && !recording ? 'PLAY + REC' : 'PLAY'}</span>
+        <span className="sv-lb">{p.ltcLed ? 'LTC' : p.playing ? 'PLAYING' : p.arenaRec.armed && !recording ? 'PLAY + REC' : 'PLAY'}</span>
       </button>
       <button {...keep} className={`sv-btn go${goArmed ? ' armed' : ''}`} disabled={!p.next || p.off} onClick={() => { buzz(); p.onGo(1) }}>
         {goArmed

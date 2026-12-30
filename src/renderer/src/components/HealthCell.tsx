@@ -43,11 +43,11 @@ interface Props {
 
 // Alarmi, ki ustavijo show (rdeča celica); UNLINKED je stanje, ki ga je izbral operater (jantarno)
 const DANGER = new Set(['rec-error', 'offline', 'no-ltc'])
-const WARN = new Set(['rec-waiting', 'ltc-not-here', 'other-composition', 'missing-tracks', 'missing-clips', 'moved-clips', 'changed-clips', 'broken'])
+const WARN = new Set(['rec-waiting', 'ltc-off', 'ltc-not-here', 'other-composition', 'missing-tracks', 'missing-clips', 'moved-clips', 'changed-clips', 'broken'])
 
 /** "3 LAYERS NOT IN ARENA" -> "3 layers not in Arena" (seznam v oknu je v stavčni obliki). */
 const sentence = (t: string) => (t.charAt(0) + t.slice(1).toLowerCase())
-  .replace(/\barena\b/g, 'Arena').replace(/\bresolume\b/g, 'Resolume').replace(/\bltc\b/g, 'LTC')
+  .replace(/\barena\b/g, 'Arena').replace(/\bresolume\b/g, 'Resolume').replace(/\bltc\b/gi, 'LTC')
 
 function useSince(on: boolean): number | null {
   const [since, setSince] = useState<number | null>(null)
@@ -166,7 +166,8 @@ export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReen
       const n = /^\d+/.exec(a.title)?.[0]
       const move = a.id === 'moved-clips' ? moveClips : undefined
       return row(a.id, 'warn', n && n.length < 3 ? n : '!', sentence(a.title), move?.blocked ? `${a.detail} · ${move.blocked}` : a.detail,
-        move && !move.blocked ? act('Move cues…', () => { setOpen(false); move.run() }, 'Move the cues and their automation to where the clips are now', true) : undefined, undefined, true)
+        a.id === 'ltc-off' ? act('RELINK', onRelink, 'Follow timecode again: the timeline jumps to it', true)
+          : move && !move.blocked ? act('Move cues…', () => { setOpen(false); move.run() }, 'Move the cues and their automation to where the clips are now', true) : undefined, undefined, true)
     }),
     ...warnExtras.map(e => row(e.key, 'warn', '!', e.title, e.detail, e.onDismiss && act('Dismiss', e.onDismiss), e.hint, true)),
   ]

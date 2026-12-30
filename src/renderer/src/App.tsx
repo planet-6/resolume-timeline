@@ -48,6 +48,7 @@ import { Setlist } from './components/Setlist'
 import { Splitter } from './components/Splitter'
 import { InfoBar } from './components/InfoBar'
 import { infoStore } from './infoStore'
+import { LTC_LOCK_TITLE } from './ltcLock'
 import { LAYOUT_EVENT } from './components/ViewMenu'
 import { MIDI_EVENT, MidiRouter, loadMidiMap, saveMidiMap, startMidi, type MidiAction, type MidiMap, type MidiStatus } from './midi'
 import { applyDelta, deltaRundown, deltaShow } from '../../shared/sessionDelta'
@@ -436,7 +437,7 @@ interface RundownStep { rundown: RundownEntry[]; activeId: string; at: number; w
 /** Engine states that differ only in the frame (the frame store has that). */
 const sameEngineState = (a: EngineState, b: EngineState) =>
   a.playing === b.playing && a.fps === b.fps && a.resolumeConnected === b.resolumeConnected
-  && !!a.detached === !!b.detached
+  && !!a.detached === !!b.detached && !!a.ltcLed === !!b.ltcLed && !!a.ltcOff === !!b.ltcOff
 
 export default function App() {
   const [rundown, setRundown] = useState<RundownEntry[]>(_restored?.rundown ?? [_initEntry])
@@ -1742,7 +1743,7 @@ export default function App() {
       const d = follower.frame(hh, mm, ss, ff, {
         rundown: rundownRef.current, activeId: activeIdRef.current, activeShow: showRef.current,
         input: ltcInputRef.current, offset: ltcOffsetRef.current, fps: fpsRef.current, freewheelFrames: freewheelRef.current,
-        followTc: followTcRef.current, detached: !!engineRef.current.detached,
+        followTc: followTcRef.current, detached: !!engineRef.current.detached || !!engineRef.current.ltcOff,
         recArmedIdle: rec.armed && rec.state === 'idle', now: performance.now(),
       })
       // REC ARENA: ukaz tik pred začetnim TC (Arena potrebuje ~40 ms)
@@ -1913,9 +1914,17 @@ export default function App() {
 
   // ── Transport ──────────────────────────────────────────────────────────────
 
+  // LTC vodi timeline: PLAY in STOP ne naredita nič (gumba sta zaklenjena; tu tipke, MIDI in mini okno)
+  const ltcLocked = () => {
+    if (!engineRef.current.ltcLed) return false
+    infoStore.flash(LTC_LOCK_TITLE)
+    return true
+  }
   const handlePlay = useCallback(() => {
-    // UNLINKED: Play does nothing (no audio blip, no Arena recording); RELINK or GO first
-    if (engineRef.current.detached) return
+    if (ltcLocked()) return
+    // UNLINKED: Arena je spet timelinova, na notranjo uro od tam, kjer bi pesem zdaj bila (ve engine; zvok
+    // gre za tickom). Brez snemanja: to se začne na začetku timelinea
+    if (engineRef.current.detached) { api.play(); return }
     if (arenaRecRef.current.armed && arenaRecRef.current.state === 'idle' && !isLtcSource(showRef.current.clock.source)) {
       // The aligned start runs where the recorder is: the app window
       if (REMOTE) api.remoteCommand('play')
@@ -2000,7 +2009,7 @@ export default function App() {
   // REC ARENA button: arm / disarm, or stop a take. On a tablet or phone the app window does it
   const toggleArenaRec = useCallback(() => {
     if (REMOTE) { api.remoteCommand('arenaRec'); return }
-    if (arenaRecRef.current.state !== 'idle') { stopArenaRecording(); api.stop(); audioEngineRef.current.stop(); return }
+    if (arenaRecRef.current.state !== 'idle') { stopArenaRecording(); if (!engineRef.current.ltcLed) { api.stop(); audioEngineRef.current.stop() } return }
     setArenaRec({ armed: !arenaRecRef.current.armed, error: null })
   }, [stopArenaRecording, setArenaRec])
   const toggleArenaRecRef = useRef(toggleArenaRec)
@@ -2043,6 +2052,7 @@ export default function App() {
   }, [setArenaRec])
 
   const handleStop = useCallback(() => {
+    if (ltcLocked()) return
     // Stop, medtem ko Arena snemanje šele začenja: velja tudi zanj, sicer bi se timeline takoj zatem pognal
     if (!REMOTE && arenaRecRef.current.state === 'starting') stopArenaRecording()
     api.stop(); autoScrollRef.current = true; audioEngineRef.current.stop()
@@ -2079,6 +2089,7 @@ export default function App() {
     return true
   }, [disarm])
   const requestStop = useCallback(() => {
+    if (ltcLocked()) return
     if (needsConfirm('stop')) return
     handleStop()
   }, [handleStop, needsConfirm])
@@ -2224,8 +2235,9 @@ export default function App() {
   const toggleUnlinkRef = useRef(() => {})
   toggleUnlinkRef.current = () => {
     const e = engineRef.current
-    if (!showModeRef.current && !e.playing && !e.detached) return
-    requestUnlink(!e.detached)
+    const on = e.detached || e.ltcOff
+    if (!showModeRef.current && !e.playing && !on) return
+    requestUnlink(!on)
   }
   const [midiOpen, setMidiOpen] = useState(false)
   const [midiMap, setMidiMap] = useState<MidiMap>(() => REMOTE ? {} : loadMidiMap())
@@ -3773,9 +3785,9 @@ export default function App() {
     ? (t as LayerTrack | GroupTrack).automations.filter(a => laneStatus[a.id]?.state === 'broken')
       .map(a => `${t.type === 'layer' ? `L${(t as LayerTrack).resolumeLayerIndex}` : `G${(t as GroupTrack).resolumeGroupIndex}`} ${a.name}`)
     : [])
-  const detached = !!engineState.detached
+  const detached = !!engineState.detached, ltcOff = !!engineState.ltcOff, ltcLed = !!engineState.ltcLed
   const health = {
-    ...clock, detached, active: showMode || engineState.playing || detached, resolumeConnected: engineState.resolumeConnected,
+    ...clock, detached, ltcOff, active: showMode || engineState.playing || detached, resolumeConnected: engineState.resolumeConnected,
     brokenLanes, missingClips: missing.clips, movedClips: movedNames, changedClips: missing.changed, missingTracks: missing.tracks, foreignComposition: missing.foreign, manual: manualLanes, arenaRec,
   }
   const alarms = alarmsOf(health)
@@ -3885,7 +3897,7 @@ export default function App() {
       goArmed={entryArmed}
       manualArmed={stopArmed === 'manual'}
       setupArmed={stopArmed === 'setup'}
-      detached={detached} onUnlink={requestUnlink}
+      detached={detached} ltcLed={ltcLed} ltcOff={ltcOff} onUnlink={requestUnlink}
       onSetup={() => {
         // Leaving SHOW mode is for every device: while it plays, it takes a second tap
         if (needsConfirm('setup')) return
@@ -4008,7 +4020,7 @@ export default function App() {
 
       {/* SHOW (Desktop, F4a): en kontrolni pas namesto kartic in show bara, pod njim fiksna vrstica zdravja */}
       {showMode && <PanelBoundary name="Show band" resetKey={activeId}>
-      <ShowBand rundown={rundown} activeId={activeId} show={show} playing={engineState.playing} detached={detached}
+      <ShowBand rundown={rundown} activeId={activeId} show={show} playing={engineState.playing} detached={detached} ltcLed={ltcLed} ltcOff={ltcOff}
         fps={fps} offsetFrames={offsetFrames} endFrame={endFrame} tempo={tempo}
         stopArmed={stopArmed === 'stop'} goArmed={entryArmed} confirmMs={STOP_CONFIRM_MS} arenaRec={arenaRec}
         onUnlink={requestUnlink} onPlay={handlePlay} onStop={requestStop} onGo={confirmedGo} />
@@ -4016,7 +4028,7 @@ export default function App() {
       {showMode && <PanelBoundary name="Health row" resetKey={activeId}>
       <ShowHealth alarms={alarms} manual={manualLanes} manualArmed={stopArmed === 'manual'} show={show}
         nextShow={(() => { const n = rundown[rundown.findIndex(e => e.id === activeId) + 1] ?? null; return n?.type === 'show' ? n.show : null })()}
-        isBreak={activeIsBreak} detached={detached}
+        isBreak={activeIsBreak} detached={detached} ltcOff={ltcOff}
         ltcActive={ltcActive} ltcOutside={ltcOutside} ltcOffset={ltcOffset}
         followTc={followTc} anyLtcTimeline={ltcShouldRun} onToggleFollowTc={() => updateSettings({ followTc: !followTc })}
         arenaRec={arenaRec} stopArmed={stopArmed === 'stop'} fps={fps} notices={showNotices}

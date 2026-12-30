@@ -1,3 +1,4 @@
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE } from '../ltcLock'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { showModelOf, sectionAt } from '../showModel'
 import { useFrame, useLtcTc } from '../frameStore'
@@ -63,7 +64,8 @@ export function TransportBar({
 }: Props) {
   // The timeline's own rate: the engine's state only follows on its next push (a showfile
   // opened while stopped kept the old rate in the clock and the time to end)
-  const { playing } = engineState
+  const { playing, ltcLed } = engineState
+  const relink = detached || !!engineState.ltcOff   // UNLINK velja: gumb je RELINK
   const fps = show?.frameRate ?? engineState.fps
   const frame = useFrame()
   const tc = framesToSmpte(frame + offsetFrames, fps)
@@ -85,15 +87,16 @@ export function TransportBar({
   // snemanje (raste do Health, F2c) | Health, poravnan s stolpcem doka (UNLINK na njegovem desnem koncu).
   // Noben pas pod transportom: alarmi, MANUAL in opombe so v celici Health.
   const ltcLost = isLtc && !ltcActive
-  const ltcCls = !isLtc ? 'int' : ltcActive ? (ltcOutside ? 'outside' : 'ok') : playing ? 'lost' : 'idle'
+  const ltcOff = isLtc && !!engineState.ltcOff
+  const ltcCls = !isLtc ? 'int' : ltcOff ? 'off' : ltcActive ? (ltcOutside ? 'outside' : 'ok') : playing ? 'lost' : 'idle'
   const offsetNote = isLtc ? ltcOffsetShort(ltcOffset, fps) : ''
-  const ltcTitle = !isLtc ? 'Internal clock: the timeline runs on its own (✎ Edit timeline › Clock for LTC)'
+  const ltcTitle = ltcOff ? LTC_OFF_TITLE : !isLtc ? 'Internal clock: the timeline runs on its own (✎ Edit timeline › Clock for LTC)'
     : ltcActive
       ? ltcOutside
         ? `Incoming ${ltcName} ${ltcRawTC} is outside this timeline (starts at ${show?.clock.offset || '00:00:00:00'}, ends at the next LTC timeline's start): it doesn't run`
         : `Receiving ${ltcName} ${ltcRawTC}${offsetNote ? ` (with the offset ${ltcOffset} from Rig settings)` : ''}`
       : `${ltcName}: no timecode arriving${playing ? '' : ' (nothing is expected while stopped)'}${ltcError ? `\n${ltcError}` : ''}`
-  const showUnlink = playing || detached
+  const showUnlink = playing || relink
   const healthW = dockWidth > 0 ? dockWidth : HEALTH_W
   return (
     <div className={`transport-bar tr-setup${detached ? ' unlinked' : ''}`}>
@@ -110,7 +113,7 @@ export function TransportBar({
       <div className={`tr-cell tr-ltc ${ltcCls}`} title={ltcTitle}>
         <div className="tr-ltc-status">
           <span className={`tr-ltc-dot ${ltcLost && !playing ? 'ring' : ''}`} />
-          {!isLtc ? 'INT' : ltcActive ? `${ltcName} · OK` : 'NO SIGNAL'}
+          {!isLtc ? 'INT' : ltcOff ? 'LTC OFF' : ltcActive ? `${ltcName} · OK` : 'NO SIGNAL'}
         </div>
         <div className="tr-ltc-row">
           {anyLtcTimeline && (
@@ -127,18 +130,18 @@ export function TransportBar({
 
       <div className="tr-cell tr-keys">
         <div className="tr-keyblock">
-          <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className="tr-key start" onClick={() => onLocate(0)}
+          <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className="tr-key start" disabled={ltcLed} onClick={() => onLocate(0)}
             aria-label="Go to start" title="Go to start (Home)">
             <svg aria-hidden="true" width="18" height="16" viewBox="0 0 18 16"><path d="M2 2H4.5V14H2Z M16 2V14L6 8Z" fill="currentColor" /></svg>
           </button>
           <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className={`tr-key stop ${!playing ? 'stopped' : ''} ${stopArmed ? 'armed' : ''}`}
-            onClick={onStop} aria-label={stopArmed ? 'Stop: press again to confirm' : 'Stop'} title="Stop (Space)">
-            {stopArmed ? 'AGAIN'
+            onClick={onStop} disabled={ltcLed} aria-label={stopArmed ? 'Stop: press again to confirm' : 'Stop'} title={ltcLed ? LTC_LOCK_TITLE : 'Stop (Space)'}>
+            {ltcLed ? 'LTC' : stopArmed ? 'AGAIN'
               : <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" fill="currentColor" /></svg>}
           </button>
           <button tabIndex={-1} onMouseDown={e => e.preventDefault()} className={`tr-key play ${playing ? 'on-live' : ''}`}
-            onClick={playing ? onStop : onPlay} disabled={detached} aria-label={playing ? 'Playing: click to stop' : 'Play'}
-            title={detached ? 'Unlinked: RELINK first, or GO to the next timeline' : playing ? 'Playing: Space to stop' : 'Play (Space)'}>
+            onClick={playing ? onStop : onPlay} disabled={ltcLed} aria-label={playing ? 'Playing: click to stop' : 'Play'}
+            title={ltcLed ? LTC_LOCK_TITLE : detached ? PLAY_UNLINKED_TITLE : playing ? 'Playing: Space to stop' : 'Play (Space)'}>
             <svg aria-hidden="true" width="18" height="20" viewBox="0 0 18 20"><path d="M3 1.5L17 10L3 18.5Z" fill="currentColor" /></svg>
           </button>
         </div>
@@ -180,12 +183,13 @@ export function TransportBar({
         {health}
         {showUnlink && (
           <button tabIndex={-1} onMouseDown={e => e.preventDefault()}
-            className={`tr-unlink ${detached ? 'on' : ''}`}
-            onClick={() => onUnlink(!detached)}
+            className={`tr-unlink ${relink ? 'on' : ''}`}
+            onClick={() => onUnlink(!relink)}
             title={detached
-              ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; GO selects the next timeline as usual (⌘.)'
+              ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO selects the next timeline as usual (⌘.)'
+              : relink ? LTC_OFF_TITLE
               : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline stops and lets go of Arena. Clips playing in Arena play on, nothing more is sent, timecode is ignored. GO / the next timeline works as usual (⌘.)'}>
-            {detached ? 'RELINK' : 'UNLINK'}
+            {relink ? 'RELINK' : 'UNLINK'}
           </button>
         )}
       </div>

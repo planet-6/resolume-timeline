@@ -119,6 +119,10 @@ export class EngineHost {
   // The clock (LTC) as the app window last reported it: it decodes LTC, tablets show its alarms
   private clockStatus: unknown = null
   private detachedAt = 0
+  private ltcOff = false                  // po UNLINK in PLAY: brez LTC do RELINK ali drugega timelinea
+  private get ltcLed() { return this.transport.ltcArrivedAt !== null }
+  // Kje je bila pesem ob UNLINK: clipi v Areni tečejo naprej, zato PLAY nadaljuje, kjer bi zdaj bila
+  private heldAt: { frame: number; at: number } | null = null
   private showSeq: number | null = null   // zadnji show, ki ga je okno poslalo (loadShowDelta)
   // LTC z vhoda kartice prek CoreAudio pomočnika (vsak kanal; okno odpre največ 2). Engine sličice
   // uporabi sam (F5c, onNativeLtc): okno jih dobi samo za prikaz, transport od okna ni odvisen
@@ -188,7 +192,7 @@ export class EngineHost {
     return {
       frame: this.transport.now(), playing: this.transport.playing, fps: this.transport.fps,
       resolumeConnected: this.resolumeConnected,
-      detached: this.scheduler.isDetached,
+      detached: this.scheduler.isDetached, ltcLed: this.ltcLed, ltcOff: this.ltcOff,
     }
   }
 
@@ -276,6 +280,7 @@ export class EngineHost {
     // A malformed timeline would throw in the tick, every tick: the engine keeps the last good one
     if (!isValidShow(show)) { console.warn('[engine] invalid timeline refused'); return this.currentShow }
     this.currentShow = show
+    if (!isLtcSource(show.clock.source)) this.ltcOff = false
     // Every edit loads the show again: the OSC socket is only renewed when the address changes
     if (show.resolume.host !== this.osc.host || show.resolume.oscPort !== this.osc.port) this.osc.connect(show.resolume.host, show.resolume.oscPort)
     // Arena na drugem naslovu: tudi WebSocket (sicer je ostal na starem, dokler se steze niso spremenile)
@@ -382,26 +387,38 @@ export class EngineHost {
 
   /** Calls the UI makes, by name (Electron IPC and the web RPC use the same names). */
   readonly methods: Record<string, (...args: any[]) => unknown> = {
-    // Detached: the playhead stays where the timeline let go (Re-attach or GO first)
     // Že teče (dva pritiska, zapoznel ukaz s tablice): nov začetek bi pesem vrnil tja, kjer je začela
-    play: (from?: string) => { if (!this.scheduler.isDetached && !this.transport.playing) this.transport.play(); return this.transportCmd('play', from) },
-    stop: (from?: string) => { this.transport.stop(); return this.transportCmd('stop', from) },
-    locate: (frame: number, from?: string) => { if (!this.scheduler.isDetached) this.transport.locate(frame); return this.transportCmd('locate', from) },
+    play: (from?: string) => {
+      if (this.scheduler.isDetached) this.playUnlinked()
+      else if (!this.transport.playing) this.transport.play()
+      return this.transportCmd('play', from)
+    },
+    // LTC vodi: Stop bi držal samo do naslednje sličice. Gumbi so zaklenjeni, tu za okno ali tablico z zapoznelim stanjem
+    stop: (from?: string) => {
+      if (this.ltcLed) { this.scheduler.notify(); return null }
+      this.heldAt = null
+      this.transport.stop()
+      return this.transportCmd('stop', from)
+    },
+    // Med UNLINK se premakne samo playhead (v Areno ne gre nič): od tam nadaljuje PLAY
+    locate: (frame: number, from?: string) => { this.heldAt = null; this.transport.locate(frame); return this.transportCmd('locate', from) },
     // The emergency switch (timecode gone wrong): the timeline stops and lets go of Arena, whose
     // clips play on as they are. Any UI may call it (show view, mini window, tablets); it lasts
     // until Re-attach or another timeline is selected (GO, a card, Follow TC), which works as usual.
     setDetached: (on: boolean, from?: string) => {
       // The same button toggles: a "did it register?" second tap right after UNLINK must not
       // relink onto the timecode that went wrong
-      if (!on && this.scheduler.isDetached && performance.now() - this.detachedAt < RELINK_GUARD_MS) return this.transportCmd('stop', from)
+      if (!on && (this.scheduler.isDetached || this.ltcOff) && performance.now() - this.detachedAt < RELINK_GUARD_MS) return this.transportCmd('stop', from)
       if (on && !this.scheduler.isDetached) this.detachedAt = performance.now()
       if (on) {
         this.cancelPendingRec()      // UNLINK ne začne snemanja
+        if (!this.scheduler.isDetached) this.heldAt = this.transport.playing ? { frame: this.transport.now(), at: performance.now() } : null
         this.scheduler.detach()      // first: the stop below must not pause the clips
         this.transport.clearLtc()
         this.transport.stop()
         console.warn(`[engine] timeline detached${from ? ` by ${from}` : ''}`)
-      } else { this.scheduler.attach(); this.scheduler.retakeTempo() }
+      } else if (this.scheduler.isDetached) { this.scheduler.attach(); this.scheduler.retakeTempo() }
+      this.ltcOff = false; if (!on) this.heldAt = null   // po RELINK LTC prevzame z naslednjo sličico
       return this.transportCmd('stop', from)
     },
     getState: () => this.state(),
@@ -471,6 +488,7 @@ export class EngineHost {
       this.showSeq = null
       this.cancelPendingRec()   // začetek snemanja je veljal za prejšnji timeline
       this.transport.stop()
+      this.ltcOff = false; this.heldAt = null
       this.transport.clearLtc()   // mesto prejšnjega po LTC ne velja za ta timeline; naslednja sličica ga postavi znova
       this.scheduler.attach()   // after the emergency switch: the next timeline runs as usual
       this.loadShow(show)
@@ -611,9 +629,18 @@ export class EngineHost {
     },
   }
 
+  /** PLAY po UNLINK: timeline spet prevzame Areno in teče na notranjo uro; LTC, ki je šel narobe, čaka na RELINK. */
+  private playUnlinked() {
+    const h = this.heldAt; this.heldAt = null
+    this.transport.locate(h ? Math.round(h.frame + (performance.now() - h.at) / 1000 * this.transport.fps) : this.transport.now())
+    this.ltcOff = isLtcSource(this.currentShow?.clock.source)
+    this.scheduler.attach(); this.scheduler.retakeTempo()
+    this.transport.play()
+  }
+
   private applyLtcFrame(ltcAbsFrame: number, at?: number) {
     const show = this.currentShow
-    if (!show || typeof ltcAbsFrame !== 'number' || this.scheduler.isDetached) return   // NaN arrives as null over JSON
+    if (!show || typeof ltcAbsFrame !== 'number' || this.scheduler.isDetached || this.ltcOff) return   // NaN arrives as null over JSON
     if (!isLtcSource(show.clock.source)) return
     const offsetFrame = smpteToFrames(show.clock.offset || '00:00:00:00', this.transport.fps)
     // A malformed offset gives NaN: the transport ignores it (it would break the tick)
@@ -653,7 +680,7 @@ export class EngineHost {
       return this.ltcFollower.frame(m.hh, m.mm, m.ss, m.ff, {
         rundown, activeId: activeId(), activeShow: sh,
         input, offset: (input === 'b' ? settings?.ltcB : settings?.ltcA)?.offset, fps, freewheelFrames: sh?.clock.freewheelFrames ?? 5,
-        followTc: !!settings?.followTc, detached: this.scheduler.isDetached,
+        followTc: !!settings?.followTc, detached: this.scheduler.isDetached || this.ltcOff,
         recArmedIdle: rec?.armed === true && rec.state === 'idle' && !this.recTimer, now: performance.now(),
       })
     }

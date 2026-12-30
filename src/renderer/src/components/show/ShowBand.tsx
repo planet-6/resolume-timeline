@@ -1,3 +1,4 @@
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE } from '../../ltcLock'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFrame, useFrameEvery, useLtcTc } from '../../frameStore'
 import { ltcOffsetShort } from '../../../../shared/ltcFollow'
@@ -72,6 +73,8 @@ interface BandProps {
   show: Show                 // aktivni timeline (med odmorom prazen)
   playing: boolean
   detached: boolean          // UNLINK
+  ltcLed: boolean            // LTC vodi: PLAY in STOP zaklenjena
+  ltcOff: boolean            // UNLINK, nato PLAY: notranja ura, LTC se ne upošteva
   fps: number
   offsetFrames: number
   endFrame: number
@@ -93,21 +96,23 @@ export function ShowBand(p: BandProps) {
   const next = p.rundown[idx + 1] ?? null
   const isBreak = entry?.type === 'break'
   const since = breakStart(isBreak ? entry.id : null)
+  const relink = p.detached || p.ltcOff
   return (
     <section className={`sd-band${p.detached ? ' unlinked' : ''}`} aria-label="Show controls">
       {/* Stikalo za silo: en pritisk spusti, en pritisk spet poveže (⌘.); 24 px stran od vsega */}
-      <button className={`sd-unlink${p.detached ? ' on' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()}
-        onClick={() => p.onUnlink(!p.detached)}
-        aria-label={p.detached ? 'Relink the timeline to its clock' : 'Unlink: the timeline lets go, Arena keeps playing'}
+      <button className={`sd-unlink${relink ? ' on' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()}
+        onClick={() => p.onUnlink(!relink)}
+        aria-label={relink ? 'Relink the timeline to its clock' : 'Unlink: the timeline lets go, Arena keeps playing'}
         title={p.detached
-          ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; GO selects the next timeline as usual (⌘.)'
+          ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO selects the next timeline as usual (⌘.)'
+          : relink ? LTC_OFF_TITLE
           : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline stops and lets go of Arena. Clips playing in Arena play on, nothing more is sent, timecode is ignored. GO / the next timeline works as usual (⌘.)'}>
-        <span className="sd-unlink-lb">{p.detached ? 'RELINK' : 'UNLINK'}</span>
+        <span className="sd-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span>
         <span className="sd-unlink-key">⌘.</span>
       </button>
 
       <div className="sd-info">
-        <NowCell rundown={p.rundown} idx={idx} entry={entry} next={next} playing={p.playing} detached={p.detached} />
+        <NowCell rundown={p.rundown} idx={idx} entry={entry} next={next} playing={p.playing} detached={p.detached} ltcOff={p.ltcOff} />
         {isBreak
           ? <div className="sd-cell sd-pos break">
               <div className="sd-break-word">BREAK</div>
@@ -125,8 +130,8 @@ export function ShowBand(p: BandProps) {
   )
 }
 
-function NowCell({ rundown, idx, entry, next, playing, detached }: {
-  rundown: RundownEntry[]; idx: number; entry: RundownEntry | undefined; next: RundownEntry | null; playing: boolean; detached: boolean
+function NowCell({ rundown, idx, entry, next, playing, detached, ltcOff }: {
+  rundown: RundownEntry[]; idx: number; entry: RundownEntry | undefined; next: RundownEntry | null; playing: boolean; detached: boolean; ltcOff: boolean
 }) {
   const isBreak = entry?.type === 'break'
   const num = entry ? songNumber(rundown, idx) : '\u2014'
@@ -136,7 +141,7 @@ function NowCell({ rundown, idx, entry, next, playing, detached }: {
   // LTC timeline v SHOW ne stoji: čaka na svoj timecode
   const sh = entry?.type === 'show' ? entry.show : null
   const src = sh ? clockLabel(sh.clock.source) : 'INT'
-  const waits = !playing && !detached && !!sh && src !== 'INT'
+  const waits = !playing && !detached && !ltcOff && !!sh && src !== 'INT'
   const nextNum = next ? songNumber(rundown, idx + 1) : ''
   return (
     <div className="sd-cell sd-now">
@@ -148,6 +153,7 @@ function NowCell({ rundown, idx, entry, next, playing, detached }: {
             {isBreak
               ? <span className="sd-cap">BREAK{after ? ` · AFTER ${after}` : ''}</span>
               : <span className="sd-count mono">{num} / {String(songCount(rundown)).padStart(2, '0')}</span>}
+            {ltcOff && <span className="sd-waits" title={LTC_OFF_TITLE}>LTC OFF · internal clock</span>}
             {waits && <span className="sd-waits" title={`Starts when ${src} reaches ${sh!.clock.offset || '00:00:00:00'}`}>
               ◷ WAITS FOR {src} · {sh!.clock.offset || '00:00:00:00'}</span>}
           </>}
@@ -249,7 +255,7 @@ function Controls(p: BandProps & { prev: RundownEntry | null; next: RundownEntry
   const recording = p.arenaRec.state !== 'idle'
   const goArmed = !!p.next && p.goArmed === p.next.id
   const prevArmed = !!p.prev && p.goArmed === p.prev.id
-  const playOff = p.detached || (p.isBreak && !p.playing)
+  const playOff = p.ltcLed || (p.isBreak && !p.playing)
   // Gumbi, ki delujejo, nikoli ne vzamejo fokusa: Enter je GO, presledek Play / Stop
   const keep = { tabIndex: -1, onMouseDown: (e: React.MouseEvent) => e.preventDefault() }
   return (
@@ -261,22 +267,22 @@ function Controls(p: BandProps & { prev: RundownEntry | null; next: RundownEntry
           ? <><span className="sd-again">AGAIN</span><span className="sd-lb">← BACK</span><ArmBar key="back" ms={p.confirmMs} /></>
           : <><span className="sd-ic">←</span><span className="sd-lb">BACK</span></>}
       </button>
-      <button {...keep} className={`sd-btn sd-stop${p.stopArmed ? ' armed' : ''}${p.playing ? '' : ' stopped'}`} onClick={p.onStop}
+      <button {...keep} className={`sd-btn sd-stop${p.stopArmed ? ' armed' : ''}${p.playing ? '' : ' stopped'}`} disabled={p.ltcLed} onClick={p.onStop}
         aria-label={p.stopArmed ? 'Stop: press again to confirm' : 'Stop'}
-        title={p.playing ? 'Stop: SHOW mode, press twice (Space twice)' : 'Stop (Space)'}>
+        title={p.ltcLed ? LTC_LOCK_TITLE : p.playing ? 'Stop: SHOW mode, press twice (Space twice)' : 'Stop (Space)'}>
         {p.stopArmed
           ? <><span className="sd-again">AGAIN</span><span className="sd-lb">{recording ? 'STOP + REC' : 'STOP'}</span><ArmBar key="stop" ms={p.confirmMs} /></>
-          : <><span className="sd-sq" /><span className="sd-lb">STOP</span></>}
+          : <><span className="sd-sq" /><span className="sd-lb">{p.ltcLed ? 'LTC' : 'STOP'}</span></>}
       </button>
       {/* PLAY nikoli ne ustavi: drugi "je prijelo?" pritisk ne sme končati showa */}
       <button {...keep} className={`sd-btn sd-play${p.playing ? ' on' : ''}${p.arenaRec.armed && !recording && !p.playing ? ' rec-armed' : ''}`}
         disabled={playOff} aria-pressed={p.playing}
         onClick={() => { if (!p.playing) p.onPlay() }}
-        title={p.detached ? 'Unlinked: RELINK first, or GO to the next timeline'
+        title={p.ltcLed ? LTC_LOCK_TITLE : p.detached ? PLAY_UNLINKED_TITLE
           : p.isBreak ? 'A break: GO starts the next timeline'
           : p.playing ? 'Playing: ■ STOP stops (twice in SHOW mode)' : 'Play (Space)'}>
         <span className="sd-ic">{p.arenaRec.armed && !recording && !p.playing ? <><span className="sd-rec-dot">●</span>▶</> : '▶'}</span>
-        <span className="sd-lb">{p.playing ? 'PLAYING' : p.arenaRec.armed && !recording ? 'PLAY + REC' : 'PLAY'}</span>
+        <span className="sd-lb">{p.ltcLed ? 'LTC' : p.playing ? 'PLAYING' : p.arenaRec.armed && !recording ? 'PLAY + REC' : 'PLAY'}</span>
       </button>
       <div className="sd-gap" aria-hidden="true" />
       <button {...keep} className={`sd-btn sd-go${goArmed ? ' armed' : ''}`} disabled={!p.next} onClick={() => p.onGo(1)}
@@ -302,6 +308,7 @@ interface HealthProps {
   nextShow: Show | null      // med odmorom: kaj začne GO (BPM "at GO", LTC čaka na njegov začetek)
   isBreak: boolean
   detached: boolean
+  ltcOff: boolean
   ltcActive: boolean
   ltcOffset?: string
   ltcOutside: boolean
@@ -347,6 +354,7 @@ export function ShowHealth(p: HealthProps) {
   const start = clockShow?.clock.offset || '00:00:00:00'
   const offsetNote = isLtc ? ltcOffsetShort(p.ltcOffset, p.fps) : ''
   const ltc = !isLtc ? { cls: 'plain', text: 'INT · internal clock' }
+    : p.ltcOff ? { cls: 'warn', text: `${ltcName} · OFF, internal clock` }
     : p.isBreak ? { cls: 'ring', text: `${ltcName} · waits for ${start}` }
     : !p.ltcActive ? { cls: 'bad', text: `${ltcName} · NO SIGNAL` }
     : p.ltcOutside ? { cls: 'warn', text: `${ltcName} · ${ltcRawTc} not here` }
@@ -393,7 +401,7 @@ export function ShowHealth(p: HealthProps) {
               {p.manualArmed ? `AGAIN · ALL ${p.manual.length} ↺` : `ALL ${p.manual.length} ↺`}</button>}
           </span>
         )}
-        {warns.map(a => <span key={a.id} className="sd-h-chip warn" title={`${a.title}: ${a.detail}`}><span className="sd-h-ct">{a.title}</span></span>)}
+        {warns.filter(a => a.id !== 'ltc-off').map(a => <span key={a.id} className="sd-h-chip warn" title={`${a.title}: ${a.detail}`}><span className="sd-h-ct">{a.title}</span></span>)}
       </div>
       {/* Opombe (napaka vhoda LTC, autosave, obnovljena seja) so en čip s številom in oknom
           (F6, N5): vrstica nikoli ne preteče, noben gumb ne pade z zaslona */}
