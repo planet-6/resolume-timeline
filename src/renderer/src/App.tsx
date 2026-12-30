@@ -591,6 +591,22 @@ export default function App() {
     })
   }, [])
 
+  /** Drug timeline v engine: naložen, ustavljen in na začetku v enem koraku (tudi konec UNLINK). Samo api.stop()
+   *  bi ohranil playhead prejšnjega, novi pa bi se ob Play začel sredi pesmi. */
+  const selectInEngine = useCallback((entry: RundownEntry | undefined, id: string, settings = settingsRef.current) => {
+    // Urejanje prejšnjega timelinea, ki še čaka na pot v engine, bi ga naložilo nazaj
+    clearTimeout(engineLoadRef.current.timer); engineLoadRef.current.timer = undefined
+    engineSentRef.current = null
+    api.selectShow(withProject(entry?.type === 'show' ? (entry as ShowEntry).show : EMPTY_SHOW, settings), id)
+  }, [])
+  /** Drug showfile: koraki prejšnjega ne veljajo več. Prej je ⌘Z vanj vrnil rundown prejšnjega, autosave pa ga je zapisal. */
+  const resetHistory = useCallback(() => {
+    historyRef.current.clear()
+    rundownHistoryRef.current = { past: [], future: [] }
+    lastEditRef.current = 0
+    setHistoryTick(n => n + 1)
+  }, [])
+
   // F3a: stare steze po kosih clipa (clipId) se združijo v eno stezo na layer + parameter, ko
   // timeline pride v okno (seja, showfile, obnovitev, uvoz, undo rundowna). Ni undo korak (kot
   // syncShow); vsi timelinei naenkrat, v vsakem oknu z istim rezultatom (deterministično).
@@ -700,6 +716,8 @@ export default function App() {
       const was = rundownRef.current.find(x => x.id === e.id)
       if (was?.type === 'show' && e.type === 'show' && (was as ShowEntry).show !== (e as ShowEntry).show) elsewhereRef.current.set(e.id, Date.now())
     }
+    // Drugo okno je odprlo drug showfile (noben vnos ni isti): undo prejšnjega ne velja več
+    if (!rundown.some(e => rundownRef.current.some(x => x.id === e.id))) resetHistory()
     baseRef.current = rundown
     lastSyncedRef.current = state
     activeIdRef.current = state.activeId
@@ -775,9 +793,12 @@ export default function App() {
 
   // Saved-state of the showfile: key of the content last written (null = not known yet)
   const savedKeyRef = useRef<string | null>(null)
-  const handleNewShowfile = useCallback(() => {
-    api.stop(); audioEngineRef.current.stop()
+  const handleNewShowfile = useCallback(async () => {
+    if (!(await flushShowfile())) return   // napaka je že prikazana
+    audioEngineRef.current.stop()
     const entry = makeShowEntry({ ...EMPTY_SHOW, name: 'Timeline 1' }, null, 0)
+    selectInEngine(entry, entry.id)
+    clearSelection(); setScrollFrame(0); resetHistory()
     clearAutosave()
     savedKeyRef.current = ''
     setRundown([entry]); setActiveId(entry.id)
@@ -985,8 +1006,8 @@ export default function App() {
         const back = restored.some(e => e.id === step.activeId) ? step.activeId : restored[0].id
         const entry = restored.find(e => e.id === back)
         activeIdRef.current = back
-        api.stop(); audioEngineRef.current.stop()
-        engineSentRef.current = null; api.selectShow(withProject(entry?.type === 'show' ? (entry as ShowEntry).show : EMPTY_SHOW, settingsRef.current), back)
+        audioEngineRef.current.stop()
+        selectInEngine(entry, back)
         setActiveId(back); clearSelection(); setScrollFrame(0)
       }
       return
@@ -1376,6 +1397,13 @@ export default function App() {
     setShowfileDirty(showfileKey(name, autosaveRef.current.rundown, autosaveRef.current.showfile.settings) !== key)
     return true
   }, [])
+
+  /** Pred zamenjavo showfilea (New, Open): kar autosave še ni zapisal (zadnja ~1,3 s), gre na disk zdaj. */
+  const flushShowfile = async (): Promise<boolean> => {
+    const { showfile: sf, rundown: rd } = autosaveRef.current
+    if (REMOTE || !sf.autosave || !sf.path || !sf.name || showfileKey(sf.name, rd, sf.settings) === savedKeyRef.current) return true
+    return writeShowfile(sf.path, sf.name)
+  }
 
   // Autosave: a second after the last change
   useEffect(() => {
@@ -2043,7 +2071,7 @@ export default function App() {
     recordRundown()
     setRundown(prev => insertAfter(prev, entry, afterId))
     setActiveId(entry.id)
-    api.stop(); audioEngineRef.current.stop()
+    selectInEngine(entry, entry.id); audioEngineRef.current.stop()
     clearSelection(); setScrollFrame(0)
   }, [rundown.length])   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -2068,7 +2096,7 @@ export default function App() {
     recordRundown()
     setRundown(prev => insertAfter(prev, entry))
     setActiveId(entry.id)
-    api.stop(); audioEngineRef.current.stop()
+    selectInEngine(entry, entry.id); audioEngineRef.current.stop()
     clearSelection(); setScrollFrame(0)
   }, [rundown.length])
 
@@ -2088,10 +2116,8 @@ export default function App() {
     // The engine loads it and locates in one step: a plain locate would still recall the old one.
     const entry = rundownRef.current.find(e => e.id === id)
     if (engineSelected && entry?.type !== 'show') return
-    // An edit of the old timeline still waiting to go to the engine would load it back
-    clearTimeout(engineLoadRef.current.timer); engineLoadRef.current.timer = undefined
-    engineSentRef.current = null
-    if (!engineSelected) api.selectShow(withProject(entry?.type === 'show' ? (entry as ShowEntry).show : EMPTY_SHOW, settingsRef.current), id)
+    if (!engineSelected) selectInEngine(entry, id)
+    else { clearTimeout(engineLoadRef.current.timer); engineLoadRef.current.timer = undefined; engineSentRef.current = null }
     audioEngineRef.current.stop()
     setActiveId(id)
     clearSelection(); setScrollFrame(0)
@@ -2191,10 +2217,10 @@ export default function App() {
     if (id === activeIdRef.current) {
       // The running show is going away: stop before switching to another one. Izbere se soseda
       // (naslednji na istem mestu, na koncu prejšnji), ne prvi v seznamu (F4)
-      api.stop(); audioEngineRef.current.stop()
+      const neighbour = next[Math.min(rundown.findIndex(e => e.id === id), next.length - 1)]
+      selectInEngine(neighbour, neighbour.id); audioEngineRef.current.stop()
       clearSelection(); setScrollFrame(0)
-      const at = rundown.findIndex(e => e.id === id)
-      setActiveId(next[Math.min(at, next.length - 1)].id)
+      setActiveId(neighbour.id)
     }
     setRundown(next)
   }, [rundown, clearSelection])
@@ -2293,9 +2319,10 @@ export default function App() {
     if (!result) return
     if (!isShowfile(result.data)) { setShowfileError('That file is not a showfile.'); return }
     const d: ShowfileData = result.data
+    if (!(await flushShowfile())) return   // zadnje spremembe prejšnjega showfilea
     const entries = d.entries.map(e => e.type === 'show' ? { ...e, filePath: null, dirty: false } : e)
-    api.stop(); audioEngineRef.current.stop()
-    clearSelection(); setScrollFrame(0)
+    audioEngineRef.current.stop()
+    clearSelection(); setScrollFrame(0); resetHistory()
     const active = entries.some(e => e.id === d.activeId) ? d.activeId : entries[0].id
     // A converted .concert.json (or a file picked in a browser) has no showfile path yet:
     // it is saved as a new showfile, the file it came from stays untouched
@@ -2304,6 +2331,7 @@ export default function App() {
     const settings = completeSettings(d.settings) ?? settingsFromShow(activeShow, followTcRef.current)
     savedKeyRef.current = result.path ? showfileKey(d.name, entries, d.settings) : ''
     activeIdRef.current = active
+    selectInEngine(entries.find(e => e.id === active), active, settings)
     setRundown(entries); setActiveId(active)
     setShowfile({ name: d.name, path: result.path, autosave: d.autosave !== false, settings })
     setShowfileDirty(!result.path)
