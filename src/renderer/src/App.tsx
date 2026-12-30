@@ -756,7 +756,7 @@ export default function App() {
       // Samo novejša revizija: odgovor, ki pride za celim branjem seje, ne sme vzeti njene osnove
       if (ok && r.rev > (sessionRevRef.current ?? -1)) { sessionRevRef.current = r.rev; baseRef.current = cur.rundown }
       else if (r?.data) { sessionRevRef.current = null; baseRef.current = null; adoptSession(r.data, r.rev) }
-      pushFailsRef.current = 0
+      pushFailsRef.current = 0; clearTimeout(pushRetryRef.current)
     } catch {
       // Ni prišlo do enginea: znova čez nekaj sekund (ali ob vrnjeni povezavi), ne šele z naslednjo spremembo
       lastSyncedRef.current = null
@@ -786,15 +786,20 @@ export default function App() {
   // njega ni prišlo. Izbrani timeline in SHOW ostaneta enginova: GO, pritisnjen med izpadom, se ne
   // sme zgoditi z zamudo
   catchUpRef.current = async () => {
+    const was = { id: activeIdRef.current, show: showModeRef.current }
     const s = await api.sessionGet()
     if (!s?.rundown) return
     if (lastSyncedRef.current || s.rev !== sessionRevRef.current) {
       if (!lastSyncedRef.current && sessionRevRef.current !== null) infoStore.flash('Your last change did not get through: the timeline was changed on another device meanwhile', 8000)
+      // Kar je operater izbral med tem branjem (povezava že dela), velja: engine je že tam
+      const picked = activeIdRef.current !== was.id ? activeIdRef.current : null, shown = showModeRef.current
       adoptSession(s, s.rev ?? null)
+      if (picked && s.rundown.some((e: RundownEntry) => e.id === picked)) { activeIdRef.current = picked; setActiveId(picked) }
+      if (shown !== was.show) setShowMode(shown)
       return
     }
-    if (rundownRef.current.some(e => e.id === s.activeId)) { activeIdRef.current = s.activeId; setActiveId(s.activeId) }
-    setShowMode(!!s.showMode)
+    if (activeIdRef.current === was.id && rundownRef.current.some(e => e.id === s.activeId)) { activeIdRef.current = s.activeId; setActiveId(s.activeId) }
+    if (showModeRef.current === was.show) setShowMode(!!s.showMode)
     setTimeout(pushSession, 250)
   }
   useEffect(() => {
