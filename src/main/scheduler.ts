@@ -3,6 +3,7 @@ import { OscClient } from './osc-client'
 import { ResolumeRest } from './resolume-rest'
 import { ResolumeWs } from './resolume-ws'
 import { logEvent } from './event-log'
+import { isLocked } from '../shared/lock'
 import type { Show, LayerTrack, GroupTrack, TriggerTrack, AutomationTrack, AutomationSubTrack, CueEvent, LaneKind, ClipCue, ParamRef } from '../shared/show'
 import { frameKeyframes, lowerBound, sampleLane } from '../shared/automation'
 import { toRestValue, normalize, resolveRef, sameRef, type LaneTarget, type FreeTarget } from '../shared/paramTree'
@@ -1901,7 +1902,7 @@ export class Scheduler {
   private keyWritable(auto: AutomationSubTrack): boolean {
     const t = this.show?.tracks.find(x => (x.type === 'layer' || x.type === 'group')
       && (x as LayerTrack).automations.some(a => a.id === auto.id)) as LayerTrack | GroupTrack | undefined
-    if (!t || (t as LayerTrack).locked) return false
+    if (!t || isLocked(t, this.show!.tracks)) return false
     return t.type !== 'layer' || auto.ref?.scope !== 'clip'
       || this.followedCueAt(auto, t.clips, this.transport.now(), this.show!.frameRate) !== -2
   }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from 'react'
+import { isLocked, keepLocked } from '../../shared/lock'
 import type { Show, Track, LayerTrack, GroupTrack, AutomationSubTrack, ClipCue, EngineState, Keyframe, ParamRef, TempoPoint } from '../../shared/show'
 import { normalizeTempoMap } from '../../shared/tempo'
 import type { ResolumeComposition } from '../../shared/resolume'
@@ -564,7 +565,11 @@ export default function App() {
       historyRef.current.set(id, h)
     }
     lastEditRef.current = now
-    syncShow(updater)
+    syncShow(prev => {
+      const { show, blocked } = keepLocked(prev, typeof updater === 'function' ? updater(prev) : updater)
+      if (blocked !== null) queueMicrotask(() => infoStore.flash(`${blocked} is locked: nothing written`))
+      return show
+    })
   }, [])
   // Steza tempa: točke gredo skozi normalizacijo (prva na 0, bpm = prva točka), en undo korak
   const handleSetTempoMap = useCallback((points: TempoPoint[]) => {
@@ -1264,7 +1269,7 @@ export default function App() {
       if (t.type !== 'layer' && t.type !== 'group') return
       const ai = (t as LayerTrack | GroupTrack).automations.findIndex(a => a.id === laneId)
       if (ai < 0) return
-      if ((t as LayerTrack).locked) { infoStore.set(`AUTO-KEY: ${t.name} is locked, no key written`); return }
+      if (isLocked(t, showRef.current.tracks)) { infoStore.set(`AUTO-KEY: ${t.name} is locked, no key written`); return }
       // Parameter clipa zunaj njegovih kosov: točka tam ne bi igrala in je ne bi bilo videti
       const lane = (t as LayerTrack).automations[ai]
       if (t.type === 'layer' && followsClips(lane) && lane.ref?.scope === 'clip'
@@ -2830,7 +2835,7 @@ export default function App() {
     const mutedGroups = new Set(cur.tracks.flatMap(t => t.type === 'group' && t.muted ? [t.resolumeGroupId] : []))
     for (const t of cur.tracks) {
       if (t.type === 'group') { if (!t.muted) add(t, composition?.layergroups?.find((g: any) => g?.id === t.resolumeGroupId), 'group'); continue }
-      if (t.type !== 'layer' || t.locked || t.muted || (t.groupId !== undefined && mutedGroups.has(t.groupId))) continue
+      if (t.type !== 'layer' || isLocked(t, cur.tracks) || t.muted || (t.groupId !== undefined && mutedGroups.has(t.groupId))) continue
       add(t, composition?.layers?.find(l => l?.id === t.resolumeLayerId), 'layer')
       // Clip, ki ga engine kaže: pri starih prekritih clipih tisti, ki se je začel zadnji
       // (kot clipAt v scheduler.ts)
@@ -2872,7 +2877,7 @@ export default function App() {
     const ti = p ? cur.tracks.findIndex(t => t.id === p.trackId) : -1
     if (!p || ti < 0) return
     const t = cur.tracks[ti] as LayerTrack
-    if (t.locked || (p.cueId && !cueAtFrame(t.clips, f, cur.frameRate, p.info.ref.clipId))) return
+    if (isLocked(t, cur.tracks) || (p.cueId && !cueAtFrame(t.clips, f, cur.frameRate, p.info.ref.clipId))) return
     const ai = t.automations.findIndex(a => sameRef(a.ref, p.info.ref))
     if (ai >= 0) { handleAddKeyframe(ti, ai, f, value, option); return }
     // Steza je narejena, a je v tem izrisu še ni: vrednost počaka nanjo
@@ -2925,7 +2930,7 @@ export default function App() {
     setShow(prev => {
       const tracks = [...prev.tracks]
       const lt = tracks[trackIdx] as LayerTrack
-      const cue = lt?.type === 'layer' && !lt.locked ? lt.clips[cueIdx] : undefined
+      const cue = lt?.type === 'layer' && !isLocked(lt, prev.tracks) ? lt.clips[cueIdx] : undefined
       if (!cue) return prev
       const fps = prev.frameRate
       const s = smpteToFrames(cue.time, fps), fullDur = smpteToFrames(cue.duration, fps)
@@ -3005,7 +3010,7 @@ export default function App() {
     if (showModeRef.current || !clip) return
     const cur = showRef.current
     const lt = cur.tracks[trackIdx] as LayerTrack | undefined
-    const cue = lt?.type === 'layer' && !lt.locked ? lt.clips[cueIdx] : undefined
+    const cue = lt?.type === 'layer' && !isLocked(lt, cur.tracks) ? lt.clips[cueIdx] : undefined
     if (!lt || !cue) return
     const fps = cur.frameRate, start = smpteToFrames(cue.time, fps)
     const sameLayer = lt.resolumeLayerId === clip.layerId
@@ -3096,7 +3101,7 @@ export default function App() {
     if (!ref) return laneClipboardRef.current ? 'The copied lane has no Resolume parameter' : 'Copy a lane first: right-click its header › Copy lane'
     const t = showRef.current.tracks[trackIdx] as LayerTrack | GroupTrack | undefined
     if (!t || (t.type !== 'layer' && t.type !== 'group')) return 'Not a layer'
-    if (t.locked) return 'The layer is locked'
+    if (isLocked(t, showRef.current.tracks)) return 'The layer is locked'
     const isGroup = t.type === 'group'
     if ((ref.scope === 'group') !== isGroup) return isGroup ? 'Layer and clip parameters go onto layers' : 'Group parameters go onto groups'
     const cue = cueIdx != null && !isGroup ? (t as LayerTrack).clips[cueIdx] : undefined
@@ -3118,7 +3123,7 @@ export default function App() {
     const cur = showRef.current
     const fr = cur.frameRate
     const t = cur.tracks[trackIdx] as LayerTrack | GroupTrack | undefined
-    if (!t || (t.type !== 'layer' && t.type !== 'group') || t.locked) return
+    if (!t || (t.type !== 'layer' && t.type !== 'group') || isLocked(t, cur.tracks)) return
     const ref = cb.lane.ref
     if (!ref) { console.warn('[lane paste] the lane has no parameter reference'); return }
     const isGroup = t.type === 'group'
@@ -3366,7 +3371,7 @@ export default function App() {
       handleRevealLane(trackIdx, ai, false)
       return
     }
-    if (showModeRef.current || lt.locked) return
+    if (showModeRef.current || isLocked(lt, showRef.current.tracks)) return
     const id = `auto-${Date.now()}-${uid++}`
     handleAddParam(trackIdx, info, binding, undefined, false, id)
     setSelectedLaneId(id)
@@ -3601,7 +3606,7 @@ export default function App() {
   // Vrstica steze gor / dol v levem stolpcu (vlečenje, Move up / Move down)
   const handleMoveLane = useCallback((trackId: string, row: string, before: string | null) => {
     if (showModeRef.current) return
-    const move = (t: Track): Track => t.id !== trackId || (t.type !== 'layer' && t.type !== 'group') || t.locked ? t
+    const move = (t: Track): Track => t.id !== trackId || (t.type !== 'layer' && t.type !== 'group') || isLocked(t, showRef.current.tracks) ? t
       : moveLaneRow(t as LayerTrack, row, before)
     if (showRef.current.tracks.every(t => move(t) === t)) return   // nič ne spremeni: brez koraka undo
     setShow(prev => ({ ...prev, tracks: prev.tracks.map(move) }))

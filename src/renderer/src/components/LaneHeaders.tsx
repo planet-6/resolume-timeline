@@ -2,6 +2,7 @@ import { isMergedFollower, mergedCount, laneIndexAt, laneLeaders } from '../lane
 import { laneRows } from '../laneOrder'
 import { followsClips } from '../../../shared/clipLanes'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { isLocked } from '../../../shared/lock'
 import type { Track, LayerTrack, GroupTrack, Show, AutomationSubTrack, Keyframe, LaneKind, ClipCue, ParamRef } from '../../../shared/show'
 import type { ResolumeComposition, ResolumeLayer } from '../../../shared/resolume'
 import { layerTransitionParam } from '../../../shared/resolume'
@@ -535,7 +536,8 @@ export function LaneHeaders({
       </div>
     )
     // Izbran clip na tem layerju: njegove steze (parameter clipa, ⛓ layer) so označene
-    const canMove = !readOnly && !lt.locked && laneRows(lt).length > 1
+    const locked = isLocked(lt, tracks)
+    const canMove = !readOnly && !locked && laneRows(lt).length > 1
     const selCue = !isGroup && selectedCueId ? lt.clips?.find(c => c.id === selectedCueId) : undefined
     return (
     <div className="auto-block" style={{ ['--parent-color' as any]: parentColor }}>
@@ -626,7 +628,7 @@ export function LaneHeaders({
                         <div className="ah-l2">
                           <span className="ah-badge" title={owner === 'clip' ? 'Clip parameter' : owner === 'group' ? 'Group parameter' : 'Layer parameter'}>{st.word}</span>
                           {canBind && merged <= 1 ? (
-                            <button className="ah-bind" disabled={readOnly}
+                            <button className="ah-bind" disabled={readOnly || locked}
                               title={followsClips(auto)
                                 ? 'Follows its clips: the keys under a clip move, copy and delete with it, whatever LOCK says. Click: fix it on the timeline.'
                                 : 'Fixed on the timeline: stays put when clips move (with LOCK off it moves with the clips under it). Click: follow the clips.'}
@@ -644,13 +646,13 @@ export function LaneHeaders({
                             <button
                               className={`lane-tool ${enabled ? '' : 'on-off'}`}
                               title={enabled ? 'On: sending. Click to turn this lane off (keeps its keyframes).' : 'Off: not sending. Click to turn it on.'}
-                              disabled={readOnly}
+                              disabled={readOnly || locked}
                               onClick={e => { e.stopPropagation(); onUpdateAutomation(i, ai, { enabled: !enabled }) }}
                             >⏻</button>
                             <button
                               className="lane-tool auto-snap"
                               title="Write Arena's current value as a keyframe at the playhead"
-                              disabled={readOnly || status?.state !== 'ok'}
+                              disabled={readOnly || locked || status?.state !== 'ok'}
                               onClick={e => { e.stopPropagation(); onSnapshot(i, ai) }}
                             >◉</button>
                             <button
@@ -1094,7 +1096,7 @@ export function LaneHeaders({
       {menu && (() => {
         const t = tracks[menu.ti] as LayerTrack | undefined
         const lane = menu.ai != null ? t?.automations?.[menu.ai] : undefined
-        const locked = !!t?.locked
+        const locked = isLocked(t, tracks)
         const label = lane ? (lane.ref?.label ?? lane.name) : ''
         const run = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); setMenu(null) }
         const pasteNo = pasteLaneUnavailable(menu.ti)

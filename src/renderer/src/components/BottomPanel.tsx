@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { frameStore, useFrameEvery } from '../frameStore'
+import { isLocked } from '../../../shared/lock'
 import type { Show, LayerTrack, GroupTrack, ClipCue, AutomationSubTrack, ParamRef } from '../../../shared/show'
 import { laneIndexAt, cueAtFrame } from '../laneMerge'
 import { followsClips } from '../../../shared/clipLanes'
@@ -288,14 +289,14 @@ function ParamPanel({
       <div className="ip-scroll">
         {tab === 'clip' && track && clipCue && clipCueIdx >= 0 && (
           <CueSection track={track} cue={clipCue} cueIdx={clipCueIdx} trackIdx={trackIdx} fps={fps} tcOffset={tcOffset}
-            decks={decks} missing={missingCues.has(clipCue.id)} readOnly={readOnly} open={cueOpen} onToggle={() => setCueOpen(o => !o)}
+            decks={decks} missing={missingCues.has(clipCue.id)} readOnly={readOnly} locked={isLocked(track, show.tracks)} open={cueOpen} onToggle={() => setCueOpen(o => !o)}
             transition={transitionSecs[track.id]} onLayerTab={() => setTabSel({ key: selKey, tab: 'layer' })}
             onUpdateCue={onUpdateCue} onDeleteCue={onDeleteCue} onEditing={setEditingId} />
         )}
         <ParamList
           key={srcKey}
           scope={tab} params={params?.key === srcKey ? params.list : null} note={params?.note} live={live}
-          lanes={lanes} clips={tab === 'group' ? undefined : track?.clips} fps={fps} readOnly={readOnly}
+          lanes={lanes} clips={tab === 'group' ? undefined : track?.clips} fps={fps} readOnly={readOnly} locked={isLocked(show.tracks[ownerIdx], show.tracks)}
           filter={filter} animOnly={animOnly} selectedLaneId={selectedLaneId} overrides={overrides}
           collapsed={collapsed} onToggleSection={k => setCollapsed(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n })}
           onToggleKey={(info, real) => onToggleKey(ownerIdx, info, real, bindingNow())}
@@ -372,8 +373,8 @@ export function arenaSections(params: PanelParam[], scope: Tab): Section[] {
   return out
 }
 
-function ParamList({ scope, params, note, live, lanes, clips, fps, readOnly, filter, animOnly, selectedLaneId, overrides, collapsed, onToggleSection, onToggleKey, onEdit, onOpenLane, onReenable }: {
-  scope: Tab
+function ParamList({ scope, params, note, live, lanes, clips, fps, readOnly, locked, filter, animOnly, selectedLaneId, overrides, collapsed, onToggleSection, onToggleKey, onEdit, onOpenLane, onReenable }: {
+  scope: Tab; locked: boolean   // zaklenjen: fader še vedno nastavi Areno, ključa ne zapiše
   collapsed: Set<string>; onToggleSection: (key: string) => void
   params: PanelParam[] | null; note?: string; live: Record<number, Real>
   lanes: AutomationSubTrack[]; clips?: ClipCue[]; fps: number; readOnly: boolean
@@ -425,7 +426,7 @@ function ParamList({ scope, params, note, live, lanes, clips, fps, readOnly, fil
         {open && rows.map(p => isColor(p)
           ? <ColorRow key={p.id} p={p} value={String(live[p.id] ?? p.value)} />
           : <ParamRow key={p.id} p={p} val={p.id in held ? held[p.id] : p.id in live ? live[p.id] : p.value as Real}
-              lanes={lanesByRef.get(refKey(p.ref))} allLanes={lanes} clips={clips} fps={fps} readOnly={readOnly}
+              lanes={lanesByRef.get(refKey(p.ref))} allLanes={lanes} clips={clips} fps={fps} readOnly={readOnly} locked={locked}
               selectedLaneId={selectedLaneId} overrides={overrides}
               onHold={v => hold(p, v)} onRelease={() => release(p)} onEdit={v => onEdit(p, v)}
               onToggleKey={real => onToggleKey(p, real)} onOpenLane={() => onOpenLane(p)} onReenable={onReenable} />)}
@@ -455,9 +456,9 @@ function ColorRow({ p, value }: { p: ColorParam; value: string }) {
   )
 }
 
-function ParamRow({ p, val, lanes, allLanes, clips, fps, readOnly, selectedLaneId, overrides, onHold, onRelease, onEdit, onToggleKey, onOpenLane, onReenable }: {
+function ParamRow({ p, val, lanes, allLanes, clips, fps, readOnly, locked, selectedLaneId, overrides, onHold, onRelease, onEdit, onToggleKey, onOpenLane, onReenable }: {
   p: ParamInfo; val: Real
-  lanes: AutomationSubTrack[] | undefined; allLanes: AutomationSubTrack[]; clips?: ClipCue[]; fps: number; readOnly: boolean
+  lanes: AutomationSubTrack[] | undefined; allLanes: AutomationSubTrack[]; clips?: ClipCue[]; fps: number; readOnly: boolean; locked: boolean
   selectedLaneId: string | null; overrides: Record<string, number>
   onHold: (v: Real) => void; onRelease: () => void; onEdit: (v: Real) => void
   onToggleKey: (real: Real) => void; onOpenLane: () => void; onReenable: (ids: string[]) => void
@@ -519,7 +520,7 @@ function ParamRow({ p, val, lanes, allLanes, clips, fps, readOnly, selectedLaneI
         <span className="ip-pname" title={`${p.ref.label} · ${p.valuetype} · id ${p.id}`}>{p.name}</span>
         <span className="ip-ctl">{control}</span>
         {p.kind === 'range' ? <ValueField p={p} val={val} color={c} readOnly={readOnly} onCommit={onEdit} /> : <span className="ip-val" />}
-        <KeyButton p={p} val={val} lanes={lanes} allLanes={allLanes} clips={clips} fps={fps} color={c} readOnly={readOnly} onToggle={onToggleKey} />
+        <KeyButton p={p} val={val} lanes={lanes} allLanes={allLanes} clips={clips} fps={fps} color={c} readOnly={readOnly || locked} onToggle={onToggleKey} />
       </div>
       {anim && (
         <div className="ip-line2">
@@ -617,9 +618,9 @@ function AnimatedKey({ p, val, allLanes, clips, fps, color, readOnly, onToggle }
 
 // ── Kos na časovnici (zavihek Clip): začetek, dolžina, sledenje, prehod, trim, deck ────
 
-function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missing, readOnly, open, onToggle, transition, onLayerTab, onUpdateCue, onDeleteCue, onEditing }: {
+function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missing, readOnly, locked, open, onToggle, transition, onLayerTab, onUpdateCue, onDeleteCue, onEditing }: {
   track: LayerTrack; cue: ClipCue; cueIdx: number; trackIdx: number; fps: number; tcOffset: number
-  decks: DeckInfo[]; missing: boolean; readOnly: boolean; open: boolean; onToggle: () => void
+  decks: DeckInfo[]; missing: boolean; readOnly: boolean; locked: boolean; open: boolean; onToggle: () => void
   transition: number | undefined; onLayerTab: () => void
   onUpdateCue: (ti: number, ci: number, u: Partial<ClipCue>, cueId?: string) => void
   onDeleteCue: (ti: number, ci: number) => void
@@ -631,7 +632,7 @@ function CueSection({ track, cue, cueIdx, trackIdx, fps, tcOffset, decks, missin
   const durFrame = smpteToFrames(cue.duration, fps)
   const startFrame = smpteToFrames(cue.time, fps)
   const setDur = (f: number) => onUpdateCue(trackIdx, cueIdx, { duration: framesToSmpte(Math.max(0, f), fps) }, cue.id)
-  const ro = readOnly || !!track.locked
+  const ro = readOnly || locked
   const row = (label: string, body: React.ReactNode, title?: string) => (
     <div className="ip-frow" title={title}><span className="ip-lbl">{label}</span><span className="ip-fbody">{body}</span></div>
   )

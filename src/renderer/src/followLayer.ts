@@ -11,6 +11,7 @@
 //   sledi clipom (odločitev 27. 12. 2026). Na drug layer jo uporabnik kopira sam: Copy lane / Paste lane.
 // Vsi premaknjeni clipi gredo hkrati (najprej vsi ven, potem vsi noter): dva clipa, ki sta zamenjala
 // layerja, se ne smeta prepisati med seboj.
+import { isLocked } from '../../shared/lock'
 import type { AutomationSubTrack, ClipCue, Keyframe, LayerTrack, Show, Track } from '../../shared/show'
 import { rv, type ResolumeComposition } from '../../shared/resolume'
 import { normalize, oscAddress, resolveRef, sameRef } from '../../shared/paramTree'
@@ -122,7 +123,7 @@ export function followMoved(show: Show, comp: ResolumeComposition | null, newId:
     return to ? [{ m, from: layerOf(show.tracks, m.trackId), toId: to.id }] : []
   })
   const locked = new Set<string>()
-  for (const u of units) for (const t of [u.from, layerOf(show.tracks, u.toId)]) if (t.locked) locked.add(t.name)
+  for (const u of units) for (const t of [u.from, layerOf(show.tracks, u.toId)]) if (isLocked(t, show.tracks)) locked.add(t.name)
   if (locked.size || !units.length) return { ...res, locked: [...locked] }
 
   const cueAt = (c: ClipCue, p: ClipPlace): ClipCue => ({
