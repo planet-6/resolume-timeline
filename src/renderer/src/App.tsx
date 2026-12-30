@@ -825,7 +825,7 @@ export default function App() {
   // Saved-state of the showfile: key of the content last written (null = not known yet)
   const savedKeyRef = useRef<string | null>(null)
   const handleNewShowfile = useCallback(async () => {
-    if (!(await flushShowfile())) return   // napaka je že prikazana
+    if (!(await flushShowfile())) return
     audioEngineRef.current.stop()
     const entry = makeShowEntry({ ...EMPTY_SHOW, name: 'Timeline 1' }, null, 0)
     selectInEngine(entry, entry.id)
@@ -834,7 +834,7 @@ export default function App() {
     savedKeyRef.current = ''
     setRundown([entry]); setActiveId(entry.id)
     // The rig stays the same for a new showfile on this computer
-    setShowfile({ ...NEW_SHOWFILE, settings: settingsRef.current }); setShowfileDirty(true); setRestoredAt(null)
+    setShowfile({ ...NEW_SHOWFILE, settings: settingsRef.current }); setShowfileDirty(true); setRestoredAt(null); setShowfileError(null)
     // Fill the new empty show with the current Resolume layers
     api.getComposition().then((comp: ResolumeComposition | null) => {
       if (comp) syncShow(prev => syncLayers(prev, comp))
@@ -1428,7 +1428,13 @@ export default function App() {
   const flushShowfile = async (): Promise<boolean> => {
     const { showfile: sf, rundown: rd } = autosaveRef.current
     if (REMOTE || !sf.autosave || !sf.path || !sf.name || showfileKey(sf.name, rd, sf.settings) === savedKeyRef.current) return true
-    return writeShowfile(sf.path, sf.name)
+    if (await writeShowfile(sf.path, sf.name)) return true
+    // Med predvajanjem brez okna: ustavilo bi nit okna, z njo LTC z vhoda okna in mini okno
+    if (engineRef.current.playing) {
+      setFileNotice({ title: 'Showfile not saved', detail: 'New and Open wait: the last changes could not be written to the file. Stop first to go on without them' })
+      return false
+    }
+    return window.confirm(`The last changes of "${sf.name}" could not be saved to its file (disk full, read-only or unplugged?). Continue without them?`)
   }
 
   // Autosave: a second after the last change
