@@ -1,3 +1,4 @@
+// @real-time: pomocnik za LTC je svoj proces s svojo uro
 // Offset vhoda SMPTE (Rig settings) in vhod kartice: razbiranje, premik, cela pot pomocnik (lazen, posilja pravi LTC na
 // kanalu 3) -> dekoder -> engine -> clip v lazni Areni; offset med predvajanjem, Follow TC, druga frekvenca kartice.
 import fs from 'fs'

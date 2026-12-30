@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Preskusi enginea proti lazni Areni (test/engine/mock-arena.cjs). Brez prave Arene, vrata 7000 / 8080 se ne uporabljajo.
 //
-//   npm run test:engine                       vsi preskusi, 4 datoteke hkrati
+//   npm run test:engine                       vsi preskusi, 4 datoteke hkrati, cakanje se preskoci (skip-clock.cjs)
+//   npm run test:engine -- --real-time        v pravem casu (za primerjavo, ce kaksen rezultat ni jasen)
 //   npm run test:engine -- --jobs 1           datoteka za datoteko (kadar meritve casov motijo drugi programi)
 //   npm run test:engine -- mid-clip           samo datoteke (tests/*.ts) ali scenariji, katerih ime ustreza (regex, brez razlike velikosti)
 //   npm run test:engine -- --src /pot/do/src  isti preskusi proti drugi kopiji kode (src/ z main, renderer, shared), npr. za primerjavo
@@ -12,7 +13,8 @@
 // Kako deluje: esbuild zgradi vsako datoteko iz tests/ skupaj z PRAVIM EngineHost in delom okna (syncLayers, izrezan iz
 // renderer/src/App.tsx, resolver). Vsaka datoteka tece v svojem procesu z izoliranim HOME (seja in showfile prave aplikacije
 // se ne dotakneta) in z lazno Areno na nakljucnih prostih vratih, zato lahko tece vec datotek hkrati. Preskusi vecino casa
-// samo cakajo (sleep), procesorja skoraj ne rabijo. Najdaljse datoteke gredo prve, da na koncu ne tece ena sama.
+// samo cakajo (sleep): skip-clock.cjs preskoci uro naprej, kadar v procesu nihce nima dela in ni nicesar na poti. Izjema so
+// datoteke z "@real-time" v prvih vrsticah (drug proces, fs.watch). Najdaljse datoteke gredo prve, da na koncu ne tece ena sama.
 // Vsak scenarij izpise vrstico PASS / FAIL; izhodna koda je 1, ce je kakrsenkoli FAIL ali ce datoteka ni dokoncala.
 // Preskusi, ki padejo na zdajsnji kodi, so v tem stanju PRICAKOVANI (popravek se pise); preskus se ne oslabi, da bi presel.
 import * as esbuild from 'esbuild'
@@ -25,11 +27,12 @@ import { fileURLToPath } from 'url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../..')
 const args = process.argv.slice(2)
-let src = path.join(repo, 'src'), filter = '', verbose = false, keep = false, jobs = 4
+let src = path.join(repo, 'src'), filter = '', verbose = false, keep = false, jobs = 4, realTime = false
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--src') src = path.resolve(args[++i])
   else if (args[i] === '--verbose') verbose = true
   else if (args[i] === '--keep') keep = true
+  else if (args[i] === '--real-time') realTime = true
   else if (args[i] === '--jobs') jobs = Math.max(1, Math.floor(Number(args[++i])) || 1)
   else filter = args[i]
 }
@@ -62,9 +65,25 @@ const t0 = Date.now()
 console.log(`engine tests, src: ${src}${filter ? `, filter: ${filter}` : ''}`)
 // Trajanje pozna sele tek; za vrstni red zadosca velikost datoteke: vec scenarijev, dlje tece
 const size = f => fs.statSync(path.join(here, 'tests', f)).size
-const queue = [...selected].sort((a, b) => size(b) - size(a))
-async function runFile(f) {
-  const out = path.join(tmp, f.replace(/\.ts$/, '.cjs')), home = path.join(tmp, 'home-' + f.replace(/\.ts$/, ''))
+// Test z "@real-time" v prvih vrsticah tece v pravem casu (drug proces, fs.watch); drugim ura preskoci cakanje
+const text = f => fs.readFileSync(path.join(here, 'tests', f), 'utf8')
+const marked = (f, mark) => text(f).split('\n', 5).some(l => l.startsWith('//') && l.includes(mark))
+const inRealTime = f => realTime || marked(f, '@real-time')
+// "@split": scenariji so neodvisni, vsak dobi svoj proces in svoj HOME. Ime mora biti v enojnih narekovajih; ce katero ni,
+// tece datoteka v enem kosu (da scenarij ne izpade)
+function parts(f) {
+  const whole = [{ f, i: 0, only: scenarioFilter ? filter : '' }]
+  if (scenarioFilter || !marked(f, '@split')) return whole
+  const names = [...text(f).matchAll(/\bscenario\('([^'\\]+)'/g)].map(m => m[1])
+  if (names.length !== [...text(f).matchAll(/\bscenario\(/g)].length) return whole
+  return names.map((n, i) => ({ f, i, only: `^${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$` }))
+}
+const bySize = [...selected].sort((a, b) => size(b) - size(a))
+// V pravem casu test samo spi in ne rabi procesorja: tece zraven drugih. --jobs 1 in --real-time: vse po vrsti skozi eno vrsto
+const aside = jobs > 1 && !realTime ? bySize.filter(inRealTime).flatMap(parts) : []
+const queue = bySize.filter(f => !aside.some(p => p.f === f)).flatMap(parts)
+async function runFile({ f, i, only }) {
+  const name = f.replace(/\.ts$/, '') + (i ? `-${i}` : ''), out = path.join(tmp, name + '.cjs'), home = path.join(tmp, 'home-' + name)
   fs.mkdirSync(home, { recursive: true })
   await esbuild.build({
     entryPoints: [path.join(here, 'tests', f)], bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'error',
@@ -72,9 +91,9 @@ async function runFile(f) {
     logOverride: { 'require-resolve-not-external': 'silent' },
   })
   const tf = Date.now()
-  const child = spawn(process.execPath, [out], {
+  const child = spawn(process.execPath, [...(inRealTime(f) ? [] : ['-r', path.join(here, 'skip-clock.cjs')]), out], {
     cwd: here, stdio: ['ignore', 'pipe', verbose ? 'inherit' : 'pipe'],
-    env: { ...process.env, HOME: home, TEST_HOME: home, TEST_FILTER: scenarioFilter ? filter : '', NODE_PATH: path.join(repo, 'node_modules') },
+    env: { ...process.env, HOME: home, TEST_HOME: home, TEST_FILTER: only, NODE_PATH: path.join(repo, 'node_modules') },
   })
   let buf = '', done = false, stderr = ''
   child.stderr?.on('data', d => { stderr += d; if (stderr.length > 20000) stderr = stderr.slice(-20000) })
@@ -91,9 +110,9 @@ async function runFile(f) {
   clearTimeout(killer)
   if (buf) line(buf)
   if (!done) { crashed++; console.log(`CRASH ${f}: proces je koncal brez zakljucka (koda ${code})${stderr ? '\n' + stderr.split('\n').slice(-8).join('\n') : ''}`) }
-  if (verbose) console.log(`   (${f}: ${((Date.now() - tf) / 1000).toFixed(0)} s)`)
+  if (verbose) console.log(`   (${name}: ${((Date.now() - tf) / 1000).toFixed(0)} s)`)
 }
-await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => { while (queue.length) await runFile(queue.shift()) }))
+await Promise.all([...aside.map(runFile), ...Array.from({ length: Math.min(jobs, queue.length) }, async () => { while (queue.length) await runFile(queue.shift()) })])
 if (!keep) fs.rmSync(tmp, { recursive: true, force: true })
 const s = ((Date.now() - t0) / 1000).toFixed(0)
 console.log(`\n${total - fails} PASS, ${fails} FAIL${crashed ? `, ${crashed} CRASH` : ''} of ${total} scenarios, ${s} s`)

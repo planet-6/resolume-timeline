@@ -148,8 +148,10 @@ async function start(opts = {}) {
   loadDeck(loaded)
 
   // ── WS: zakasnitev obdelave sporocil med nalaganjem ──
-  let wsHold = 0; const queue = []
-  const qTimer = setInterval(() => { while (queue.length && Date.now() >= wsHold) queue.shift()() }, 1); qTimer.unref()
+  // (casovnik samo, kadar kaj caka: stalen na 1 ms bi drzal skip-clock.cjs na korakih po 1 ms)
+  let wsHold = 0, qTimer = null; const queue = []
+  const drain = () => { qTimer = null; while (queue.length && Date.now() >= wsHold) queue.shift()(); if (queue.length) later() }
+  const later = () => { qTimer ??= setTimeout(drain, Math.max(1, wsHold - Date.now())); qTimer.unref() }
   const big = () => { const m = JSON.stringify({ pad: 'x'.repeat(30000) }); for (const ws of subs.keys()) ws.send(m) }
 
   const pendingOsc = []    // OSC connect po slotu, poslan med nalaganjem decka: Arena ga drzi in sprozi reza NOVEGA decka, ko je ta nalozen
@@ -255,6 +257,7 @@ async function start(opts = {}) {
         if (x.action === 'unsubscribe') subs.get(ws)?.delete(id)
         if (x.action === 'set') write(id, x.value, 'ws')
       })
+      later()
     })
   }
   const openUdp = () => new Promise(ok => {
