@@ -12,12 +12,14 @@ const PREFS = path.join(os.homedir(), 'Documents', 'Resolume Arena', 'Preference
 const DEFAULT_DIR = path.join(os.homedir(), 'Documents', 'Resolume Arena', 'Recorded')
 const START_TIMEOUT_MS = 1500
 const WATCH_MS = 500
+const STOP_AGAIN_MS = 300
 // Toliko časa po začetku brez ene same zapisane slike: Arena najbrž čaka na naslednji clip. Piše v
 // blokih po 256 KB, prvi pri povsem črni sliki 512x768 pride po 1,4 s
 const NO_FRAMES_MS = 5000
 const HEADER_BYTES = 64   // prazna datoteka (ftyp + glava mdat) ima 36 B
 
-export interface RecordStart { ok: boolean; latencyMs: number; file: string | null; dir: string }
+/** cancelled: med čakanjem na datoteko je prišel Stop (ali nov začetek); posnetka ni */
+export interface RecordStart { ok: boolean; latencyMs: number; file: string | null; dir: string; cancelled?: boolean }
 
 /** Kaj Arena med posnetkom naredi sama (njena plošča Recording ima svoje trajanje in začetek):
  *  ended = posnetek je zaključila pred našim Stop; waiting = datoteka je, slik še ni (Arm: Next Clip);
@@ -54,6 +56,7 @@ export class ArenaRecorder {
   private recording = false
   private watchTimer: NodeJS.Timeout | null = null
   private file: string | null = null
+  private cancelStart: (() => void) | null = null   // začetek, ki še čaka na datoteko
   private take = 0          // posnetek, ki mu preverjanje pripada: pozen odgovor starega ne velja
   constructor(private osc: OscClient, private onWatch: (w: RecordWatch) => void = () => {}) {}
 
@@ -64,18 +67,21 @@ export class ArenaRecorder {
     const dir = recordingsDir()
     const t0 = Date.now()
     this.unwatch()
+    this.cancelStart?.()
     const take = ++this.take
     return new Promise(resolve => {
       let watcher: fs.FSWatcher | null = null
       let done = false
-      const finish = (ok: boolean, file: string | null) => {
+      const finish = (ok: boolean, file: string | null, cancelled = false) => {
         if (done) return
         done = true
+        this.cancelStart = null
         clearTimeout(timer)
         watcher?.close()
         if (ok && file && this.recording && take === this.take) this.watch(file, t0, take)
-        resolve({ ok, latencyMs: Date.now() - t0, file, dir })
+        resolve({ ok, latencyMs: Date.now() - t0, file, dir, ...(cancelled ? { cancelled } : {}) })
       }
+      this.cancelStart = () => finish(false, null, true)
       const before = new Set(safeList(dir))
       try {
         watcher = fs.watch(dir, (_ev, f) => {
@@ -97,6 +103,12 @@ export class ArenaRecorder {
     console.info('[recorder] stop', this.recording ? '' : '(was not marked recording)')
     this.recording = false
     this.osc.send('/composition/recorder/record', 0)
+    // Stop, preden je Arena sploh začela (~40 ms): če je prvi ukaz spregledala, ga dobi še enkrat
+    if (this.cancelStart) {
+      this.cancelStart()
+      const take = this.take
+      setTimeout(() => { if (take === this.take && !this.recording) this.osc.send('/composition/recorder/record', 0) }, STOP_AGAIN_MS)
+    }
     // Arena datoteko brez slik ob koncu izbriše: posnetka ni, čeprav je bilo videti, da snema
     const file = this.file, take = this.take
     this.unwatch()

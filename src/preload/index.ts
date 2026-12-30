@@ -18,7 +18,7 @@ const api = {
   __remote: false,
   clientId,
   play: () => ipcRenderer.invoke('engine:play', clientId),
-  recordStart: (): Promise<{ ok: boolean; latencyMs: number; file: string | null; dir: string }> => ipcRenderer.invoke('record:start'),
+  recordStart: (): Promise<{ ok: boolean; latencyMs: number; file: string | null; dir: string; cancelled?: boolean }> => ipcRenderer.invoke('record:start'),
   recordStop: () => ipcRenderer.invoke('record:stop'),
   arenaRecPublish: (state: unknown) => ipcRenderer.invoke('record:publish', state),
   // Arena je posnetek zaključila sama, čaka na clip ali ga ni shranila (main/recorder.ts)
@@ -53,7 +53,7 @@ const api = {
   selectShow: (show: Show, entryId?: string): Promise<null> => ipcRenderer.invoke('show:select', show, undefined, entryId),
   // Engine je z LTC z vhoda kartice sam izbral timeline (Follow TC) ali začel REC ARENA (F5c)
   onLtcFollow: on<{ id: string }>('ltc:follow'),
-  onLtcRec: on<{ phase: 'starting' | 'started'; ok?: boolean; file?: string | null; dir?: string }>('ltc:rec'),
+  onLtcRec: on<{ phase: 'starting' | 'cancelled' | 'started'; ok?: boolean; file?: string | null; dir?: string; cancelled?: boolean }>('ltc:rec'),
   getCurrentShow: (): Promise<Show | null> => ipcRenderer.invoke('show:getCurrent'),
   sessionGet: (): Promise<any> => ipcRenderer.invoke('session:get'),
   sessionSet: (data: unknown, baseRev: number | null): Promise<{ ok: boolean; rev: number; data?: any }> =>

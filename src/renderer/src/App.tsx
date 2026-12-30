@@ -1665,7 +1665,14 @@ export default function App() {
       // REC ARENA: ukaz tik pred začetnim TC (Arena potrebuje ~40 ms)
       if (d.recInMs !== null) {
         setArenaRec({ state: 'starting' })
-        setTimeout(() => { beginArenaRecordingRef.current() }, d.recInMs)
+        const id = activeIdRef.current
+        clearTimeout(recStartTimerRef.current)
+        recStartTimerRef.current = setTimeout(() => {
+          if (arenaRecRef.current.state !== 'starting') return   // preklicano (Stop, REC ARENA)
+          // UNLINK ali drug timeline v tej sekundi: snemanje ne velja zanj
+          if (id !== activeIdRef.current || engineRef.current.detached) { setArenaRec({ state: 'idle' }); return }
+          void beginArenaRecordingRef.current()
+        }, d.recInMs)
       }
       if (d.follow) selectEntryRef.current(d.follow)
       if (d.frame !== null) api.sendLtcFrame(d.frame)
@@ -1853,10 +1860,12 @@ export default function App() {
     setArenaRecState(arenaRecRef.current)
   }, [])
   const recSeenPlayingRef = useRef(false)
+  const recStartTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)   // LTC v oknu: ukaz tik pred začetnim TC
   const beginArenaRecordingRef = useRef<() => Promise<boolean>>(async () => false)
 
   // Izid ukaza za snemanje (iz okna ali iz enginea, ki ga z LTC z vhoda kartice pošlje sam)
-  const arenaRecStarted = useCallback((r: { ok?: boolean; file?: string | null; dir?: string } | null): boolean => {
+  const arenaRecStarted = useCallback((r: { ok?: boolean; file?: string | null; dir?: string; cancelled?: boolean } | null): boolean => {
+    if (r?.cancelled) return false   // Stop med začenjanjem: stanje je že postavil, kdor je preklical
     if (!r?.ok) {
       // No file within 1.5 s: don't run a take that may not be recording (or is misaligned)
       api.recordStop()
@@ -1874,7 +1883,7 @@ export default function App() {
 
   beginArenaRecordingRef.current = beginArenaRecording
   // REC ARENA na timelineu z LTC z vhoda kartice: ukaz pošlje engine ob pravem času, okno vodi stanje
-  useEffect(() => REMOTE ? undefined : api.onLtcRec?.((m: { phase: string; ok?: boolean; file?: string | null; dir?: string }) => {
+  useEffect(() => REMOTE ? undefined : api.onLtcRec?.((m: { phase: string; ok?: boolean; file?: string | null; dir?: string; cancelled?: boolean }) => {
     if (m.phase === 'starting') { setArenaRec({ state: 'starting', error: null }); recSeenPlayingRef.current = false }
     else if (m.phase === 'cancelled') { if (arenaRecRef.current.state === 'starting') setArenaRec({ state: 'idle' }) }   // brez recordStop: snemanje se ni začelo
     else if (arenaRecRef.current.state === 'starting') arenaRecStarted(m)
@@ -1901,6 +1910,7 @@ export default function App() {
 
   const stopArenaRecording = useCallback(() => {
     if (arenaRecRef.current.state === 'idle') return
+    clearTimeout(recStartTimerRef.current)
     api.recordStop()
     setArenaRec({ state: 'idle', armed: false })
   }, [setArenaRec])
@@ -1940,8 +1950,10 @@ export default function App() {
   }, [setArenaRec])
 
   const handleStop = useCallback(() => {
+    // Stop, medtem ko Arena snemanje šele začenja: velja tudi zanj, sicer bi se timeline takoj zatem pognal
+    if (!REMOTE && arenaRecRef.current.state === 'starting') stopArenaRecording()
     api.stop(); autoScrollRef.current = true; audioEngineRef.current.stop()
-  }, [])
+  }, [stopArenaRecording])
   const stopNowRef = useRef(handleStop)   // a stop already confirmed (the mini window's second tap)
   stopNowRef.current = handleStop
 

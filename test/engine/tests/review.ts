@@ -1,5 +1,5 @@
 // Napake, ki jih je 27. 12. 2026 nasel pregled kode: manjkajoc clip ne sme zadrzati drugih cuejev, zastoj Arene ne sme
-// clipa zagnati znova, UNLINK in menjava pesmi prekliceta connect, ki se caka (oboje ima tudi nasprotni preskus), roka na skakajoci stezi je MANUAL.
+// clipa zagnati znova, UNLINK in menjava pesmi prekliceta connect, ki se caka, roka na skakajoci stezi je MANUAL.
 import * as mock from '../mock-arena.cjs'
 import { sleep, scenario, finish, until } from '../lib'
 import { openWindow } from '../window'

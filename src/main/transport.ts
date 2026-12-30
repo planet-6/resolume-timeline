@@ -33,7 +33,7 @@ export class Transport {
   locate(frame: number) {
     if (!Number.isFinite(frame)) return
     this.frame = Math.max(0, Math.min(frame, 1e8))   // 1e8 frames = 46 days at 25 fps
-    if (this.playing) this.play(frame)
+    if (this.playing) this.play(this.frame)
   }
 
   // Called by LTC decoder every incoming frame. `at` = kdaj je bila sličica zajeta (performance.now()

@@ -44,6 +44,12 @@ async function main() {
   await scenario('rec-watch/nov posnetek takoj za starim: stari ne javi nicesar', async () => {
     await take(f => fs.unlinkSync(f)); await sleep(300); rec.stop(); await take(end); frames(file, 256); await sleep(2200); rec.stop(); await sleep(1800); return is([])
   })
+  await scenario('rec-watch/Stop, preden Arena ustvari datoteko: zacetek je preklican, Arena dobi Stop dvakrat', async () => {
+    const sent: number[] = [], late = new ArenaRecorder({ send: (_a: string, v: number) => { sent.push(v) } } as any, w => got.push(w)); got.length = 0
+    const p = late.start(); await sleep(20); late.stop(); const t0 = Date.now(), r = await p, ms = Date.now() - t0
+    fs.writeFileSync(path.join(DIR, 'pozna.mov'), HEAD); await sleep(700); late.dispose()
+    return { ok: !r.ok && r.cancelled === true && ms < 200 && sent.join() === '1,0,0' && !got.length, detail: `${JSON.stringify(r)}, ukazi ${sent}` }
+  })
   await scenario('rec-watch/okvarjena ali prazna datoteka ni zakljucena', async () => {
     const f = path.join(DIR, 'x.mov'), out: boolean[] = []
     for (const b of [Buffer.alloc(0), Buffer.from('abc'), Buffer.alloc(40), HEAD, Buffer.concat([atom('ftyp', 20, 12), atom('mdat', 4_000_000)])]) { fs.writeFileSync(f, b); out.push(await movFinished(f)) }
