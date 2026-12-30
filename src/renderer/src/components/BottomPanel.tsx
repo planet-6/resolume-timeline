@@ -549,9 +549,10 @@ function ValueField({ p, val, color, readOnly, onCommit }: { p: ParamInfo; val: 
   const commit = () => {
     if (cancelRef.current) { cancelRef.current = false; setText(null); return }
     if (text == null) return
-    const n = Number((text.replace(',', '.').match(/[-\u2212]?\d+(\.\d+)?|[-\u2212]?\.\d+/)?.[0] ?? '').replace('\u2212', '-'))
+    const num = text.replace(',', '.').match(/[-\u2212]?\d+(\.\d+)?|[-\u2212]?\.\d+/)?.[0]
     setText(null)
-    if (!Number.isFinite(n) || text.trim() === '') return
+    if (!num) return   // ni število: vrednost ostane (prej je šla v Areno 0)
+    const n = Number(num.replace('\u2212', '-'))
     const real = Math.max(p.min ?? 0, Math.min(p.max ?? 1, n / m))
     if (real !== val) onCommit(real)
   }

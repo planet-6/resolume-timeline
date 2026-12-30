@@ -1085,7 +1085,7 @@ export function LaneHeaders({
             <input type="number" min={0} max={10} step={0.05} defaultValue={trPop.value}
               onKeyDown={e => {
                 e.stopPropagation()
-                if (e.key === 'Enter') { const v = Number((e.target as HTMLInputElement).value); if (Number.isFinite(v)) setTransition(trPop.paramId, v) }
+                if (e.key === 'Enter') { const v = e.currentTarget.valueAsNumber; if (Number.isFinite(v)) setTransition(trPop.paramId, v) }
               }} />
             <span>s</span>
           </label>
