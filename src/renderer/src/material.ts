@@ -861,7 +861,7 @@ export function pruneAddedKeys(after: Track[], fps: number): Track[] {
 // ── Values between lane kinds ─────────────────────────────────────────────────
 
 /** A keyframe as copied: offset from the copy's first key, value 0..1, curve, choice option. */
-export interface KeyframePasteItem { offsetFrames: number; value: number; ease: string; option?: string; bend?: number }
+export interface KeyframePasteItem { offsetFrames: number; value: number; ease: string; option?: string; bend?: number; seg?: Keyframe['seg'] }
 
 /** Normalized value of a choice / boolean lane snapped to a step. */
 export function snapValue(kind: LaneKind, v: number, nOpts: number): number {
@@ -882,7 +882,7 @@ export function convertItems(items: KeyframePasteItem[], from: LaneKind, to: Lan
     const option = to === 'choice' ? (from === 'choice' && i.option && opts.includes(i.option) ? i.option : optionAt(value, opts)) : undefined
     return {
       offsetFrames: i.offsetFrames, value, ease: to === 'range' ? i.ease : 'hold',
-      ...(to === 'range' && i.bend ? { bend: i.bend } : {}), ...(option !== undefined ? { option } : {}),
+      ...(to === 'range' && i.bend ? { bend: i.bend } : {}), ...(from === 'range' && to === 'range' && i.seg ? { seg: i.seg } : {}), ...(option !== undefined ? { option } : {}),
     }
   })
 }

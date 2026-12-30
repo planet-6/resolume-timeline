@@ -11,7 +11,7 @@ import { TransportBar } from './components/TransportBar'
 import { shortDuration } from './components/CardRow'
 import { LaneHeaders } from './components/LaneHeaders'
 import { TimelineCanvas } from './components/TimelineCanvas'
-import { convertItems, crossfadeFade, deleteCues, extractCues, pasteMaterial, pruneAddedKeys, putKeys, cueLaneKeys, insertCues, resizeCue } from './material'
+import { convertItems, crossfadeFade, deleteCues, extractCues, pasteMaterial, pruneAddedKeys, putKeys, cueLaneKeys, insertCues, resizeCue, type KeyframePasteItem } from './material'
 import { mergeClipLanes, followsClips, followsCue, clipRelinks, relinkClipLanes } from '../../shared/clipLanes'
 import { OverviewBar } from './components/OverviewBar'
 import { BottomPanel } from './components/BottomPanel'
@@ -3114,7 +3114,9 @@ export default function App() {
   // ── One lane copied whole (lane header right-click › Copy lane) ──
   // Pasted onto a layer / group: the same parameter there, at the same times. Onto a clip: the
   // same parameter following that clip, from its start. Onto another lane: its curve.
-  const laneClipboardRef = useRef<{ lane: AutomationSubTrack; keys: CueKey[]; start: number | null } | null>(null)
+  // cueKeys: samo točke pod clipom, po katerem je steza merjena (od njegovega začetka). Steza je
+  // skupna vsem kosom (F3a): cela bi na drugem clipu povozila točke njegovih sosedov
+  const laneClipboardRef = useRef<{ lane: AutomationSubTrack; keys: CueKey[]; cueKeys: CueKey[] | null } | null>(null)
   const [laneClipboard, setLaneClipboard] = useState<string | null>(null)
 
   const handleCopyLane = useCallback((trackIdx: number, autoIdx: number) => {
@@ -3133,7 +3135,8 @@ export default function App() {
       lane,
       keys: lane.keyframes.map(k => ({ frame: smpteToFrames(k.time, fr), value: k.value, ease: k.ease, ...(k.option !== undefined ? { option: k.option } : {}),
         ...(k.bend ? { bend: k.bend } : {}), ...(k.seg ? { seg: k.seg } : {}) })),
-      start: cue ? smpteToFrames(cue.time, fr) : null,
+      cueKeys: cue ? cueLaneKeys(t!, cue, fr).filter(x => x.lane.id === lane.id).flatMap(x => x.keys)
+        .map(({ f, kf }) => ({ ...kf, frame: f - smpteToFrames(cue.time, fr) })) : null,
     }
     setLaneClipboard(lane.ref?.label ?? lane.name)
   }, [])
@@ -3187,8 +3190,9 @@ export default function App() {
     const fields: Partial<AutomationSubTrack> = info
       ? laneFieldsFor(info, index, cue?.clipIndex)
       : { ref: target, target: oscAddress(target, index, cue?.clipIndex) }
-    const shift = cue ? smpteToFrames(cue.time, fr) - (cb.start ?? Math.min(...cb.keys.map(k => k.frame))) : 0
-    const keys = cb.keys.map(k => ({ ...k, frame: k.frame + shift })).filter(k => k.frame >= 0)
+    const src = cue ? cb.cueKeys ?? cb.keys : cb.keys
+    const shift = cue ? smpteToFrames(cue.time, fr) - (cb.cueKeys ? 0 : Math.min(...cb.keys.map(k => k.frame))) : 0
+    const keys = src.map(k => ({ ...k, frame: k.frame + shift })).filter(k => k.frame >= 0)
     const frames = keys.map(k => k.frame)
     const ranges: [number, number][] = frames.length ? [[frames.reduce((a, b) => Math.min(a, b)), frames.reduce((a, b) => Math.max(a, b))]] : []
     const fresh = (): AutomationSubTrack => {
@@ -3214,7 +3218,7 @@ export default function App() {
         // Točke zunaj razpona ostanejo, prilepljene pridejo v razpon. Brez ključa po času: par
         // (dve točki na isti sličici = skok) v kopirani stezi mora ostati par
         const kept = base.keyframes.filter(k => !inRange(smpteToFrames(k.time, fr)))
-        const pasted: Keyframe[] = keys.map(k => ({ time: framesToSmpte(k.frame, fr), value: k.value, ease: k.ease, ...(k.option !== undefined ? { option: k.option } : {}) }))
+        const pasted: Keyframe[] = keys.map(k => ({ ...cueKeyframe(k), time: framesToSmpte(k.frame, fr) }))
         const lane = { ...base, keyframes: [...kept, ...pasted].sort((a, b) => smpteToFrames(a.time, fr) - smpteToFrames(b.time, fr)), ...(base.visible === false ? { visible: true } : {}) }
         tracks[trackIdx] = { ...cur, expanded: true, automations: idx >= 0 ? cur.automations.map((a, i) => (i === idx ? lane : a)) : [...cur.automations, lane] }
       }
@@ -3231,7 +3235,7 @@ export default function App() {
     if (!lane || !cb.keys.length) return
     const at = Math.min(...cb.keys.map(k => k.frame))
     const opts = laneStatus[lane.id]?.info?.options ?? lane.options ?? []
-    const items = convertItems(cb.keys.map(k => ({ offsetFrames: k.frame - at, value: k.value, ease: k.ease, ...(k.option !== undefined ? { option: k.option } : {}) })),
+    const items = convertItems(cb.keys.map(({ frame, ...k }) => ({ ...k, offsetFrames: frame - at })),
       cb.lane.kind ?? 'range', lane.kind ?? 'range', opts)
     handlePasteKeyframes(trackIdx, autoIdx, at, items)
   }, [laneStatus])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -3600,12 +3604,10 @@ export default function App() {
 
   // Paste keeps relative timing from the playhead; pasted keyframes replace ones at the same time
   const handlePasteKeyframes = useCallback((trackIdx: number, autoIdx: number, atFrame: number,
-    items: { offsetFrames: number; value: number; ease: string; option?: string }[]) => {
+    items: KeyframePasteItem[]) => {
     editLanes((lane, _ti, _ai, fr) => {
-      const pasted: Keyframe[] = items.map(i => ({
-        time: framesToSmpte(Math.max(0, atFrame + i.offsetFrames), fr), value: i.value, ease: i.ease,
-        ...(i.option !== undefined ? { option: i.option } : {}),
-      }))
+      const pasted: Keyframe[] = items.map(({ offsetFrames, ...k }) =>
+        ({ ...cueKeyframe({ ...k, frame: 0 }), time: framesToSmpte(Math.max(0, atFrame + offsetFrames), fr) }))
       const times = new Set(pasted.map(k => k.time))
       return { ...lane, keyframes: [...lane.keyframes.filter(k => !times.has(k.time)), ...pasted] }
     }, [{ trackIdx, autoIdx }])
