@@ -157,7 +157,7 @@ export function normalizeTempoMap(points: TempoPoint[], toFrames: (smpte: string
 
 /** Spremembe tempa v izbiri [a, b): tempo na začetku (df 0) in točke znotraj. null = v izbiri ni
  *  nobene spremembe (konstanten tempo se ne kopira, prilepljen bi samo dodal točke). */
-export interface TempoClip { len: number; pts: { df: number; bpm: number; ramp?: true }[] }
+export interface TempoClip { len: number; pts: { df: number; bpm: number; ramp?: true }[]; endBpm?: number }   // endBpm: izbira se konča s prehodom: njegov tempo na zadnji sličici
 
 export function copyTempo(m: TempoMap, a: number, b: number): TempoClip | null {
   if (!(b > a)) return null
@@ -167,6 +167,7 @@ export function copyTempo(m: TempoMap, a: number, b: number): TempoClip | null {
   const round = (v: number) => Math.round(v * 100) / 100
   return {
     len: b - a,
+    ...(inside[inside.length - 1].k !== 0 ? { endBpm: round(tempoAt(m, b - 1)) } : {}),
     pts: [{ df: 0, bpm: round(tempoAt(m, a)), ...(s0.k !== 0 ? { ramp: true as const } : {}) },
       ...inside.map(s => ({ df: s.f0 - a, bpm: round(s.bpm0), ...(s.k !== 0 ? { ramp: true as const } : {}) }))],
   }
@@ -178,11 +179,22 @@ export function copyTempo(m: TempoMap, a: number, b: number): TempoClip | null {
 export function pasteTempo(points: { frame: number; bpm: number; ramp?: boolean }[], m: TempoMap, clip: TempoClip, at: number):
   { frame: number; bpm: number; ramp?: true }[] {
   const end = at + clip.len
+  const round = (v: number) => Math.round(v * 100) / 100
   const sEnd = m.segs[segAtFrame(m, end)]
-  const endPt = { frame: end, bpm: Math.round(tempoAt(m, end) * 100) / 100, ...(sEnd.k !== 0 ? { ramp: true as const } : {}) }
+  const endPt = { frame: end, bpm: round(tempoAt(m, end)), ...(sEnd.k !== 0 ? { ramp: true as const } : {}) }
   const keep = points.filter(p => p.frame < at || p.frame > end)
     .map(p => ({ frame: p.frame, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) }))
-  const pasted = clip.pts.map(p => ({ frame: at + p.df, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) }))
+  const pasted: { frame: number; bpm: number; ramp?: true }[] = clip.pts.map(p => ({ frame: at + p.df, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) }))
+  // Prehod, ki teče čez mesto lepljenja, se konča tik pred njim s svojim tempom: sicer bi cel odsek
+  // pred lepljenjem dobil drug naklon (in taktnice pred njim drugo mesto)
+  const before = keep.filter(p => p.frame < at).sort((x, y) => x.frame - y.frame).pop()
+  if (before?.ramp) {
+    if (before.frame === at - 1) delete before.ramp
+    else keep.push({ frame: at - 1, bpm: round(tempoAt(m, at - 1)) })
+  }
+  // Enako na koncu: kopiran prehod, ki ga je konec izbire prerezal, doseže tempo, ki ga je imel tam
+  const lastPt = pasted[pasted.length - 1]
+  if (clip.endBpm !== undefined && lastPt.ramp && end - 1 > lastPt.frame) pasted.push({ frame: end - 1, bpm: clip.endBpm })
   const hasEnd = points.some(p => p.frame === end) ? [points.find(p => p.frame === end)!] : []
   return [...keep, ...pasted, ...(hasEnd.length ? hasEnd.map(p => ({ frame: p.frame, bpm: p.bpm, ...(p.ramp ? { ramp: true as const } : {}) })) : [endPt])]
     .sort((x, y) => x.frame - y.frame)
