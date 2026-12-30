@@ -4,6 +4,7 @@ import * as mock from '../mock-arena.cjs'
 import { sleep, scenario, finish } from '../lib'
 import { openWindow } from '../window'
 import { makeShow } from '../fixtures'
+import { withFrameRate } from '@tree/shared/frameRate'
 
 async function main() {
   const arena = await mock.start({})
@@ -22,11 +23,20 @@ async function main() {
   })
   await run('brez preklica snemanje stece', null, { starts: 1, phases: 'starting,started' })
   await run('REC ARENA ali Stop', () => api.recordStop(), { starts: 0, phases: 'starting,cancelled' })
+  await scenario('rec-cancel/po preklicu naslednja slicica LTC snemanja ne sprozi znova', async () => {
+    api.arenaRecPublish({ armed: true, state: 'idle', file: null, error: null }); eng.startRecOnLtc(800); await sleep(100); api.recordStop()
+    return { ok: eng.arenaRec.armed === false && eng.arenaRec.state === 'idle', detail: JSON.stringify(eng.arenaRec) }
+  })
   await run('UNLINK', () => { api.setDetached(true); eng.scheduler.attach() }, { starts: 0, phases: 'starting,cancelled' })
   await run('drug timeline', () => w.go(1), { starts: 0, phases: 'starting,cancelled' })
   await scenario('rec-cancel/skok pred zacetek med predvajanjem ostane na 0', async () => {
     api.selectShow(shows[0], '0'); eng.transport.play(100); api.locate(-500); const at = eng.transport.now(); api.stop()
     return { ok: at >= 0 && at < 5, detail: `${at}` }
+  })
+  await scenario('rec-cancel/fps ustavljenega timelinea: okno izve za novo slicico', async () => {
+    api.locate(250); await sleep(200); let seen = -1; const off = eng.addSink((ch: string, p: any) => { if (ch === 'engine:tick') seen = p.frame })
+    api.loadShowDirect(withFrameRate(shows[0], 50)); await sleep(200); const at = eng.transport.now(); off(); api.loadShowDirect(shows[0])
+    return { ok: at === 500 && seen === 500, detail: `engine ${at}, okno ${seen}` }
   })
   w.dispose(); await arena.stop(); finish()
 }

@@ -426,7 +426,12 @@ export class EngineHost {
       return null
     },
     recordStart: () => this.recorder.start(),
-    recordStop: () => { this.cancelPendingRec(); this.recorder.stop(); return null },
+    recordStop: () => {
+      // Preklican začetek ni več oborožen: naslednja sličica LTC bi ga sicer sprožila znova, preden okno objavi svoje stanje
+      if (this.cancelPendingRec()) this.arenaRec = { ...(this.arenaRec as object), armed: false }
+      this.recorder.stop()
+      return null
+    },
     arenaRecPublish: (state: unknown) => { this.arenaRec = state; this.emit('arena:rec', state); return null },
     arenaRecGet: () => this.arenaRec,
     clockPublish: (status: unknown) => { this.clockStatus = status; this.emit('clock:status', status); return null },
@@ -689,11 +694,12 @@ export class EngineHost {
 
   /** Začetek snemanja, ki še čaka na začetni TC, je preklican (Stop, UNLINK, drug timeline, vhod ugasnjen):
    *  brez tega je Arena snemala, aplikacija pa kazala, da ne. Okno ne sme ostati v "starting". */
-  private cancelPendingRec() {
-    if (!this.recTimer) return
+  private cancelPendingRec(): boolean {
+    if (!this.recTimer) return false
     clearTimeout(this.recTimer); this.recTimer = null
     this.arenaRec = { ...(this.arenaRec as object), state: 'idle' }
     this.emit('ltc:rec', { phase: 'cancelled' })
+    return true
   }
 
   /** Before quitting: clips the engine paused play on again (at most `ms` waiting for Resolume). */

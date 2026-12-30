@@ -432,6 +432,7 @@ export class Scheduler {
     if (show.frameRate !== this.transport.fps) {
       if (this.lastFrame >= 0) this.lastFrame = Math.round(this.lastFrame * show.frameRate / this.transport.fps)
       this.transport.setFps(show.frameRate)
+      if (!first) this.notify()   // ustavljen playhead je na drugi sličici: tick tega ne javi (za engine je mesto isto)
     }
     this.transport.freewheelFrames = show.clock.freewheelFrames ?? 5
     // Edits arrive many times while playing; resetting lastFrame here would skip the
