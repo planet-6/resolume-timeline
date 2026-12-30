@@ -40,8 +40,6 @@ export class OscClient {
     }
   }
 
-  get isConnected() { return this.client !== null }
-
   // key: po čem si layer zapomnimo (privzeto njegovo mesto). Scheduler da id layerja: layer, ki se
   // v Areni premakne med connectom in clearom, je še vedno isti layer
   connectClip(layer: number, clip: number, releaseMs = 40, key = layer) {

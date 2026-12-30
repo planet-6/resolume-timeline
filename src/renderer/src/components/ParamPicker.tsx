@@ -164,7 +164,7 @@ export function ParamPicker({ anchor, layerJson, clips, automated, mode, title, 
       onDoubleClick={e => e.stopPropagation()} onKeyDown={onKey}
     >
       <div className="pp-head">
-        <span className="pp-title">{title ?? (mode === 'add' ? 'Add automation' : 'Retarget lane')}</span>
+        <span className="pp-title">{title ?? 'Add automation'}</span>
         <button className="pp-close" title="Close (Esc)" aria-label="Close" onMouseDown={e => e.preventDefault()} onClick={onClose}>✕</button>
       </div>
       <div className="pp-searchrow">

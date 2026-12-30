@@ -22,7 +22,6 @@ export interface TempoMap {
   segs: TempoSeg[]   // urejeni po f0, segs[0].f0 = 0
   fps: number
   maxBpm: number     // najhitrejši tempo kjerkoli (najgostejše črte mreže)
-  minBpm: number
 }
 
 const clampBpm = (b: number) => Math.min(TEMPO_BPM_MAX, Math.max(TEMPO_BPM_MIN, b))
@@ -48,17 +47,17 @@ export function compileTempoMap(points: { frame: number; bpm: number; ramp?: boo
   if (!pts.length) pts.push({ frame: 0, bpm: clampBpm(fallbackBpm), ramp: false })
   pts[0] = { ...pts[0], frame: 0 }
   const segs: TempoSeg[] = []
-  let beats = 0, maxBpm = 0, minBpm = Infinity
+  let beats = 0, maxBpm = 0
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i], next = pts[i + 1]
     if (next && next.frame <= p.frame) continue   // dve na isti sličici: velja kasnejša
     const k = p.ramp && next ? (next.bpm - p.bpm) / (next.frame - p.frame) : 0
     const seg = { f0: p.frame, bpm0: p.bpm, k, beats0: beats }
     segs.push(seg)
-    maxBpm = Math.max(maxBpm, p.bpm); minBpm = Math.min(minBpm, p.bpm)
+    maxBpm = Math.max(maxBpm, p.bpm)
     if (next) beats += segBeats(seg, next.frame - p.frame, fps)
   }
-  return { segs, fps, maxBpm, minBpm }
+  return { segs, fps, maxBpm }
 }
 
 /** Indeks odseka s sličico f (binarno iskanje; sličice pred 0 dobijo prvega). */

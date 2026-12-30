@@ -292,7 +292,7 @@ function Controls(p: BandProps & { prev: RundownEntry | null; next: RundownEntry
 // ── Vrstica zdravja (28 px, fiksna) ─────────────────────────────────────────
 
 // detail: druga vrstica v oknu opomb; hint: surovo besedilo (napaka), samo v namigu
-export interface HealthNotice { key: string; text: string; detail?: string; hint?: string; level: 'warn' | 'note'; action?: { label: string; run: () => void }; onDismiss: () => void }
+export interface HealthNotice { key: string; text: string; detail?: string; hint?: string; level: 'warn' | 'note'; onDismiss: () => void }
 
 interface HealthProps {
   alarms: Alarm[]
@@ -301,12 +301,10 @@ interface HealthProps {
   show: Show
   nextShow: Show | null      // med odmorom: kaj začne GO (BPM "at GO", LTC čaka na njegov začetek)
   isBreak: boolean
-  playing: boolean
   detached: boolean
   ltcActive: boolean
   ltcOffset?: string
   ltcOutside: boolean
-  resolumeConnected: boolean
   followTc: boolean
   anyLtcTimeline: boolean
   onToggleFollowTc: () => void
@@ -433,7 +431,6 @@ function NotesChip({ notices }: { notices: HealthNotice[] }) {
           {notices.map(x => (
             <div key={x.key} className={`sd-h-note ${x.level}`} title={x.hint}>
               <div className="sd-h-note-text"><b>{x.text}</b>{x.detail && <span>{x.detail}</span>}</div>
-              {x.action && <button {...keep} className="sd-h-act" onClick={() => { x.action!.run(); setOpen(false) }}>{x.action.label}</button>}
               <button {...keep} className="sd-h-act" onClick={x.onDismiss}>Dismiss</button>
             </div>
           ))}

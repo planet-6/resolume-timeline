@@ -54,7 +54,7 @@ const AUTOMATABLE = new Set(['ParamRange', 'ParamChoice', 'ParamState', 'ParamBo
 const SKIP_KEYS = new Set([
   'id', 'name', 'display_name', 'selected', 'colorid', 'thumbnail', 'clips', 'connected', 'target',
   'triggerstyle', 'beatsnap', 'transporttype', 'ignorecolumntrigger', 'faderstart', 'maskmode',
-  'is_user_removable', 'active_clip', 'autopilot', 'faderstart', 'columns', 'decks', 'layers',
+  'is_user_removable', 'active_clip', 'autopilot', 'columns', 'decks', 'layers',
 ])
 
 const kindOf = (valuetype: string): LaneKind =>

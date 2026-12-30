@@ -438,7 +438,7 @@ interface RundownStep { rundown: RundownEntry[]; activeId: string; at: number; w
 
 /** Engine states that differ only in the frame (the frame store has that). */
 const sameEngineState = (a: EngineState, b: EngineState) =>
-  a.playing === b.playing && a.fps === b.fps && a.showName === b.showName && a.resolumeConnected === b.resolumeConnected
+  a.playing === b.playing && a.fps === b.fps && a.resolumeConnected === b.resolumeConnected
   && !!a.detached === !!b.detached
 
 export default function App() {
@@ -542,7 +542,7 @@ export default function App() {
   const snap = useMemo(() => snapOf(show), [show.snap, show.bpm, show.rulerMode])
 
   const [engineState, setEngineState] = useState<EngineState>({
-    frame: 0, playing: false, fps: 25, showName: '', resolumeConnected: false,
+    frame: 0, playing: false, fps: 25, resolumeConnected: false,
   })
   const engineRef = useRef(engineState)
   useEffect(() => { engineRef.current = engineState }, [engineState])
@@ -971,8 +971,6 @@ export default function App() {
   }, [resolumeUp])
   // Način A: v vrstici layerja je čez clipe narisana njegova krivulja (kot v Abletonu)
   const [automationMode, setAutomationMode] = useState(false)
-  const showBrowserRef = useRef(showBrowser)
-  showBrowserRef.current = showBrowser
   // Selection is stored by id: clips get re-sorted when moved and tracks can be
   // re-ordered by the Resolume sync, so stored indices would point at the wrong item.
   const [selection, setSelection] = useState<{ trackId: string | null; cueId: string | null }>(
@@ -1154,7 +1152,6 @@ export default function App() {
   const viewRowHeightsRef = useRef(viewRowHeights); viewRowHeightsRef.current = viewRowHeights
   const viewTracksRef = useRef(viewTracks); viewTracksRef.current = viewTracks
   const autoLaneHeightsRef = useRef(effAutoLaneHeights); autoLaneHeightsRef.current = effAutoLaneHeights
-  const effLayerRowHeightsRef = useRef(effLayerRowHeights); effLayerRowHeightsRef.current = effLayerRowHeights
   const automationModeRef = useRef(automationMode); automationModeRef.current = automationMode
   const aKeyRef = useRef<{ at: number; was: boolean } | null>(null)
   const setAllExpandedRef = useRef<(on: boolean) => void>(() => {})
@@ -2222,10 +2219,7 @@ export default function App() {
       const name = (e as CustomEvent<string>).detail
       if (name === 'zoom-fit') { zoomTo(null); return }
       if (name === 'zoom-back') { zoomKeysRef.current.zoomBack(); return }
-      if (name === 'density-normal') { rowKeysRef.current.setRowsAuto(false); return }
-      if (name === 'density-compact') { rowsAutoStore.set(false); rowKeysRef.current.setDensity('compact'); return }
       if (name === 'rows-auto' || name === 'rows-fixed') { rowsAutoStore.set(name === 'rows-auto'); return }
-      if (name === 'fit-heights') { rowKeysRef.current.setRowsAuto(true); return }
       if (name === 'edit') { setRightPanel('clips'); setAutomationMode(false) }
       else if (name === 'automation') { setRightPanel('automation'); setAutomationMode(true); handleShowAnimatedRef.current() }
       else if (name === 'preshow') { setRightPanel(null); setAutomationMode(false); handleSetAllExpandedRef.current(false); zoomTo(null) }
@@ -3996,8 +3990,8 @@ export default function App() {
       {showMode && <PanelBoundary name="Health row" resetKey={activeId}>
       <ShowHealth alarms={alarms} manual={manualLanes} manualArmed={stopArmed === 'manual'} show={show}
         nextShow={(() => { const n = rundown[rundown.findIndex(e => e.id === activeId) + 1] ?? null; return n?.type === 'show' ? n.show : null })()}
-        isBreak={activeIsBreak} playing={engineState.playing} detached={detached}
-        ltcActive={ltcActive} ltcOutside={ltcOutside} ltcOffset={ltcOffset} resolumeConnected={engineState.resolumeConnected}
+        isBreak={activeIsBreak} detached={detached}
+        ltcActive={ltcActive} ltcOutside={ltcOutside} ltcOffset={ltcOffset}
         followTc={followTc} anyLtcTimeline={ltcShouldRun} onToggleFollowTc={() => updateSettings({ followTc: !followTc })}
         arenaRec={arenaRec} stopArmed={stopArmed === 'stop'} fps={fps} notices={showNotices}
         onToggleArenaRec={toggleArenaRecGuarded} onReenable={reenableGuarded} onReconnect={handleReconnect}
@@ -4045,10 +4039,9 @@ export default function App() {
           {/* Pregled (24 px) je vedno viden (22. 12.: skrivanje pri celi pesmi je motilo) */}
           <OverviewBar
             tracks={show.tracks} markers={show.markers} fps={fps} decks={decks}
-            endFrame={endFrame} playing={engineState.playing}
-            readOnly={showMode} scrollFrame={scrollFrame} pxPerFrame={pxPerFrame}
+            endFrame={endFrame} scrollFrame={scrollFrame} pxPerFrame={pxPerFrame}
             onScrollFrame={f => { autoScrollRef.current = false; setScrollFrame(f) }}
-              onPxPerFrame={setPxPerFrame} onFit={() => zoomTo(null)} onSeek={handleSeek}
+            onPxPerFrame={setPxPerFrame} onFit={() => zoomTo(null)}
           />
           <div className="timeline-section">
             <LaneHeaders
@@ -4151,7 +4144,6 @@ export default function App() {
               <ClipBrowser
                 tracks={show.tracks}
                 liveComposition={composition}
-                onClose={() => setRightPanel(null)}
                 onDragStart={setDraggingClip}
                 onDragEnd={() => setDraggingClip(null)}
                 onPlace={setPlacing}
@@ -4168,7 +4160,7 @@ export default function App() {
                 group={selectedTrackRaw?.type === 'group' ? selectedTrackRaw as GroupTrack : null}
                 decks={decks} missingCues={missing.cues} tcOffset={offsetFrames}
                 onToggleKey={handleToggleKey} onParamEdit={handleParamEdit}
-                cueIdx={selectedCueIdx} trackIdx={selectedTrackIdx} fps={fps}
+                trackIdx={selectedTrackIdx} fps={fps}
                 selectedLaneId={selectedLaneId} overrides={overrides} transitionSecs={transitionSecs}
                 onOpenLane={handleOpenParamLane}
                 onReenable={ids => { if (!needsConfirm('manual')) handleReenable(ids) }}

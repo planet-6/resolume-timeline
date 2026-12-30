@@ -49,7 +49,6 @@ export class LTCDecoder {
   // Bumped by every start()/stop(); an in-flight start() that sees it change abandons its own resources
   private _gen = 0
 
-  get isRunning() { return this.ctx !== null || this.nativeRunning }
   /** Vhod kartice: transport, Follow TC, izgubo in REC ARENA vodi engine; okno samo prikazuje. */
   get engineApplies() { return this.nativeRunning }
 
@@ -175,7 +174,7 @@ export class LTCDecoder {
 
   private async _teardown(): Promise<void> {
     if (this.nativeRunning) { this.nativeRunning = false; this.nativeOff?.(); this.nativeOff = null; this.api?.ltcNativeStop?.() }
-    // Detach synchronously so isRunning is false immediately and a later start() can't be clobbered
+    // Detach synchronously so ctx is null immediately and a later start() can't be clobbered
     const { ctx, source, splitter, merger, stream, worklet } = this
     this.ctx = null; this.source = null; this.splitter = null; this.merger = null
     this.stream = null; this.worklet = null
@@ -202,13 +201,6 @@ export class LTCDecoder {
     if (!(ms > 0) || ms === this._lostMs) return
     this._lostMs = ms
     this.worklet?.port.postMessage({ lostMs: ms })
-    if (this.nativeRunning) this.api?.ltcNativeSet?.({ lostMs: ms })
   }
 
-  static async getAudioInputs(): Promise<MediaDeviceInfo[]> {
-    // Request access first so labels are populated
-    try { await navigator.mediaDevices.getUserMedia({ audio: true }).then(s => s.getTracks().forEach(t => t.stop())) } catch {}
-    const devices = await navigator.mediaDevices.enumerateDevices()
-    return devices.filter(d => d.kind === 'audioinput')
-  }
 }

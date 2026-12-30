@@ -158,13 +158,13 @@ function SnapGroup({ snap, autoText, grids, hasTempo, onSetSnap }: {
   const gridTitle = `Snap grid size${snap.grid === 'auto' ? `: Auto follows the zoom (now ${autoText})` : ''}${musical ? '' : hasTempo ? '. BARS ruler for bar and beat grids' : '. Set a BPM for bar and beat grids'}`
   return (
     <span ref={rootRef} className={`tt-seg tt-snap${snap.on ? '' : ' off'}`}>
-      <button className={`tt-btn tt-capbtn tt-snapbtn${snap.on ? ' on' : ''}`} tabIndex={-1} onMouseDown={noFocus}
+      <button className={`tt-btn tt-capbtn${snap.on ? ' on' : ''}`} tabIndex={-1} onMouseDown={noFocus}
         aria-pressed={snap.on} onClick={() => onSetSnap({ on: !snap.on })}
         title={`Snap to grid (N): hold ⌘ to place freely, Option to copy. ${snap.on ? 'On' : 'Off'}`}>SNAP</button>
       <button className={`tt-btn tt-grid${open ? ' open' : ''}`} tabIndex={-1} onMouseDown={noFocus}
         aria-haspopup="menu" aria-expanded={!!open} title={gridTitle}
         onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setOpen(o => o ? null : { x: r.left, y: r.bottom + 4 }) }}>
-        <span className="tt-grid-label">{snap.grid === 'auto'
+        <span>{snap.grid === 'auto'
           ? <>Auto<span className="tt-griddetail tt-dim"> · {autoReadable}</span></>
           : SNAP_GRID_LABEL[snap.grid]}</span>
         <span className="tt-caret" aria-hidden="true">▾</span>

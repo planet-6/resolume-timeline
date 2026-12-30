@@ -21,7 +21,6 @@ export interface ResolumeClip {
   id: number
   name: ResolumeParam<string> | string
   connected: ResolumeParam<boolean | number> | boolean
-  thumbnail?: string
   // clips can have many more fields; we only care about these
   [key: string]: unknown
 }
@@ -62,7 +61,6 @@ export interface ResolumeComposition {
   layers: ResolumeLayer[]
   decks?: ResolumeDeck[]
   layergroups?: ResolumeLayerGroup[]
-  columns: ({ id: number; name: ResolumeParam<string> | string } | null)[]
   [key: string]: unknown
 }
 

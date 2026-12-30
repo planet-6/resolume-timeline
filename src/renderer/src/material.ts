@@ -16,7 +16,7 @@
 // Prepis (kot DaVinci Resolve): clip, ki pristane na drugem clipu istega layerja (premik,
 // lepljenje, ⌘D, spust iz brskalnika, vlečenje roba), ga tam odreže, razdeli ali odstrani
 // (overwriteSpan); pod njim nič ne ostane skrito. Stari prekriti clipi ostanejo, dokler jih
-// urejanje ne zadene; material vzame, kar clip kaže (hiddenCues jih našteje).
+// urejanje ne zadene; material vzame, kar clip kaže.
 import type { Track, LayerTrack, GroupTrack, ClipCue, AutomationSubTrack, Keyframe, LaneKind } from '../../shared/show'
 import { curveOf, frameKeyframes, sampleLane, cutSegmentAt, joinedSeg, type FKey } from '../../shared/automation'
 import { followsClips, followsCue } from '../../shared/clipLanes'
@@ -295,20 +295,6 @@ function overwriteSpan(t: LayerTrack, lo: number, hi: number, ctx: EditCtx, keep
     return lane
   }) : t.automations
   return { ...t, clips, automations }
-}
-
-/** Cuei layerja, ki kažejo manj, kot je njihova shranjena dolžina, ker se poznejši clip začne,
- *  preden se končajo (shown = vidna dolžina v sličicah; 0 = skrit v celoti, tudi natančen
- *  dvojnik na isti sličici). Nastali so, preden je urejanje prepisovalo; engine jih igra samo do
- *  reza. Za ukaz "Remove hidden clips": shown > 0 skrajšaj na shown, shown == 0 odstrani. */
-export function hiddenCues(t: LayerTrack, fps: number): { cue: ClipCue; shown: number }[] {
-  const spans = cueSpans(t, fps)
-  return t.clips.flatMap((cue, i) => {
-    const { sf, dur, shown } = spans.get(cue.id)!
-    // Clip brez dolžine je skrit, ko se na isti sličici začne še en clip za njim v seznamu
-    const hid = dur > 0 ? shown < dur : t.clips.some((c, j) => j > i && spans.get(c.id)!.sf === sf)
-    return hid ? [{ cue, shown }] : []
-  })
 }
 
 // ── Time selection ────────────────────────────────────────────────────────────
@@ -902,7 +888,7 @@ function convertKeys(keys: FKey[], from: LaneKind, to: LaneKind, opts: string[])
 
 // ── Breakpoint drags ──────────────────────────────────────────────────────────
 
-export interface KeyMove { trackId: string; laneId: string; kfIdx: number; f: number; value?: number; option?: string }
+export interface KeyMove { laneId: string; kfIdx: number; f: number; value?: number; option?: string }
 
 /** Breakpoints moved (time and / or value). As in Live, a breakpoint dragged over a neighbour
  *  removes it: keys between a moved key's old and new time on its lane are dropped.

@@ -20,7 +20,7 @@ import { cachedStringify } from '../shared/cachedJson'
 import { NativeLtc, listInputs, type NativeLtcMsg } from './ltc-native'
 import { LtcFollower, decodedLtcInput, isLtcSource, LTC_LOST_FALLBACK_MS } from '../shared/ltcFollow'
 import { SHOWFILE_EXT, SHOWFILE_FORMAT, isShowfile, showfileData, showfileFileName, completeSettings, withProject, type ShowfileMeta, type ProjectSettings } from '../shared/showfile'
-import type { Show, CueEvent, ClipCue, ParamRef } from '../shared/show'
+import type { Show, ClipCue, ParamRef } from '../shared/show'
 
 /** Per-user data folder, the same for the packaged app and the dev bridge. */
 export function appDataDir(): string {
@@ -187,7 +187,7 @@ export class EngineHost {
   state() {
     return {
       frame: this.transport.now(), playing: this.transport.playing, fps: this.transport.fps,
-      showName: this.currentShow?.name ?? '', resolumeConnected: this.resolumeConnected,
+      resolumeConnected: this.resolumeConnected,
       detached: this.scheduler.isDetached,
     }
   }
@@ -401,7 +401,6 @@ export class EngineHost {
         this.transport.stop()
         console.warn(`[engine] timeline detached${from ? ` by ${from}` : ''}`)
       } else { this.scheduler.attach(); this.scheduler.retakeTempo() }
-      this.emit('engine:detached', { detached: this.scheduler.isDetached, from: from ?? null })
       return this.transportCmd('stop', from)
     },
     getState: () => this.state(),
@@ -419,8 +418,8 @@ export class EngineHost {
       this.nativeLtc.start(uid, channel, Number(fps) || 25, this.nativeLostMs)
       return null
     },
-    // lostMs določa engine sam (freewheel izbranega timelinea); okno ga ne more prepisati
-    ltcNativeSet: (opts: { fps?: number; lostMs?: number }) => { if (opts?.fps) this.nativeLtc.set({ fps: opts.fps }); return null },
+    // Samo fps: čas izgube določa engine sam (freewheel izbranega timelinea)
+    ltcNativeSet: (opts: { fps?: number }) => { if (opts?.fps) this.nativeLtc.set({ fps: opts.fps }); return null },
     ltcNativeStop: () => {
       this.nativeLtc.stop()
       this.cancelPendingRec()
@@ -472,7 +471,6 @@ export class EngineHost {
       this.scheduler.recallNow()
       return this.transportCmd('locate', from)
     },
-    getCurrentShow: () => this.currentShow,
     sessionGet: () => this.session && { ...this.session, rev: this.rev },
 
     // Showfile on disk (only .rtshow files; not reachable from the tablet server)
@@ -508,7 +506,6 @@ export class EngineHost {
       p.finally(() => { if (this.showfileQueue.get(file) === p) this.showfileQueue.delete(file) })
       return p
     },
-    showfileRead: (file: string) => readShowfile(file),
     sessionSet: (data: Session, from?: string, baseRev?: number) => this.setSession(data, from, baseRev),
 
     // Kompozicija, ki jo okno prebere samo (zagon, timeline pride v ospredje), je lahko novejša od
@@ -540,10 +537,6 @@ export class EngineHost {
     getClipRaw: (layerIndex: number, clipIndex: number) =>
       this.rest.readForWindow(`/composition/layers/${layerIndex}/clips/${clipIndex}`),
 
-    triggerClip: (layer: number, clip: number) => { this.osc.connectClip(layer, clip, 40); return null },
-    triggerColumn: (column: number) => { this.osc.connectColumn(column); return null },
-    clearLayer: (layer: number) => { this.osc.clearLayer(layer); return null },
-    sendOsc: (address: string, value: number) => { this.osc.send(address, value); return null },
     selectDeck: async (index: number) => {
       const ok = await this.rest.selectDeck(index)
       if (ok) this.scheduler.noteDeckSelected(index)
@@ -555,7 +548,6 @@ export class EngineHost {
       return this.rest.setParamById(id, value)
     },
     getParamById: (id: number) => this.rest.readForWindow(`/parameter/by-id/${id}`),
-    resetParam: (id: number) => { this.scheduler.forgetParam(id); return this.rest.resetParam(id) },
     // Several at once (a timeline switch): all requests in flight together. refs: which clip parameter
     // each id was. Clip skritega decka ima lahko mrtev id (404) ali vrednost ob ugasnitvi izgubi: engine
     // si vrnitev zapomni in jo naredi, ko je njegov deck naložen (id 0 = parameter, ki ga okno ne vidi)
@@ -591,7 +583,6 @@ export class EngineHost {
       if (this.resolumeConnected) await this.checkResolume()
       return this.resolumeConnected
     },
-    fireCue: (cue: CueEvent, layer: number) => { this.scheduler.manualTriggerCue(cue, layer); return null },
     fireClip: (cue: ClipCue, layer: number) => { this.scheduler.fireClip(cue, layer); return null },
 
     // LTC timecode from the window's audio decoder (vhod okna). Med LTC z vhoda kartice teče samo ta:

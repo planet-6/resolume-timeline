@@ -26,7 +26,6 @@ async function main() {
         const on = await until(() => arena.isPlaying(id), 4000, 1300)           // clip je >1 s v eteru
         if (on < 0) return { ok: false, detail: 'clip ni prisel v etar (pred operaterjevim posegom)' }
         if (await until(() => arena.loaded === arenaDeck && arena.selected === arenaDeck, 3000, 0) < 0) return { ok: false, detail: 'engine ni vrnil decka operaterja' }
-        const before = arena.connects(id).length, shownLayer = arena.playingOn(LAYER)
         act(); const t0 = Date.now()
         await sleep(3500)                                                       // operater je zadnji: nic ne sme biti sprozeno nazaj
         const again = arena.connects(id).filter(e => e.t > t0).length, now = arena.playingOn(LAYER)

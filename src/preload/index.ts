@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { Show, CueEvent, ClipCue, EngineState } from '../shared/show'
+import type { Show, ClipCue, EngineState } from '../shared/show'
 import type { ResolumeComposition } from '../shared/resolume'
 import type { RecordWatch } from '../main/recorder'
 
@@ -18,7 +18,7 @@ const api = {
   __remote: false,
   clientId,
   play: () => ipcRenderer.invoke('engine:play', clientId),
-  recordStart: (): Promise<{ ok: boolean; latencyMs: number; file: string | null; dir: string; cancelled?: boolean }> => ipcRenderer.invoke('record:start'),
+  recordStart: (): Promise<{ ok: boolean; file: string | null; dir: string; cancelled?: boolean }> => ipcRenderer.invoke('record:start'),
   recordStop: () => ipcRenderer.invoke('record:stop'),
   arenaRecPublish: (state: unknown) => ipcRenderer.invoke('record:publish', state),
   // Arena je posnetek zaključila sama, čaka na clip ali ga ni shranila (main/recorder.ts)
@@ -38,7 +38,6 @@ const api = {
   locate: (frame: number) => ipcRenderer.invoke('engine:locate', frame, clientId),
   getState: (): Promise<EngineState> => ipcRenderer.invoke('engine:getState'),
 
-  loadShow: (): Promise<Show | null> => ipcRenderer.invoke('show:load'),
   saveShow: (show: Show): Promise<string | { error: string } | null> => ipcRenderer.invoke('show:save', show),
   openShowFile: (): Promise<{ show: Show; filePath: string } | { error: string } | null> => ipcRenderer.invoke('show:open'),
   loadShowDirect: (show: Show, seq?: number): Promise<{ ok: boolean }> => ipcRenderer.invoke('show:loadDirect', show, seq),
@@ -46,7 +45,7 @@ const api = {
   // LTC z vhoda kartice prek CoreAudio pomočnika (vsak kanal)
   ltcNativeInputs: (): Promise<{ uid: string; name: string; channels: number }[]> => ipcRenderer.invoke('ltc:nativeInputs'),
   ltcNativeStart: (uid: string, channel: number, fps: number, lostMs: number) => ipcRenderer.invoke('ltc:nativeStart', uid, channel, fps, lostMs),
-  ltcNativeSet: (opts: { fps?: number; lostMs?: number }) => ipcRenderer.invoke('ltc:nativeSet', opts),
+  ltcNativeSet: (opts: { fps?: number }) => ipcRenderer.invoke('ltc:nativeSet', opts),
   ltcNativeStop: () => ipcRenderer.invoke('ltc:nativeStop'),
   onLtcNative: on<Record<string, unknown>>('ltc:native'),
   // entryId: vnos rundowna (engine po njem ve, kateremu timelineu pripada LTC z vhoda kartice)
@@ -54,7 +53,6 @@ const api = {
   // Engine je z LTC z vhoda kartice sam izbral timeline (Follow TC) ali začel REC ARENA (F5c)
   onLtcFollow: on<{ id: string }>('ltc:follow'),
   onLtcRec: on<{ phase: 'starting' | 'cancelled' | 'started'; ok?: boolean; file?: string | null; dir?: string; cancelled?: boolean }>('ltc:rec'),
-  getCurrentShow: (): Promise<Show | null> => ipcRenderer.invoke('show:getCurrent'),
   sessionGet: (): Promise<any> => ipcRenderer.invoke('session:get'),
   sessionSet: (data: unknown, baseRev: number | null): Promise<{ ok: boolean; rev: number; data?: any }> =>
     ipcRenderer.invoke('session:set', data, clientId, baseRev),
@@ -95,14 +93,9 @@ const api = {
   getClipRaw: (layerIndex: number, clipIndex: number): Promise<any> =>
     ipcRenderer.invoke('resolume:getClipRaw', layerIndex, clipIndex),
 
-  triggerClip: (layer: number, clip: number) => ipcRenderer.invoke('resolume:triggerClip', layer, clip),
-  triggerColumn: (column: number) => ipcRenderer.invoke('resolume:triggerColumn', column),
-  clearLayer: (layer: number) => ipcRenderer.invoke('resolume:clearLayer', layer),
-  sendOsc: (address: string, value: number) => ipcRenderer.invoke('resolume:sendOsc', address, value),
   selectDeck: (index: number): Promise<boolean> => ipcRenderer.invoke('resolume:selectDeck', index),
   setParamById: (id: number, value: number | string | boolean): Promise<boolean> =>
     ipcRenderer.invoke('resolume:setParamById', id, value),
-  resetParam: (id: number): Promise<boolean> => ipcRenderer.invoke('resolume:resetParam', id),
   resetParams: (ids: number[], refs?: unknown[]): Promise<boolean> => ipcRenderer.invoke('resolume:resetParams', ids, refs),
   // VIEW › Scale in the app window: the page zoom (pointer coordinates stay consistent)
   setUiZoom: (factor: number) => webFrame.setZoomFactor(factor),
@@ -130,7 +123,6 @@ const api = {
   connectResolume: (host: string, oscPort: number, restPort: number): Promise<boolean> =>
     ipcRenderer.invoke('resolume:connect', host, oscPort, restPort),
 
-  fireCue: (cue: CueEvent, layer: number) => ipcRenderer.invoke('cue:manualFire', cue, layer),
   fireClip: (cue: ClipCue, layer: number) => ipcRenderer.invoke('clip:fire', cue, layer),
   // The app menu's File / Edit commands, and a text field's own undo / redo
   onMenuCmd: (cb: (cmd: string) => void) => {
@@ -165,4 +157,3 @@ const api = {
 }
 
 contextBridge.exposeInMainWorld('timeline', api)
-export type TimelineAPI = typeof api

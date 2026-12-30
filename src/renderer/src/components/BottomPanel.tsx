@@ -44,7 +44,7 @@ interface Props {
   decks: DeckInfo[]
   missingCues: ReadonlySet<string>   // kosi, katerih mesto je v Areni prazno (missing.ts)
   tcOffset: number              // sličice: začetni TC timelinea (časi kažejo tudi TC ure)
-  cueIdx: number | null; trackIdx: number | null; fps: number
+  trackIdx: number | null; fps: number
   readOnly: boolean
   selectedLaneId: string | null
   overrides: Record<string, number>          // steze, ki jih je operater prevzel v Areni (MANUAL)
@@ -129,7 +129,7 @@ function usePlayheadCueId(clips: ClipCue[] | undefined, fps: number): string | n
 }
 
 function ParamPanel({
-  show, track, cue, group, decks, missingCues, tcOffset, cueIdx, trackIdx, fps, readOnly, selectedLaneId,
+  show, track, cue, group, decks, missingCues, tcOffset, trackIdx, fps, readOnly, selectedLaneId,
   overrides, transitionSecs, onUpdateCue, onDeleteCue, onToggleKey, onParamEdit, onOpenLane, onReenable, onClose,
 }: Props) {
   // Skupina: izbrana vrstica skupine ali skupina, v kateri je izbrani layer
@@ -434,7 +434,7 @@ function ParamList({ scope, params, note, live, lanes, clips, fps, readOnly, loc
     )
   })
   return (
-    <div className="ip-list">
+    <div>
       {note && <div className="ip-note">{note}</div>}
       {body}
       {shown === 0 && <div className="ip-empty">{animOnly && !q ? 'Nothing animated here yet: ◇ on a parameter starts its lane.' : 'No parameter matches the filter.'}</div>}

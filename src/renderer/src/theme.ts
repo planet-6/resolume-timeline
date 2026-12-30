@@ -11,7 +11,6 @@ export const T = {
   header: '#2c2c2c',
   splitter: '#343434',
   control: '#3a3a39',
-  hover: '#494949',
   field: '#525252',
 
   textHi: '#ffffff',
@@ -24,7 +23,6 @@ export const T = {
   liveFill: '#5c8a76',
   liveDeep: '#345145',
   select: '#ffd34d',
-  selectDim: '#9c8130',
   next: '#7fb8ff',
   loop: '#f2a33a',
   danger: '#ff5c5c',

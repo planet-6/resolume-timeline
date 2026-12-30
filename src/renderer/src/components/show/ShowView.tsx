@@ -644,20 +644,15 @@ export function SectionStrip({ fps, endFrame, model, tempo, locked, disabled, de
 }
 
 // During a break the strip carries its notes (what to do before the next song)
-export function BreakStrip({ entry, nextName }: { entry: RundownEntry | undefined; nextName?: string }) {
+export function BreakStrip({ entry, nextName }: { entry: RundownEntry | undefined; nextName: string }) {
   // One line in the strip: the note's lines with a dot between them
   const notes = entry?.type === 'break' ? entry.notes.trim().split(/\s*\n+\s*/).join(' · ') : ''
   // Desk (F4a): oznaka BREAK NOTES in ime naslednje pesmi
-  if (nextName !== undefined) return (
+  return (
     <section className="sv-strip break desk">
       <span className="sv-break-tag">BREAK NOTES</span>
       <div className={`sv-break-note${notes ? '' : ' none'}`} title={notes || undefined}>
         {notes || <>No notes for this break · GO starts <b>{nextName}</b> from its beginning</>}</div>
-    </section>
-  )
-  return (
-    <section className="sv-strip break">
-      <div className={`sv-break-note${notes ? '' : ' none'}`}>{notes || 'No notes for this break · GO starts the next song from its beginning'}</div>
     </section>
   )
 }

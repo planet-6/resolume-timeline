@@ -1,5 +1,5 @@
 // AudioEngine — plays back a single audio track in sync with the timeline transport.
-// Uses Web Audio API. The transport sync is driven externally (App calls play/stop/seek).
+// Uses Web Audio API. The transport sync is driven externally (App calls play/stop).
 
 export interface WaveformInfo {
   data: Float32Array
@@ -91,10 +91,6 @@ export function parseWav(ab: ArrayBuffer): WavChannels | null {
   return out
 }
 
-/** Dekodiran WAV kot AudioBuffer (na glavni niti). */
-export function decodeWav(ab: ArrayBuffer, ctx: Pick<BaseAudioContext, 'createBuffer'>): AudioBuffer | null {
-  return toAudioBuffer(parseWav(ab), ctx)
-}
 
 function toAudioBuffer(w: WavChannels | null, ctx: Pick<BaseAudioContext, 'createBuffer'>): AudioBuffer | null {
   if (!w || !w.channels.length) return null
@@ -163,7 +159,6 @@ export class AudioEngine {
   private _outputChannelR = 1
   private _splitter: ChannelSplitterNode | null = null
   private _routingMerger: ChannelMergerNode | null = null
-  private _waveformData: Float32Array | null = null
   private readonly _samplesPerPeak = 256
   private _waveformGen = 0
 
@@ -262,8 +257,6 @@ export class AudioEngine {
   }
 
   hasCached(key: string) { return this.cache.has(key) }
-  /** Datoteka na tej poti je nova (zamenjana): stara dekodirana ne velja. */
-  forget(key: string) { this.cache.delete(key) }
 
   /** Dekodira zvok vnaprej (NEXT timeline), ne da bi zamenjal trenutnega. */
   async prefetch(key: string, read: () => Promise<ArrayBuffer | null>) {
@@ -283,12 +276,10 @@ export class AudioEngine {
     const gen = ++this._waveformGen
     const known = key ? this.cache.get(key)?.waveform : null
     if (known) {
-      this._waveformData = known
       // Kot ob izračunu: App posluša onWaveformReady (po koncu tega klica)
       queueMicrotask(() => { if (gen === this._waveformGen) this.onWaveformReady?.({ data: known, samplesPerPeak: this._samplesPerPeak, sampleRate: buf.sampleRate }) })
       return
     }
-    this._waveformData = null
     this._computeWaveformAsync(buf, key, gen).catch(e => console.error('[AudioEngine] waveform error:', e))
   }
 
@@ -332,15 +323,10 @@ export class AudioEngine {
     const c = key ? this.cache.get(key) : undefined
     if (c && c.buffer === buf) c.waveform = data
     if (gen !== -1 && gen === this._waveformGen) {
-      this._waveformData = data
       this.onWaveformReady?.({ data, samplesPerPeak: spp, sampleRate: buf.sampleRate })
     }
   }
 
-  get waveformInfo(): WaveformInfo | null {
-    if (!this._waveformData || !this.buffer) return null
-    return { data: this._waveformData, samplesPerPeak: this._samplesPerPeak, sampleRate: this.buffer.sampleRate }
-  }
 
   setOutputChannels(l: number, r: number) {
     this._outputChannelL = l
@@ -450,10 +436,6 @@ export class AudioEngine {
 
   get isPlaying() { return this.source !== null }
 
-  seek(_frame: number) {
-    // Only matters when playing; transport handles stop/play on seek
-    this.stop()
-  }
 
   setGain(v: number) {
     if (this.gainNode) this.gainNode.gain.value = Math.max(0, Math.min(2, v))
@@ -482,5 +464,4 @@ export class AudioEngine {
   }
 
   get duration() { return this.buffer?.duration ?? 0 }
-  get isLoaded() { return this.buffer !== null }
 }

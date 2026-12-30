@@ -101,8 +101,8 @@ export function TransportBar({
         <div className={`tr-tc mono ${playing ? 'running' : ''}`}>{tc}</div>
         <div className="tr-sub mono">
           <span className="tr-fps" title="Frame rate of this timeline">{fps} fps</span>
-          {barPos && <><span className="tr-dotsep tr-fps-sep"> · </span><span className={`tr-barpos ${playing ? 'running' : ''}`} title="Musical position at the playhead (bar.beat.sixteenth)">{barPos}</span></>}
-          {section && <><span className="tr-dotsep"> · </span><span className="tr-section" title="Song section at the playhead (from the markers)">
+          {barPos && <><span className="tr-fps-sep"> · </span><span className={`tr-barpos ${playing ? 'running' : ''}`} title="Musical position at the playhead (bar.beat.sixteenth)">{barPos}</span></>}
+          {section && <><span> · </span><span className="tr-section" title="Song section at the playhead (from the markers)">
             <span style={{ color: section.marker.color }}>◆</span> {section.marker.name || 'Marker'}</span></>}
         </div>
       </div>

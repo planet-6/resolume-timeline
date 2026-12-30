@@ -55,10 +55,9 @@ const plugin = {
 }
 
 const files = fs.readdirSync(path.join(here, 'tests')).filter(f => f.endsWith('.ts')).sort()
-const re = filter ? new RegExp(filter, 'i') : null
 const fileRe = filter ? new RegExp(filter.split('/')[0], 'i') : null    // 'skupina/del imena scenarija': datoteka je pred poševnico
 let selected = fileRe ? files.filter(f => fileRe.test(f)) : files
-const anyFile = re && !selected.length           // filter ne ustreza nobeni datoteki: velja za imena scenarijev v vseh
+const anyFile = filter && !selected.length           // filter ne ustreza nobeni datoteki: velja za imena scenarijev v vseh
 if (anyFile) selected = files
 const scenarioFilter = anyFile || filter.includes('/')
 

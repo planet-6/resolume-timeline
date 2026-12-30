@@ -289,7 +289,7 @@ unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME CSC_INSTALLER_LINK CSC_INSTALLER_KEY_PA
   APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER \
   APPLE_KEYCHAIN APPLE_KEYCHAIN_PROFILE 2>/dev/null || true
 # Stari izhod pospravimo, da starega appa ne bi imeli za novega (samo mape dist/mac*, ki jih dela electron-builder)
-for old in dist/mac dist/mac-arm64 dist/mac-universal; do
+for old in dist/mac dist/mac-arm64; do
   if [ -d "$old" ]; then rm -rf -- "$old"; fi
 done
 npx --no-install electron-builder --mac dir "--$ARCH" --publish never

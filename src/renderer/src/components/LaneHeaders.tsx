@@ -104,7 +104,6 @@ interface PickerState { ti: number; ai?: number; mode: 'add' | 'retarget'; ancho
 const LIVE_STRIP_MIN_H = 76   // stanje v živo (clip v Areni, B, S, V) samo na visoki vrstici
 const AUDIO_FILE_EXT = /\.(wav|mp3|ogg|flac|m4a|aac|aif|aiff|opus)$/i
 const ONE_LINE_H = 44          // nižja vrstica: samo ena vrstica (ime, ◆n)
-const MAX_CHIPS = 3
 const MISMATCH_GRACE_MS = 3000   // composition poll (2 s) + slack before a clip change counts as a mismatch
 const TRANSITION_PRESETS = [0, 0.25, 0.5, 1, 2, 4]
 
@@ -217,18 +216,6 @@ const EyeOff = () => (
     <path d="M2.5 13.5l11-11" />
   </svg>
 )
-
-function splitLabel(auto: AutomationSubTrack): { owner: string; param: string } {
-  const label = auto.ref?.label ?? auto.name
-  const at = label.indexOf(' › ')
-  const sub = at >= 0 ? label.slice(0, at) : ''
-  const param = at >= 0 ? label.slice(at + 3) : label
-  if (!auto.ref) return { owner: sub, param }
-  if (auto.ref.scope === 'clip') return { owner: sub ? `Clip · ${sub}` : 'Clip', param }
-  if (auto.ref.scope === 'group') return { owner: sub ? `Group · ${sub}` : 'Group', param }
-  // A layer's own parameter (Opacity, Master, Bypass) needs no owner: the lane is under its layer
-  return { owner: sub, param }
-}
 
 export function LaneHeaders({
   tracks, selectedIdx, selectedLaneId, onSelectLane, selectedCueId, layerRowHeights, autoLaneHeights, scrollY, audioTrack, readOnly, onViewportH,

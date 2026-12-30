@@ -249,7 +249,6 @@ export interface EngineState {
   frame: number
   playing: boolean
   fps: number
-  showName: string
   resolumeConnected: boolean
   detached?: boolean   // the emergency switch: the timeline let go of Arena (engine-host setDetached)
 }

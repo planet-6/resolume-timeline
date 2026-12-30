@@ -149,7 +149,7 @@ function compositionKey(c: unknown): string {
 }
 const HEARTBEAT_MS = 3000   // web-shim marks the link down after LINK_TIMEOUT_MS without one
 
-const LOCAL_ONLY = new Set(['ltcNativeInputs', 'ltcNativeStart', 'ltcNativeStop', 'ltcNativeSet', 'audioFileStat', 'showfileDefaultPath', 'showfileWrite', 'showfileWriteSession', 'showfileRename', 'showfileRead'])
+const LOCAL_ONLY = new Set(['ltcNativeInputs', 'ltcNativeStart', 'ltcNativeStop', 'ltcNativeSet', 'audioFileStat', 'showfileDefaultPath', 'showfileWrite', 'showfileWriteSession', 'showfileRename'])
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',

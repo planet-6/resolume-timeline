@@ -1630,7 +1630,7 @@ function TimelineCanvasImpl({
     tracks.forEach((track, trackIdx) => {
       if (track.type !== 'layer') return
       const lt = track as LayerTrack
-      const { y, totalH, autoLanes, hidden } = layout[trackIdx]
+      const { y, totalH, hidden } = layout[trackIdx]
       if (hidden || y > H || y + totalH < TRACKS_TOP) return
 
       // The clip playing on this layer: progress bar and live outline
@@ -2402,7 +2402,7 @@ function TimelineCanvasImpl({
         for (const i of kd.items) {
           const auto = autoAt(i.trackIdx, i.autoIdx)
           if (!auto?.keyframes[i.kfIdx]) continue
-          const m: KeyMove = { trackId: tracks[i.trackIdx].id, laneId: auto.id, kfIdx: i.kfIdx, f: i.f }
+          const m: KeyMove = { laneId: auto.id, kfIdx: i.kfIdx, f: i.f }
           if (i.valued && i.v !== i.v0) {
             m.value = parseFloat(i.v.toFixed(i.kind === 'range' ? 4 : 6))
             if (i.kind === 'choice' && i.opts.length) m.option = optionAt(i.v, i.opts)
@@ -2517,11 +2517,10 @@ function TimelineCanvasImpl({
     ghostDurRef.current = null
     if (rs && gd) {
       snapGuideRef.current = null
-      const trackId = tracks[rs.trackIdx]?.id
       const cueId = (tracks[rs.trackIdx] as LayerTrack | undefined)?.clips[rs.cueIdx]?.id
       if (rs.edge === 'right' && gd.durF !== rs.startDurF) {
         onUpdateCue(rs.trackIdx, rs.cueIdx, { duration: framesToSmpte(gd.durF, fps) })
-      } else if (rs.edge === 'left' && gd.sf != null && gd.sf !== rs.startF && trackId && cueId) {
+      } else if (rs.edge === 'left' && gd.sf != null && gd.sf !== rs.startF && cueId) {
         // Start trimmed: the clip and its lanes stay where they are on the timeline
         // Raztegnjen čez clip pred njim: ta odstopi prostor (prepis kot v DaVinci Resolve, resizeCue)
         const sf = gd.sf, dur = gd.durF
@@ -3113,7 +3112,7 @@ function TimelineCanvasImpl({
           for (const r of rows) {
             const at = findLane(tracks, r.laneId!)
             if (at) keysIn(at.auto, ts.a, ts.b, fps).forEach(kfIdx => moves.push({
-              trackId: r.trackId, laneId: r.laneId!, kfIdx, f: smpteToFrames(at.auto.keyframes[kfIdx].time, fps) + df,
+              laneId: r.laneId!, kfIdx, f: smpteToFrames(at.auto.keyframes[kfIdx].time, fps) + df,
             }))
           }
           if (moves.length) edit(t => moveKeys(t, moves, fps))

@@ -21,8 +21,8 @@ function laneCovers(a: any, T: number, fps: number): boolean {
 
 export interface Win {
   eng: any; api: any; shows: any[]; active: number; comp: any; over: Record<string, number>
-  manual: { at: number; id: string; tl: number }[]; relinks: number; relinkLog: string[]; status: any; targets: any
-  release: boolean; go(n: number): void; setShow(n: number, f: (s: any) => any): void
+  manual: { at: number; id: string; tl: number }[]; relinks: number; status: any
+  go(n: number): void; setShow(n: number, f: (s: any) => any): void
   ltcStart(frame: number): void; ltcStop(): void; dispose(): void
 }
 
@@ -35,12 +35,12 @@ export async function openWindow(shows: any[], settleMs = 1500): Promise<Win> {
   const eng: any = new EngineHost()
   if (eng.rest.port !== r.restPort) throw new Error('engine ne gleda lazne Arene')
   const api = eng.methods
-  const w: Win = { eng, api, shows, active: 0, comp: null, over: {}, manual: [], relinks: 0, relinkLog: [], status: {}, targets: {}, release: true, go, setShow, ltcStart, ltcStop, dispose }
+  const w: Win = { eng, api, shows, active: 0, comp: null, over: {}, manual: [], relinks: 0, status: {}, go, setShow, ltcStart, ltcStop, dispose }
   const T0 = Date.now()
   let sent = ''; const fetched = new Map<number, number>()
   const refs = (s: any) => JSON.stringify(s.tracks.map((t: any) => [(t.clips ?? []).map((c: any) => c.clipId), (t.automations ?? []).map((a: any) => a.ref?.clipId)]))
   const resolve = () => {
-    const r = resolveShow(w.shows[w.active], w.comp); w.status = r.status; w.targets = r.targets
+    const r = resolveShow(w.shows[w.active], w.comp); w.status = r.status
     // lane na clipu, ki je v drugem decku: okno prebere clip po id-ju (engine ga pozna, dokler igra)
     const elsewhere = new Set<number>()
     for (const t of w.shows[w.active].tracks) for (const a of t.automations ?? []) if ((r.status as any)[a.id]?.state === 'elsewhere' && a.ref?.clipId != null) elsewhere.add(a.ref.clipId)
@@ -49,7 +49,7 @@ export async function openWindow(shows: any[], settleMs = 1500): Promise<Win> {
   }
   const sync = () => {
     const p = w.shows[w.active], n = syncLayers(p, w.comp)
-    if (n !== p) { if (refs(p) !== refs(n)) { w.relinks++; w.relinkLog.push(`${Date.now() - T0}ms timeline ${w.active}`) } w.shows[w.active] = n; api.loadShowDirect(n) }
+    if (n !== p) { if (refs(p) !== refs(n)) w.relinks++; w.shows[w.active] = n; api.loadShowDirect(n) }
   }
   eng.addSink((ch: string, p: any) => {
     if (ch === 'resolume:compositionUpdate') { w.comp = JSON.parse(JSON.stringify(p)); sync(); resolve() }
@@ -73,7 +73,7 @@ export async function openWindow(shows: any[], settleMs = 1500): Promise<Win> {
   function go(n: number) {
     const was = w.active, prev = w.shows[was], status = w.status
     api.selectShow(w.shows[n], String(n)); w.active = n; if (w.comp) { sync(); resolve() }
-    if (was !== n && w.comp && w.release) releaseOnSwitch(prev, status, w.shows[n])
+    if (was !== n && w.comp) releaseOnSwitch(prev, status, w.shows[n])
   }
   function setShow(n: number, f: (s: any) => any) { w.shows[n] = f(w.shows[n]); if (n === w.active) api.loadShowDirect(w.shows[n]) }
   let ltc: any = null

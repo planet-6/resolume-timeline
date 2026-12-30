@@ -24,11 +24,9 @@ async function main() {
       const deadline = 800 + Math.max(0, loadMs - 200)
       await sleep(Math.max(0, tCue - Date.now()))
       const t = await until(() => arena.isPlaying(id), deadline + 1500, 0, 20)
-      const lateMs = t < 0 ? -1 : Date.now() - tCue - 0
       await sleep(600)
       const wrongConn = arena.log.filter(e => e.connect && e.t >= tSel && e.deck === OTHER).length
       const wrongWrites = arena.writes.slice(nWrites).filter(x => !x.dead && x.deck === OTHER).length
-      const ok = wrongConn === 0 && wrongWrites === 0 && t >= 0 && lateMs - 0 <= deadline + 600 && lateMs >= 0
       // cas do etra, merjen od cuea (poll 20 ms)
       return { ok: wrongConn === 0 && wrongWrites === 0 && t >= 0 && t <= deadline, detail: `clipov drugega decka povezanih ${wrongConn}, pisanj vanje ${wrongWrites}, pravi clip ${t < 0 ? 'NI v eteru' : `v eteru ${t} ms po cueju (rok ${deadline})`}` }
     })

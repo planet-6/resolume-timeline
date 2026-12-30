@@ -9,7 +9,6 @@ import { WebServer, lanAddresses } from './web-server'
 import { UsbTablets } from './usb-tablet'
 import { openMini, closeMini, setMiniLayout, miniState, onMiniChange, miniWindow, miniWasOpen, miniAppQuitting, type MiniOrientation, type MiniSize, type MiniEdge } from './mini-window'
 import type { Show } from '../shared/show'
-import { isValidShow } from '../shared/concert'
 import { guardNavigation } from './navigation-guard'
 
 // Nothing may stop the engine during a show: an error is logged, never a modal box (Electron's
@@ -46,18 +45,17 @@ const ENGINE_CHANNELS: Record<string, string> = {
   'engine:play': 'play', 'engine:stop': 'stop', 'engine:locate': 'locate', 'engine:getState': 'getState',
   'record:start': 'recordStart', 'record:stop': 'recordStop', 'record:publish': 'arenaRecPublish', 'clock:publish': 'clockPublish', 'clock:get': 'clockGet',
   'remote:command': 'remoteCommand',
-  'show:loadDirect': 'loadShowDirect', 'show:select': 'selectShow', 'show:getCurrent': 'getCurrentShow',
+  'show:loadDirect': 'loadShowDirect', 'show:select': 'selectShow',
   'session:get': 'sessionGet', 'session:set': 'sessionSet',
   'engine:loadShowDelta': 'loadShowDelta', 'ltc:nativeInputs': 'ltcNativeInputs', 'audio:stat': 'audioFileStat', 'ltc:nativeStart': 'ltcNativeStart', 'ltc:nativeSet': 'ltcNativeSet', 'ltc:nativeStop': 'ltcNativeStop', 'showfile:write': 'showfileWrite', 'showfile:writeSession': 'showfileWriteSession', 'showfile:defaultPath': 'showfileDefaultPath', 'showfile:rename': 'showfileRename',
   'resolume:getComposition': 'getComposition', 'resolume:getThumbnail': 'getThumbnail',
   'resolume:getLayerRaw': 'getLayerRaw', 'resolume:getGroupRaw': 'getGroupRaw',
   'resolume:getClipById': 'getClipById', 'resolume:getClipRaw': 'getClipRaw',
   'resolume:connect': 'connectResolume',
-  'resolume:triggerClip': 'triggerClip', 'resolume:triggerColumn': 'triggerColumn',
-  'resolume:clearLayer': 'clearLayer', 'resolume:sendOsc': 'sendOsc', 'resolume:selectDeck': 'selectDeck',
-  'resolume:setParamById': 'setParamById', 'resolume:getParamById': 'getParamById', 'resolume:resetParam': 'resetParam', 'resolume:resetParams': 'resetParams',
+  'resolume:selectDeck': 'selectDeck',
+  'resolume:setParamById': 'setParamById', 'resolume:getParamById': 'getParamById', 'resolume:resetParams': 'resetParams',
   'engine:reenable': 'reenableAutomation', 'engine:setDetached': 'setDetached', 'engine:setRecordArmed': 'setRecordArmed', 'engine:setRecordParams': 'setRecordParams',
-  'engine:setTargets': 'setTargets', 'cue:manualFire': 'fireCue', 'clip:fire': 'fireClip',
+  'engine:setTargets': 'setTargets', 'clip:fire': 'fireClip',
 }
 for (const [channel, method] of Object.entries(ENGINE_CHANNELS)) {
   ipcMain.handle(channel, (_e, ...args) => host.methods[method](...args))
@@ -71,15 +69,6 @@ ipcMain.on('ltc:tc', (_e, tc: string, input: string) => { host.methods.ltcTcPubl
 // ── IPC: files (native dialogs) ───────────────────────────────────────────────
 
 const SHOW_FILTER = [{ name: 'Show JSON', extensions: ['json'] }]
-
-ipcMain.handle('show:load', async () => {
-  const { filePaths } = await dialog.showOpenDialog({ title: 'Open timeline', filters: SHOW_FILTER, properties: ['openFile'] })
-  if (!filePaths[0]) return null
-  try {
-    const show = JSON.parse(readFileSync(filePaths[0], 'utf-8'))
-    return isValidShow(show) ? host.loadShow(show) : null
-  } catch (e) { console.error('show:load', e); return null }
-})
 
 ipcMain.handle('show:save', async (_e, show: Show) => {
   const { filePath } = await dialog.showSaveDialog({

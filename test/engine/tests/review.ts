@@ -69,8 +69,7 @@ async function main() {
     const bad: string[] = [], times: number[] = []
     for (const at of [-150, -60, -25, -10, 0, 10, 40, 80, 120, 160]) {
       arena.setLoad(250); await reset(n); if (n === 2) { arena.clear(2); await sleep(300) }
-      const start = n === 1 ? 3 : 0
-      if (n === 1) { api.locate(sec(start - 1)); api.play(); await sleep(1000 + at); arena.select(3) }
+      if (n === 1) { api.locate(sec(2)); api.play(); await sleep(1000 + at); arena.select(3) }
       else { setTimeout(() => arena.select(3), 160 + at); api.locate(sec(10)); api.play() }
       const tAt = await until(() => arena.isPlaying(id), 4000, 300); times.push(tAt);
       if (tAt < 0 || tAt > 2500) bad.push(`${at} ms (${tAt})`)

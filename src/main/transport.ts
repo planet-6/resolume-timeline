@@ -69,8 +69,6 @@ export class Transport {
     return v
   }
 
-  get isLtcActive() { return this.ltcFrame !== null }
-
   now(): number {
     if (this.ltcFrame !== null) {
       // Freewheel: bridge short dropouts, then hold until LTC returns or is cleared

@@ -13,7 +13,6 @@ export interface HealthNote {
   key: string                  // isti ključ = ista opomba (videno se pomni po ključu)
   title: string
   detail: string
-  action?: { label: string; run: () => void }
   onDismiss: () => void
 }
 
@@ -176,7 +175,6 @@ export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReen
     ...(recArmed ? [row('rec-armed', 'rec', '●', 'Arena recording armed', recArmed.detail)] : []),
   ]
   const noteRows = notes.map(n => row(n.key, 'note', 'i', n.title, n.detail, <>
-    {n.action && act(n.action.label, () => { n.action!.run(); setOpen(false) })}
     {act('Dismiss', n.onDismiss)}
   </>, undefined, true))
 

@@ -16,7 +16,6 @@ const api = (window as any).timeline
 interface Props {
   tracks: Track[]
   liveComposition: ResolumeComposition | null   // the app's 2 s polling: refresh when layers, clips or the deck change
-  onClose: () => void   // dok ga zapre v vrstici zavihkov (F2c); panel nima več svojega ✕
   onDragStart: (data: DragClipData) => void
   onDragEnd: () => void
   onPlace: (clips: DragClipData[]) => void   // touch: picked clips go where the timeline is tapped

@@ -89,7 +89,7 @@ export class MidiRouter {
   }
 }
 
-export interface MidiStatus { supported: boolean; error: string | null; inputs: string[]; last: string | null }
+export interface MidiStatus { error: string | null; inputs: string[]; last: string | null }
 
 /** Odpre Web MIDI in posluša vse vhode (tudi kasneje priklopljene). Vrne funkcijo za zaprtje. */
 export function startMidi(router: MidiRouter, onStatus: (s: MidiStatus) => void): () => void {
@@ -98,7 +98,7 @@ export function startMidi(router: MidiRouter, onStatus: (s: MidiStatus) => void)
   const status = (error: string | null = null) => {
     const inputs: string[] = []
     access?.inputs.forEach((i: any) => { if (i.state !== 'disconnected') inputs.push(i.name || 'MIDI input') })
-    onStatus({ supported: !!nav.requestMIDIAccess, error, inputs, last })
+    onStatus({ error, inputs, last })
   }
   const attach = () => {
     access?.inputs.forEach((i: any) => {

@@ -7,7 +7,7 @@ import path from 'path'
 import * as mock from '../mock-arena.cjs'
 import { sleep, scenario, finish, until } from '../lib'
 import { openWindow } from '../window'
-import { makeShow, sec } from '../fixtures'
+import { makeShow } from '../fixtures'
 import { LtcFollower, ltcBase, ltcOffsetShort, ltcOffsetText, ltcText, parseLtcOffset, shiftLtc } from '@tree/shared/ltcFollow'
 
 const HELPER = `#!${process.execPath}

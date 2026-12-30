@@ -1,7 +1,5 @@
 import type { ResolumeComposition } from '../shared/resolume'
 
-export type { ResolumeComposition }
-
 /** Id-ji in mesta pridejo iz showfila ali okna (tablica): v naslov zahtevka gre samo celo število, sicer
  *  bi besedilo kot "../.." zadelo drug ukaz Arene. */
 const isId = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
@@ -74,15 +72,6 @@ export class ResolumeRest {
     } catch { return null }
   }
 
-  /** Trigger the clip in a slot of the shown deck (layer/slot 1-based). */
-  async connectClip(layer: number, slot: number): Promise<boolean> {
-    if (!isId(layer) || !isId(slot)) return false
-    try {
-      const res = await fetch(`${this.base}/composition/layers/${layer}/clips/${slot}/connect`, { method: 'POST', signal: AbortSignal.timeout(2000) })
-      return res.ok
-    } catch { return false }
-  }
-
   /** Select a deck (1-based index). Only the selected deck's clips can be triggered. */
   async selectDeck(index: number): Promise<boolean> {
     if (!isId(index)) return false
@@ -128,28 +117,6 @@ export class ResolumeRest {
       const res = await fetch(`${this.base}/composition`, { signal: AbortSignal.timeout(2000) })
       return res.ok
     } catch { return false }
-  }
-
-  // Set a parameter by its path (works for layer-level REST params).
-  async setParam(path: string, value: number): Promise<boolean> {
-    try {
-      const res = await fetch(`${this.base}${path}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value }), signal: AbortSignal.timeout(1500),
-      })
-      return res.ok
-    } catch { return false }
-  }
-
-  async getParamRange(id: number): Promise<{ min: number; max: number } | null> {
-    if (!isId(id)) return null
-    try {
-      const res = await fetch(`${this.base}/parameter/by-id/${id}`, { signal: AbortSignal.timeout(2000) })
-      if (!res.ok) return null
-      const p = await res.json() as { min?: unknown; max?: unknown }
-      return typeof p.min === 'number' && typeof p.max === 'number' ? { min: p.min, max: p.max } : null
-    } catch { return null }
   }
 
   /** Parameter back to its Resolume default (POST /parameter/by-id/{id}/reset, Arena 7.24;

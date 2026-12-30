@@ -43,7 +43,6 @@ const notify = () => listeners.forEach(f => f())
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb) } }
 
 export const showStyle = {
-  get: (): ShowStyle => style,
   set(v: ShowStyle) {
     style = v
     try { localStorage.setItem(STYLE_KEY, v) } catch { /* ignore */ }
@@ -103,7 +102,6 @@ let size: ShowSize = (() => {
 })()
 
 export const showSize = {
-  get: (): ShowSize => size,
   set(v: ShowSize) {
     size = v
     try { localStorage.setItem(SIZE_KEY, v) } catch { /* ignore */ }

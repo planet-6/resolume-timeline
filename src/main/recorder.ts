@@ -20,7 +20,7 @@ const NO_FRAMES_MS = 5000
 const HEADER_BYTES = 64   // prazna datoteka (ftyp + glava mdat) ima 36 B
 
 /** cancelled: med čakanjem na datoteko je prišel Stop (ali nov začetek); posnetka ni */
-export interface RecordStart { ok: boolean; latencyMs: number; file: string | null; dir: string; cancelled?: boolean }
+export interface RecordStart { ok: boolean; file: string | null; dir: string; cancelled?: boolean }
 
 /** Kaj Arena med posnetkom naredi sama (njena plošča Recording ima svoje trajanje in začetek):
  *  ended = posnetek je zaključila pred našim Stop; waiting = datoteka je, slik še ni (Arm: Next Clip);
@@ -61,7 +61,6 @@ export class ArenaRecorder {
   private take = 0          // posnetek, ki mu preverjanje pripada: pozen odgovor starega ne velja
   constructor(private osc: OscClient, private onWatch: (w: RecordWatch) => void = () => {}) {}
 
-  get isRecording() { return this.recording }
 
   /** Start recording; resolves when Arena has created the file (or after a timeout, ok = false). */
   start(): Promise<RecordStart> {
@@ -81,7 +80,7 @@ export class ArenaRecorder {
         clearInterval(poll)
         watcher?.close()
         if (ok && file && this.recording && take === this.take) this.watch(file, t0, take)
-        resolve({ ok, latencyMs: Date.now() - t0, file, dir, ...(cancelled ? { cancelled } : {}) })
+        resolve({ ok, file, dir, ...(cancelled ? { cancelled } : {}) })
       }
       this.cancelStart = () => finish(false, null, true)
       const before = new Set(safeList(dir))

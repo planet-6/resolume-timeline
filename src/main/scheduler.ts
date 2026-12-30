@@ -328,7 +328,6 @@ export class Scheduler {
   private groupPos = new Map<number, number>()                 // id skupine → indeks (od 1)
   private storedPos = new Map<number, number>()                // id layerja → indeks iz showa
   private layoutAt = -Infinity
-  private layoutSig = ''
 
   /** Mesta layerjev, clipov prikazanega decka in skupin iz kompozicije (startedAt = začetek
    *  poizvedbe, performance.now(): starejši odgovor ne povozi novejšega). Enako šteje okno v
@@ -343,10 +342,8 @@ export class Scheduler {
     const shown = decks.find(d => rv(d.selected, false))
     const deck = typeof shown?.id === 'number' ? shown.id as number : 0
     const pos = new Map<number, number>()
-    let sig = ''
     layers.forEach((l, i) => {
       if (typeof l.id !== 'number') return
-      sig += l.id + ','
       if (pos.has(l.id)) return
       pos.set(l.id, i + 1)
       const m = new Map<number, number>()
@@ -365,8 +362,6 @@ export class Scheduler {
     for (const byDeck of this.clipSlots.values()) for (const [d, m] of byDeck) if (d !== deck) for (const id of m.keys()) if (here.has(id)) m.delete(id)
     const groups = new Map<number, number>()
     if (Array.isArray(c?.layergroups)) (c!.layergroups as any[]).filter(Boolean).forEach((g, gi) => { if (typeof g.id === 'number' && !groups.has(g.id)) groups.set(g.id, gi + 1) })
-    if (this.layoutSig && sig !== this.layoutSig) console.log(`[scheduler] Arena layers changed: ${pos.size} layers now`)
-    this.layoutSig = sig
     this.layerPos = pos
     this.groupPos = groups
   }
@@ -713,7 +708,6 @@ export class Scheduler {
   /** Tempo, kot ga javlja Arena (WebSocket ali poll). Drugačen od tempa timelinea in ne naš odmev =
    *  nekdo ga je spremenil v Areni: takoj nazaj (dokler timeline z BPM vodi tempo). */
   private onArenaTempo(value: number) {
-    if (this.arenaTempo) this.arenaTempo.value = value
     if (this.detached || !this.arenaTempo || !Number.isFinite(value)) return
     const target = this.tempoTarget(this.transport.now())
     // Timeline brez BPM ali FREE: tempo je operaterjev. Kar smo poslali prej, ne velja več (sicer naslednji
@@ -2385,7 +2379,6 @@ export class Scheduler {
     }
   }
 
-  manualTriggerCue(cue: CueEvent, layer: number) { this.fireCue(cue, layer) }
 
   /** The inspector's Fire: the clip from its own deck (not whatever sits in that slot of the
    *  deck Resolume shows). The timeline's state is left alone. */

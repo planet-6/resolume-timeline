@@ -25,7 +25,7 @@ if (!w.timeline) {
   // caller waits forever (App's session push would never run again). Whole-show and
   // composition transfers get longer.
   const RPC_TIMEOUT_MS = 4000, RPC_SLOW_MS = 20000
-  const SLOW = new Set(['getComposition', 'loadShowDirect', 'loadShowDelta', 'selectShow', 'getCurrentShow', 'showfileWrite', 'showfileWriteSession', 'showfileRead', 'sessionGet', 'sessionSet', 'connectResolume'])
+  const SLOW = new Set(['getComposition', 'loadShowDirect', 'loadShowDelta', 'selectShow', 'showfileWrite', 'showfileWriteSession', 'sessionGet', 'sessionSet', 'connectResolume'])
   const timeoutSignal = (ms: number): AbortSignal => {
     if (typeof (AbortSignal as any).timeout === 'function') return AbortSignal.timeout(ms)
     const c = new AbortController()   // older Safari (iPadOS < 16)
@@ -74,7 +74,6 @@ if (!w.timeline) {
   const arm = () => { clearTimeout(watchdog); watchdog = setTimeout(retryLater, LINK_TIMEOUT_MS) }
   const beat = () => { lastBeat = Date.now(); setLink(true); arm() }
   function connect() {
-    retry = undefined
     const es = new EventSource(`/__tl/events${k}`)
     events = es
     for (const l of listeners) es.addEventListener(l.channel, l.h)
@@ -161,20 +160,18 @@ if (!w.timeline) {
     locate: (frame: number) => rpc('locate', frame, clientId),
     getState: () => rpc('getState'),
 
-    loadShow: async () => { const r = await openShowFile(); return r && 'show' in r ? r.show : null },
     saveShow: async (show: Show) => download(`${show.name ?? 'show'}.json`, show),
     openShowFile,
     loadShowDirect: (show: Show, seq?: number) => rpc('loadShowDirect', show, seq),
     loadShowDelta: (sent: unknown, baseSeq: number, seq: number) => rpc('loadShowDelta', sent, baseSeq, seq),
     ltcNativeInputs: () => rpc('ltcNativeInputs'),
     ltcNativeStart: (uid: string, channel: number, fps: number, lostMs: number) => rpc('ltcNativeStart', uid, channel, fps, lostMs),
-    ltcNativeSet: (opts: { fps?: number; lostMs?: number }) => rpc('ltcNativeSet', opts),
+    ltcNativeSet: (opts: { fps?: number }) => rpc('ltcNativeSet', opts),
     ltcNativeStop: () => rpc('ltcNativeStop'),
     onLtcNative: on('ltc:native'),
     selectShow: (show: Show, entryId?: string) => rpc('selectShow', show, clientId, entryId),
     onLtcFollow: on('ltc:follow'),
     onLtcRec: on('ltc:rec'),
-    getCurrentShow: () => rpc('getCurrentShow'),
     sessionGet: () => rpc('sessionGet'),
     sessionSet: (data: unknown, baseRev: number | null) => rpc('sessionSet', data, clientId, baseRev),
     onSession: on('session:changed'),
@@ -227,13 +224,8 @@ if (!w.timeline) {
     getClipById: (clipId: number) => rpc('getClipById', clipId),
     getClipRaw: (layerIndex: number, clipIndex: number) => rpc('getClipRaw', layerIndex, clipIndex),
 
-    triggerClip: (layer: number, clip: number) => rpc('triggerClip', layer, clip),
-    triggerColumn: (column: number) => rpc('triggerColumn', column),
-    clearLayer: (layer: number) => rpc('clearLayer', layer),
-    sendOsc: (address: string, value: number) => rpc('sendOsc', address, value),
     selectDeck: (index: number) => rpc('selectDeck', index),
     setParamById: (id: number, value: number | string | boolean) => rpc('setParamById', id, value),
-    resetParam: (id: number) => rpc('resetParam', id),
     resetParams: (ids: number[], refs?: unknown[]) => rpc('resetParams', ids, refs),
     getParamById: (id: number) => rpc('getParamById', id),
     setTargets: (map: Record<string, unknown>) => rpc('setTargets', map),
@@ -246,7 +238,6 @@ if (!w.timeline) {
     connectResolume: (host: string, oscPort: number, restPort: number) =>
       rpc('connectResolume', host, oscPort, restPort),
 
-    fireCue: (cue: unknown, layer: number) => rpc('fireCue', cue, layer),
     fireClip: (cue: unknown, layer: number) => rpc('fireClip', cue, layer),
 
     sendLtcFrame: (ltcAbsFrame: number) => { rpc('sendLtcFrame', ltcAbsFrame).catch(() => {}) },

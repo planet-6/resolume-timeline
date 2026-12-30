@@ -1,7 +1,7 @@
 // Overview strip above the timeline ruler: the whole show at a glance (one thin row per
 // layer, markers, playhead) with the main view's visible window as a draggable lens.
 // Click = centre the view there, drag the lens = scroll, drag its edges = zoom,
-// double-click = seek (not in SHOW mode while playing).
+// double-click = the whole song.
 //
 // Drawing is split in two: the show content goes to an offscreen bitmap that is rebuilt only
 // when the show, width or overall range change; every tick just blits it and draws the lens
@@ -129,21 +129,18 @@ interface Props {
   fps: number
   decks: DeckInfo[]
   endFrame: number          // App's last frame with content (cues, audio)
-  playing: boolean
-  readOnly: boolean         // SHOW mode: navigation works, double-click seek is off while playing
   scrollFrame: number
   pxPerFrame: number
   onScrollFrame: (f: number) => void
   onPxPerFrame: (ppf: number) => void
-  onFit?: () => void   // dvojni klik: cela pesem (F5)
-  onSeek: (f: number) => void
+  onFit: () => void   // dvojni klik: cela pesem (F5, kot v Live)
 }
 
 type Drag = { mode: 'move' | 'left' | 'right'; grab: number; total: number; w: number; start: number; end: number }
 
 export function OverviewBar({
-  tracks, markers, fps, decks, endFrame, playing, readOnly,
-  scrollFrame, pxPerFrame, onScrollFrame, onPxPerFrame, onFit, onSeek,
+  tracks, markers, fps, decks, endFrame,
+  scrollFrame, pxPerFrame, onScrollFrame, onPxPerFrame, onFit,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -309,13 +306,6 @@ export function OverviewBar({
     e.currentTarget.style.cursor = m === 'move' ? 'grab' : m ? 'ew-resize' : 'pointer'
   }
 
-  const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (onFit) { onFit(); return }   // F5: dvojni klik na pregled = cela pesem (kot v Live)
-    if (readOnly && playing) return
-    const { total: tot, w: width } = live.current
-    if (width === 0) return
-    onSeek(Math.max(0, Math.round(localX(e) / width * tot)))
-  }
 
   const lengthTc = contentEnd > 0 && fps > 0 ? framesToSmpte(contentEnd, fps).slice(0, 8) : ''
 
@@ -332,10 +322,8 @@ export function OverviewBar({
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onDoubleClick={onDoubleClick}
-          title={readOnly && playing
-            ? 'Click: centre view · drag: scroll · drag edges: zoom'
-            : 'Click: centre view · drag: scroll · drag edges: zoom · double-click: seek'}
+          onDoubleClick={onFit}
+          title="Click: centre view · drag: scroll · drag edges: zoom · double-click: whole song"
         />
       </div>
     </div>

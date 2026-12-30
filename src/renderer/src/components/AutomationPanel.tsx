@@ -102,7 +102,7 @@ export function AutomationPanel({ tracks, fps, endFrame, laneStatus, overrides, 
             !tokens.length || tokens.every(k => `${t.name} ${a.ref?.label ?? a.name}`.toLowerCase().includes(k)))
           if (tokens.length && !lanes.length) return null
           return (
-            <div key={t.id} className={`ap-group${member ? ' member' : ''}${isGroup ? ' is-group' : ''}`}
+            <div key={t.id} className={`ap-group${member ? ' member' : ''}`}
               style={{ ['--layer-color' as any]: t.color ?? (isGroup ? 'var(--group-none)' : 'var(--bg-splitter)') }}>
               <button className="ap-group-head" tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={() => toggleFold(t.id)}
                 title={fold ? 'Show its lanes' : 'Fold'}>

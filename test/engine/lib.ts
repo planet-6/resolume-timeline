@@ -1,16 +1,13 @@
 // Skupno za teste: izpis rezultatov scenarijev (run.mjs jih prebere) in majhni pomocniki.
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
-let failed = 0, total = 0
 const only = process.env.TEST_FILTER ? new RegExp(process.env.TEST_FILTER, 'i') : null
 /** Eden rezultat: vrstica "@@RESULT<TAB>PASS|FAIL<TAB>ime<TAB>podrobnost" */
-export function report(name: string, ok: boolean, detail = '') {
-  total++; if (!ok) failed++
+function report(name: string, ok: boolean, detail = '') {
   process.stdout.write(`@@RESULT\t${ok ? 'PASS' : 'FAIL'}\t${name}\t${detail.replace(/\s+/g, ' ')}\n`)
 }
-export const wanted = (name: string) => !only || only.test(name)
 /** Scenarij: napaka (izjema) je FAIL, ne podre celega testa. */
 export async function scenario(name: string, fn: () => Promise<{ ok: boolean; detail?: string }>) {
-  if (!wanted(name)) return
+  if (only && !only.test(name)) return
   try { const r = await fn(); report(name, r.ok, r.detail) }
   catch (e: any) { report(name, false, `izjema: ${e?.message ?? e}`) }
 }
@@ -23,4 +20,4 @@ export async function until(cond: () => boolean | Promise<boolean>, maxMs: numbe
   }
   return -1
 }
-export function finish(code?: number) { process.stdout.write(`@@DONE\t${total}\t${failed}\n`); setTimeout(() => process.exit(code ?? 0), 300) }
+export function finish() { process.stdout.write('@@DONE\n'); setTimeout(() => process.exit(0), 300) }
