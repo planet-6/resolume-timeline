@@ -1654,6 +1654,9 @@ export default function App() {
   const freewheelRef = useRef(show.clock.freewheelFrames ?? 5)
   freewheelRef.current = show.clock.freewheelFrames ?? 5
   const ltcGenRef = useRef(0)
+  const ltcWarningRef = useRef<{ text: string; raw?: string } | null>(null)   // fps signala ni fps timelinea
+  // Drug fps (timeline, ✎): dekoder teče naprej, opozorilo presodi naslednja sličica
+  useEffect(() => { ltcWarningRef.current = null; ltcDecoderRef.current.setFps(fps) }, [fps])
 
   useEffect(() => {
     const decoder = ltcDecoderRef.current
@@ -1679,7 +1682,7 @@ export default function App() {
       const tc = ltcText(shiftLtc({ hh, mm, ss, ff }, ltcOffsetRef.current, fpsRef.current))
       ltcTcStore.set(tc)
       // Sličice pobrišejo napako vhoda, opozorilo o fps pa ostane (ista vrednost: brez renderja)
-      setLtcError(ltcWarning)
+      setLtcError(ltcWarningRef.current)
       setLtcActive(true)
       clearTimeout(lostTimer)
       if (engine) {
@@ -1717,9 +1720,9 @@ export default function App() {
     // Napaka vhoda (dovoljenje za mikrofon, kanal, ki ga ni, ni pomočnika) je vidna, ne samo v konzoli
     const ltcLabel = () => `LTC ${ltcInputRef.current.toUpperCase()}`
     decoder.onError = (msg, raw) => { console.error('[LTC]', raw); setLtcError({ text: `${ltcLabel()}: ${msg}`, raw }) }
-    let ltcWarning: { text: string; raw?: string } | null = null
-    decoder.onWarning = (w) => { console.warn('[LTC]', w); ltcWarning = { text: `${ltcLabel()}: ${w}` }; setLtcError(ltcWarning) }
-    setLtcError(null)   // nov zagon (naprava, kanal, fps): staro sporočilo ne velja več
+    ltcWarningRef.current = null
+    decoder.onWarning = (w) => { console.warn('[LTC]', w); ltcWarningRef.current = { text: `${ltcLabel()}: ${w}` }; setLtcError(ltcWarningRef.current) }
+    setLtcError(null)   // nov zagon (naprava, kanal): staro sporočilo ne velja več
     decoder.start(ltcDeviceId || undefined, ltcChannelIdx, fpsRef.current)
     return () => {
       clearTimeout(lostTimer)

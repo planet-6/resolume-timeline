@@ -99,7 +99,7 @@ export class LTCDecoder {
     const source = ctx.createMediaStreamSource(stream)
     const worklet = new AudioWorkletNode(ctx, 'ltc-processor')
     worklet.port.postMessage({ fps, lostMs: this._lostMs })
-    let warnedFps = false
+    this.warnedFps = false
     worklet.port.onmessage = (e) => {
       if (e.data.lost) { this.onLost?.(); return }
       const { hh, mm, ss, ff, fps: ltcFps } = e.data
@@ -107,8 +107,8 @@ export class LTCDecoder {
       const perLtcFrame = this._fps > 30 ? 2 : 1
       // A frame is decoded when its sync word ends, i.e. when the next frame starts: + 1 LTC frame
       const absFrame = ((hh * 3600 + mm * 60 + ss) * this._fps) + (ff + 1) * perLtcFrame
-      if (ltcFps && !warnedFps && Math.round(this._fps / perLtcFrame) !== ltcFps) {
-        warnedFps = true
+      if (ltcFps && !this.warnedFps && Math.round(this._fps / perLtcFrame) !== ltcFps) {
+        this.warnedFps = true
         const w = `the signal is ${ltcFps} fps, the project ${this._fps} fps`
         if (this.onWarning) this.onWarning(w); else this.onError?.(w, w)
       }
@@ -147,7 +147,7 @@ export class LTCDecoder {
   private startNative(uid: string, channelIndex: number, fps: number) {
     const api = this.api
     if (!api?.ltcNativeStart) { const raw = 'This window cannot read native LTC inputs'; this.onError?.(ltcErrorText(raw), raw); return }
-    let warnedFps = false
+    this.warnedFps = false
     this.nativeOff = api.onLtcNative((m: { hh?: number; mm?: number; ss?: number; ff?: number; fps?: number; lost?: boolean; error?: string; outside?: boolean; lostAfterMs?: number }) => {
       if (m.error) { this.onError?.(ltcErrorText(m.error), m.error); return }
       if (m.lost) { this.onLost?.(); return }
@@ -156,8 +156,8 @@ export class LTCDecoder {
       // Kot v AudioWorklet poti: 50/60 fps projekt dobi 25/30 fps LTC; sličica je dekodirana ob začetku naslednje
       const perLtcFrame = this._fps > 30 ? 2 : 1
       const absFrame = ((hh * 3600 + mm * 60 + ss) * this._fps) + (ff + 1) * perLtcFrame
-      if (m.fps && !warnedFps && Math.round(this._fps / perLtcFrame) !== m.fps) {
-        warnedFps = true
+      if (m.fps && !this.warnedFps && Math.round(this._fps / perLtcFrame) !== m.fps) {
+        this.warnedFps = true
         const w = `the signal is ${m.fps} fps, the project ${this._fps} fps`
         if (this.onWarning) this.onWarning(w); else this.onError?.(w, w)
       }
@@ -188,11 +188,14 @@ export class LTCDecoder {
     if (ctx) { try { await ctx.close() } catch {} }
   }
 
+  /** Drug timeline ali popravljen fps: opozorilo o fps signala se presodi znova. Dekoderja se ne dotakne:
+   *  dolžino bita meri iz signala, nov fps bi mu meritev sredi signala pobrisal. */
   setFps(fps: number) {
+    if (fps === this._fps) return
     this._fps = fps
-    this.worklet?.port.postMessage({ fps })
-    if (this.nativeRunning) this.api?.ltcNativeSet?.({ fps })
+    this.warnedFps = false
   }
+  private warnedFps = false
 
   /** Po koliko ms brez sličice je signal izgubljen (freewheel timelinea). */
   setLostMs(ms: number) {
