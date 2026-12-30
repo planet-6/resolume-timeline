@@ -470,6 +470,7 @@ export class EngineHost {
       this.showSeq = null
       this.cancelPendingRec()   // začetek snemanja je veljal za prejšnji timeline
       this.transport.stop()
+      this.transport.clearLtc()   // mesto prejšnjega po LTC ne velja za ta timeline; naslednja sličica ga postavi znova
       this.scheduler.attach()   // after the emergency switch: the next timeline runs as usual
       this.loadShow(show)
       this.transport.locate(0)
