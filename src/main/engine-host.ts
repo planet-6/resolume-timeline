@@ -383,7 +383,8 @@ export class EngineHost {
   /** Calls the UI makes, by name (Electron IPC and the web RPC use the same names). */
   readonly methods: Record<string, (...args: any[]) => unknown> = {
     // Detached: the playhead stays where the timeline let go (Re-attach or GO first)
-    play: (from?: string) => { if (!this.scheduler.isDetached) this.transport.play(); return this.transportCmd('play', from) },
+    // Že teče (dva pritiska, zapoznel ukaz s tablice): nov začetek bi pesem vrnil tja, kjer je začela
+    play: (from?: string) => { if (!this.scheduler.isDetached && !this.transport.playing) this.transport.play(); return this.transportCmd('play', from) },
     stop: (from?: string) => { this.transport.stop(); return this.transportCmd('stop', from) },
     locate: (frame: number, from?: string) => { if (!this.scheduler.isDetached) this.transport.locate(frame); return this.transportCmd('locate', from) },
     // The emergency switch (timecode gone wrong): the timeline stops and lets go of Arena, whose
