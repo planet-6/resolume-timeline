@@ -14,6 +14,7 @@ import type { EngineHost } from './engine-host'
 
 const readBody = (req: IncomingMessage) => new Promise<string>((resolve, reject) => {
   let body = ''
+  req.setEncoding('utf8')   // znak (Č), razrezan med dva paketa, ostane cel
   // A session with many timelines is a few MB; anything far bigger is not one of ours
   req.on('data', c => { body += c; if (body.length > 64 * 1024 * 1024) { req.destroy(); reject(new Error('body too large')) } })
   req.on('end', () => resolve(body))
