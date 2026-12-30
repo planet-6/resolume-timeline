@@ -268,6 +268,7 @@ function evaluate(c) {
     const missing = s.frames.length - k - got.length
     if (missing > 1) errors.push(`seg${si + 1}: ${missing} frame(s) dropped after lock`)
   })
+  if (!detFps.size) errors.push('decoder reported no fps')
   return {
     c, fmt, expected, decoded, maxLock,
     latency: (maxLatency / c.sr * 1000).toFixed(1) + 'ms',

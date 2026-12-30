@@ -5,7 +5,7 @@
 //   npm run test:engine -- --real-time        v pravem casu (za primerjavo, ce kaksen rezultat ni jasen)
 //   npm run test:engine -- --jobs 1           datoteka za datoteko (kadar meritve casov motijo drugi programi)
 //   npm run test:engine -- mid-clip           samo datoteke (tests/*.ts) ali scenariji, katerih ime ustreza (regex, brez razlike velikosti)
-//   npm run test:engine -- review/UNLINK      datoteka / del imena scenarija
+//   npm run test:engine -- review/connect      datoteka / del imena scenarija
 //   npm run test:engine -- --src /pot/do/src  isti preskusi proti drugi kopiji kode (src/ z main, renderer, shared), npr. za primerjavo
 //                                             stare in nove kode:  git archive HEAD src | tar -x -C "$TMPDIR/stara"
 //   --verbose                                 izpis engina in lazne Arene (privzeto samo vrstice rezultatov)
