@@ -1726,7 +1726,7 @@ export default function App() {
     decoder.onLost = lost
     let lostTimer: ReturnType<typeof setTimeout> | undefined
     const follower = new LtcFollower()
-    decoder.onFrame = (_abs, hh, mm, ss, ff, engine) => {
+    decoder.onFrame = (_abs, hh, mm, ss, ff, engine, at) => {
       const tc = ltcText(shiftLtc({ hh, mm, ss, ff }, ltcOffsetRef.current, fpsRef.current))
       ltcTcStore.set(tc)
       // Sličice pobrišejo napako vhoda, opozorilo o fps pa ostane (ista vrednost: brez renderja)
@@ -1756,10 +1756,10 @@ export default function App() {
           // UNLINK ali drug timeline v tej sekundi: snemanje ne velja zanj
           if (id !== activeIdRef.current || engineRef.current.detached) { setArenaRec({ state: 'idle' }); return }
           void beginArenaRecordingRef.current()
-        }, d.recInMs)
+        }, Math.max(0, d.recInMs - (at ? Math.max(0, Date.now() - at) : 0)))
       }
       if (d.follow) selectEntryRef.current(d.follow)
-      if (d.frame !== null) api.sendLtcFrame(d.frame)
+      if (d.frame !== null) api.sendLtcFrame(d.frame, at)
       else if (d.stop) api.sendLtcStop('outside')   // ni TC tega timelinea: ne teče (enkrat na izbrani timeline)
       setLtcOutside(d.outside)
       decoder.setLostMs(d.lostAfterMs)

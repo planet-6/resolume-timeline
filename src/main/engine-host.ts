@@ -627,8 +627,11 @@ export class EngineHost {
 
     // LTC timecode from the window's audio decoder (vhod okna). Med LTC z vhoda kartice teče samo ta:
     // dva vira bi se prepirala za transport
-    sendLtcFrame: (ltcAbsFrame: number) => {
-      if (!this.nativeLtc.running) this.applyLtcFrame(ltcAbsFrame)
+    // at: kdaj jo je okno dekodiralo (Date.now()). Okno, ki zastane, pošlje zaostale sličice naenkrat: brez
+    // tega bi playhead za hip skočil nazaj in znova sprožil clipe
+    sendLtcFrame: (ltcAbsFrame: number, at?: number) => {
+      const age = typeof at === 'number' ? Date.now() - at : 0
+      if (!this.nativeLtc.running) this.applyLtcFrame(ltcAbsFrame, age > 0 && age < 5000 ? performance.now() - age : undefined)
       return null
     },
     // lost: ni signala (kabel, ustavljen predvajalnik): timeline teče naprej na svojo uro. outside: timecode je

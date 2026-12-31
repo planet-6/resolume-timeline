@@ -133,7 +133,7 @@ const api = {
   },
   nativeEdit: (action: 'undo' | 'redo') => ipcRenderer.send('menu:native', action),
 
-  sendLtcFrame: (ltcAbsFrame: number) => ipcRenderer.send('ltc:frame', ltcAbsFrame),
+  sendLtcFrame: (ltcAbsFrame: number, at?: number) => ipcRenderer.send('ltc:frame', ltcAbsFrame, at),
   sendLtcStop: (why?: 'lost' | 'outside') => ipcRenderer.send('ltc:stop', why),
   sendLtcTc: (tc: string, input: 'a' | 'b') => ipcRenderer.send('ltc:tc', tc, input),
   onLtcTc: on<{ tc: string; input: 'a' | 'b' }>('ltc:tc'),

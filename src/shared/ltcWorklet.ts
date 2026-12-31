@@ -135,7 +135,8 @@ class LTCProcessor extends AudioWorkletProcessor {
     }
     this.lastSyncAt = pos
 
-    const msg = { hh, mm, ss, ff, df: b[10] === 1 }
+    // at: kdaj je dekodirana (ura racunalnika); okno, ki zastane, jo dobi pozneje
+    const msg = { hh, mm, ss, ff, df: b[10] === 1, at: Date.now() }
     if (this.measured) {
       const rate = sampleRate / (80 * this.bitLen)
       msg.fps = rate < 24.5 ? 24 : rate < 27.5 ? 25 : 30   // 29.97 reports 30 (+ df flag)

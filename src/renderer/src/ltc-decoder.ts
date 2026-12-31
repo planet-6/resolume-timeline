@@ -12,7 +12,7 @@ export const NATIVE_PREFIX = 'native:'
 
 /** Sličica z vhoda kartice: engine jo je že uporabil (F5c); okno jo samo prikaže. */
 export interface EngineLtcFrame { outside: boolean; lostAfterMs?: number }
-export type LTCFrameCallback = (ltcAbsFrame: number, hh: number, mm: number, ss: number, ff: number, engine?: EngineLtcFrame) => void
+export type LTCFrameCallback = (ltcAbsFrame: number, hh: number, mm: number, ss: number, ff: number, engine?: EngineLtcFrame, at?: number) => void   // at: kdaj je bila dekodirana (Date.now(); vhod okna)
 
 const NO_ACCESS = 'no access to the audio input (microphone permission or device missing)'
 
@@ -101,7 +101,7 @@ export class LTCDecoder {
     this.warnedFps = false
     worklet.port.onmessage = (e) => {
       if (e.data.lost) { this.onLost?.(); return }
-      const { hh, mm, ss, ff, fps: ltcFps } = e.data
+      const { hh, mm, ss, ff, fps: ltcFps, at } = e.data
       // 50/60 fps projects are fed 25/30 fps LTC: one LTC frame spans two project frames
       const perLtcFrame = this._fps > 30 ? 2 : 1
       // A frame is decoded when its sync word ends, i.e. when the next frame starts: + 1 LTC frame
@@ -111,7 +111,7 @@ export class LTCDecoder {
         const w = `the signal is ${ltcFps} fps, the project ${this._fps} fps`
         if (this.onWarning) this.onWarning(w); else this.onError?.(w, w)
       }
-      this.onFrame?.(absFrame, hh, mm, ss, ff)
+      this.onFrame?.(absFrame, hh, mm, ss, ff, undefined, at)
     }
 
     // Route the selected channel to the worklet. source.channelCount is the AudioNode
