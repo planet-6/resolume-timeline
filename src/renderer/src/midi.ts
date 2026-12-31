@@ -6,7 +6,7 @@
 export type MidiAction = 'unlink' | 'go' | 'playStop'
 
 export const MIDI_ACTIONS: { id: MidiAction; label: string; detail: string }[] = [
-  { id: 'unlink', label: 'UNLINK / RELINK', detail: 'The emergency switch: the timeline lets go of Arena; again puts it back' },
+  { id: 'unlink', label: 'UNLINK / RELINK', detail: 'The emergency switch: the timeline lets go of Arena; again puts it back (with LTC only while timecode comes in)' },
   { id: 'go', label: 'GO', detail: 'The next timeline (SHOW mode while playing: twice)' },
   { id: 'playStop', label: 'Play / Stop', detail: 'Like Space (SHOW mode while playing: twice to stop)' },
 ]

@@ -153,7 +153,8 @@ The engine runs on the Mac: when a tablet drops out, Arena keeps playing and the
 ### Show safety
 
 - **UNLINK** (⌘. or a MIDI button): when timecode goes wrong, one press stops sending to Arena and
-  ignores LTC; Arena's clips keep running. RELINK follows timecode again.
+  ignores LTC; Arena's clips keep running. RELINK follows timecode again; it is
+  available only while timecode comes in (PLAY goes on without it).
 - **MIDI controller** (VIEW › MIDI controller): learn buttons for UNLINK, GO and Play / Stop.
 - **Health** names what needs attention: no LTC, a timeline not running, clips on an empty slot,
   layers the timeline uses that Arena doesn't have, or another composition open in Arena (then nothing

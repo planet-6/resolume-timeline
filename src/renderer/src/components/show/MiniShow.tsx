@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE } from '../../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE } from '../../ltcLock'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { frameStore, useFrame, useFrameEvery } from '../../frameStore'
 import type { Show, LayerTrack, EngineState } from '../../../../shared/show'
@@ -55,13 +55,13 @@ function useSession(): Session | null {
 
 /** The engine: the frame goes to frameStore (no re-render), play / Resolume state to React. */
 function useEngine() {
-  const [st, setSt] = useState({ playing: false, resolumeConnected: false, detached: false, ltcLed: false, ltcOff: false })
+  const [st, setSt] = useState({ playing: false, resolumeConnected: false, detached: false, ltcLed: false, ltcOff: false, relinkWaits: false })
   useEffect(() => {
     const take = (e: EngineState) => {
       frameStore.set(e.frame)
-      const detached = !!e.detached, ltcLed = !!e.ltcLed, ltcOff = !!e.ltcOff
-      setSt(p => p.playing === e.playing && p.resolumeConnected === e.resolumeConnected && p.detached === detached && p.ltcLed === ltcLed && p.ltcOff === ltcOff ? p
-        : { playing: e.playing, resolumeConnected: e.resolumeConnected, detached, ltcLed, ltcOff })
+      const detached = !!e.detached, ltcLed = !!e.ltcLed, ltcOff = !!e.ltcOff, relinkWaits = !!e.relinkWaits
+      setSt(p => p.playing === e.playing && p.resolumeConnected === e.resolumeConnected && p.detached === detached && p.ltcLed === ltcLed && p.ltcOff === ltcOff && p.relinkWaits === relinkWaits ? p
+        : { playing: e.playing, resolumeConnected: e.resolumeConnected, detached, ltcLed, ltcOff, relinkWaits })
     }
     const read = () => api.getState?.().then(take, () => {})
     read()
@@ -90,7 +90,7 @@ const keep = { tabIndex: -1, onMouseDown: (e: React.MouseEvent) => e.preventDefa
 
 export function MiniShow() {
   const session = useSession()
-  const { playing, resolumeConnected, detached, ltcLed, ltcOff } = useEngine()
+  const { playing, resolumeConnected, detached, ltcLed, ltcOff, relinkWaits } = useEngine()
   const relink = detached || ltcOff
   const clock = useClock()
   const vertical = useMedia('(orientation: portrait)')
@@ -164,12 +164,12 @@ export function MiniShow() {
 
       {/* The emergency switch, straight to the engine (works while the main window is busy):
           one tap each way, UNLINK and RELINK; 24 px from ▶ (strip), its own row (column) */}
-      <button {...keep} className={`mini-btn unlink${relink ? ' on' : ''}`}
-        title={detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual (⌘.)'
+      <button {...keep} className={`mini-btn unlink${relink ? ' on' : ''}`} disabled={relinkWaits}
+        title={relinkWaits ? RELINK_WAITS_TITLE : detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual (⌘.)'
           : relink ? LTC_OFF_TITLE
           : 'UNLINK (emergency): this timeline stops and lets go of Arena; its clips play on, timecode is ignored (⌘.)'}
         onClick={() => api.setDetached?.(!relink)}>
-        <span className="mini-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span><span className="mini-key">⌘.</span></button>
+        <span className="mini-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span><span className="mini-key">{relinkWaits ? 'NO LTC' : '⌘.'}</span></button>
 
       <div className="mini-songs">
         <div className="mini-song" title={entryName(entry)}>
@@ -181,7 +181,7 @@ export function MiniShow() {
         : <div className="mini-pos"><div className="mini-bar">BREAK</div><div className="mini-tc">GO starts the next</div></div>}
       {detached
         ? <div className="mini-section mini-held" role="alert">
-            <b>UNLINKED</b><span>Arena plays on its own</span><small>⌘. or RELINK to follow again</small>
+            <b>UNLINKED</b><span>Arena plays on its own</span><small>{relinkWaits ? 'RELINK waits for LTC' : '⌘. or RELINK to follow again'}</small>
           </div>
         : show ? <SectionBar show={show} />
           : <div className="mini-section"><span className="mini-sec-now dim">GO starts</span><span className="mini-sec-next">{entryName(next)}</span></div>}

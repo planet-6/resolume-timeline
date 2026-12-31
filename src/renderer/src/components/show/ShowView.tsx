@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE } from '../../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, RELINK_WAITS_TITLE } from '../../ltcLock'
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { frameStore, useFrame, useFrameEvery } from '../../frameStore'
 import type { Show } from '../../../../shared/show'
@@ -63,6 +63,7 @@ interface Props {
   detached: boolean             // UNLINK pressed: the timeline let go of Arena (the emergency switch)
   ltcLed: boolean               // LTC vodi: PLAY in STOP zaklenjena
   ltcOff: boolean               // UNLINK, nato PLAY: notranja ura, LTC se ne upošteva
+  relinkWaits: boolean          // odklopljen, signala LTC ni: RELINK ni na voljo
   onUnlink: (on: boolean) => void
   arenaRec: ArenaRecState
   alarms: Alarm[]
@@ -150,7 +151,7 @@ export function ShowView(p: Props) {
       <Band {...p} off={off} locked={locked} phone={phone} idx={idx} isBreak={isBreak} />
       {off && <div className="sv-offline">No connection to the app · reconnecting…</div>}
       {p.detached && !off && <div className="sv-unlinked" role="alert">
-        <b>UNLINKED</b> Arena plays on its own · nothing is sent, timecode is ignored · PLAY goes on without it · RELINK follows it again
+        <b>UNLINKED</b> Arena plays on its own · nothing is sent, timecode is ignored · PLAY goes on without it · {p.relinkWaits ? 'RELINK waits for LTC' : 'RELINK follows it again'}
       </div>}
       {phone
         ? <PhoneHead rundown={p.rundown} entry={entry} next={next} idx={idx} fps={p.fps} tempo={p.tempo} offsetFrames={p.offsetFrames}
@@ -251,7 +252,7 @@ function Band(p: Props & { off: boolean; locked: boolean; phone: boolean; idx: n
       {/* Arena recording out in the band only while it is armed or runs (its state and its stop) */}
       {!p.phone && (p.arenaRec.armed || recording) && rec(false)}
       {/* Telefon: UNLINK v pasu desno, daleč od STOP (S05); 16 px do VIEW */}
-      {p.phone && <UnlinkButton detached={p.detached} ltcOff={p.ltcOff} off={p.off} onUnlink={p.onUnlink} />}
+      {p.phone && <UnlinkButton detached={p.detached} ltcOff={p.ltcOff} waits={p.relinkWaits} off={p.off} onUnlink={p.onUnlink} />}
       {/* This device only: show size, full screen; and at the bottom what is rarely used and must
           not be hit by accident: leaving SHOW mode, recording in Arena (S13) */}
       <ViewMenu showMode={p.showMode} playing={p.playing} className="sv-setup sv-view" label={p.phone ? 'VIEW' : <>VIEW <small>▾</small></>} band>
@@ -308,16 +309,17 @@ function RecButton({ rec, fps, stopArmed, disabled, menu, onToggle }: {
   )
 }
 
-function UnlinkButton({ detached, ltcOff, off, onUnlink }: { detached: boolean; ltcOff: boolean; off: boolean; onUnlink: (on: boolean) => void }) {
+function UnlinkButton({ detached, ltcOff, waits, off, onUnlink }: { detached: boolean; ltcOff: boolean; waits: boolean; off: boolean; onUnlink: (on: boolean) => void }) {
   // The emergency switch: one tap lets go (nothing changes on the output), one tap relinks
   const relink = detached || ltcOff
   return (
-    <button className={`sv-btn unlink${relink ? ' on' : ''}`} disabled={off} {...keep}
+    <button className={`sv-btn unlink${relink ? ' on' : ''}`} disabled={off || waits} {...keep}
       onClick={() => { buzz(); onUnlink(!relink) }}
       aria-label={relink ? 'Relink the timeline to its clock' : 'Unlink: the timeline stops, Arena keeps playing'}
-      title={detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual'
+      title={waits ? RELINK_WAITS_TITLE : detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual'
         : relink ? LTC_OFF_TITLE : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline lets go of Arena. Clips in Arena play on, nothing more is sent, timecode is ignored'}>
       <span className="sv-lb">{relink ? 'RELINK' : 'UNLINK'}</span>
+      {waits && <span className="sv-sub">NO LTC</span>}
     </button>
   )
 }
@@ -873,7 +875,7 @@ function Controls(p: Props & { prev: RundownEntry | null; next: RundownEntry | n
   return (
     <section className="sv-ctl">
       {/* Tablica: UNLINK levo, 24 px praznine do BACK (telefon: v pasu) */}
-      {!p.phone && <UnlinkButton detached={p.detached} ltcOff={p.ltcOff} off={p.off} onUnlink={p.onUnlink} />}
+      {!p.phone && <UnlinkButton detached={p.detached} ltcOff={p.ltcOff} waits={p.relinkWaits} off={p.off} onUnlink={p.onUnlink} />}
       {!p.phone && <div className="sv-ctl-gap" aria-hidden="true" />}
       <button {...keep} className={`sv-btn prev${prevArmed ? ' armed' : ''}`} disabled={!p.prev || p.off} onClick={() => { buzz(); p.onGo(-1) }}
         aria-label={p.prev ? `Back to ${entryName(p.prev)}` : 'No previous timeline'}>

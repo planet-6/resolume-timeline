@@ -41,6 +41,25 @@ async function main() {
     api.setDetached(false); await sleep(500); const b = now(), s = api.getState()
     return { ok: held && off && b > sec(150) && s.ltcLed && !s.ltcOff, detail: `STOP na ${a}, po RELINK ${b}` }
   })
+  await scenario('unlink/RELINK brez signala LTC ne naredi nic, s signalom dela', async () => {
+    await start(0, 20); clearInterval(run); await sleep(400); api.sendLtcStop('lost'); api.setDetached(true); await sleep(1200)
+    const n = arena.writes.length, seen: boolean[] = [], off = eng.addSink((ch: string, p: any) => { if (ch === 'engine:tick') seen.push(!!p.relinkWaits) })
+    const waits = api.getState().relinkWaits; api.setDetached(false); await sleep(300); const s = api.getState(), sent = arena.writes.length - n
+    ltcFrom(40); await sleep(200); const told = seen.at(-1) === false, ready = !api.getState().relinkWaits; api.setDetached(false); await sleep(400); off(); const r = api.getState()
+    return { ok: waits && s.detached && sent === 0 && told && ready && !r.detached && r.ltcLed && now() > sec(40), detail: `brez signala odklopljen ${s.detached}, zapisov ${sent}, okno izve ${told}, s signalom vodi LTC ${r.ltcLed}` }
+  })
+  await scenario('unlink/RELINK po PLAY brez signala: pesem tece naprej, brez ukaza stop', async () => {
+    await start(0, 20); api.setDetached(true); await sleep(1200); api.play(); clearInterval(run); await sleep(2500)   // okno obvisi: brez sporocila o izgubi
+    const cmds: string[] = [], off = eng.addSink((ch: string, p: any) => { if (ch === 'transport:cmd') cmds.push(p.cmd) }), waits = api.getState().relinkWaits
+    api.setDetached(false); await sleep(300); off(); const s = api.getState()
+    return { ok: waits && s.playing && s.ltcOff && !cmds.length, detail: `caka ${waits}, tece ${s.playing}, LTC OFF ${s.ltcOff}, ukazi ${cmds.join() || 'nic'}` }
+  })
+  await scenario('unlink/timecode druge pesmi je tudi signal; notranja ura ga ne potrebuje', async () => {
+    await start(0, 20); clearInterval(run); await sleep(400); api.sendLtcStop('lost'); api.setDetached(true); await sleep(1200); const none = api.getState().relinkWaits
+    api.ltcTcPublish('09:00:00:00', 'a'); const other = api.getState().relinkWaits   // okno javi timecode, slicice za ta timeline ni
+    w.go(2); await sleep(300); api.play(); await sleep(300); api.setDetached(true); await sleep(1200); const int = api.getState().relinkWaits; api.setDetached(false); const s = api.getState()
+    return { ok: none && !other && !int && !s.detached, detail: `brez ${none}, tuj ${other}, notranja ura ${int}` }
+  })
   await scenario('unlink/operater med UNLINK zamenja clip: PLAY vrne timelinovega', async () => {
     await start(0, 20); api.setDetached(true); await sleep(300); arena.connect(1, 3); api.play(); const soon = arena.isPlaying(clip); await sleep(2500); const quick = arena.isPlaying(clip)
     api.stop(); await start(0, 20); api.setDetached(true); await sleep(300); arena.connect(1, 3); await sleep(4000); api.play(); await sleep(1000); const late = arena.isPlaying(clip); api.stop()
@@ -66,7 +85,7 @@ async function main() {
     ['PLAY 6 s pozneje', 3, async () => { await sleep(6000); api.play() }],
     ['premik playheada in PLAY', 3, async () => { await sleep(300); api.locate(sec(60)); api.play() }],
     ['premik, RELINK in PLAY (notranja ura)', 4, async () => { await sleep(1200); api.locate(sec(60)); api.setDetached(false); await sleep(300); api.play() }],
-    ['premik, RELINK in LTC tik ob tem mestu', 3, async () => { await sleep(1200); api.locate(sec(60)); ltcFrom(60); api.setDetached(false) }],
+    ['premik, RELINK in LTC tik ob tem mestu', 3, async () => { await sleep(1200); api.locate(sec(60)); ltcFrom(60); await sleep(100); api.setDetached(false) }],
   ] as [string, number, () => Promise<void>][]) await scenario(`unlink/kar bi se medtem zgodilo: ${name}`, async () => {
     if (n === 3) await start(3, 18); else { ltcEnd(); w.go(4); await sleep(300); api.locate(sec(18)); api.play(); await sleep(1500) }
     if (!arena.isPlaying(ended)) return { ok: false, detail: 'izhodisce: clip se ne igra' }

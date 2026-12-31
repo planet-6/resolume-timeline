@@ -120,6 +120,16 @@ export class EngineHost {
   private clockStatus: unknown = null
   private detachedAt = 0
   private ltcOff = false                  // po UNLINK in PLAY: brez LTC do RELINK ali drugega timelinea
+  // Timecode prihaja (tudi tuj in med UNLINK): RELINK je na voljo samo takrat. Izgubo javi dekoder; čas je
+  // rezerva za okno, ki obvisi (kot ltcWatch)
+  private ltcSeenAt: number | null = null
+  private get ltcSignal() { return this.ltcSeenAt !== null && performance.now() - this.ltcSeenAt < ((this.transport.freewheelFrames + 25) / this.transport.fps) * 1000 }
+  private noteLtc() {
+    const had = this.ltcSignal
+    this.ltcSeenAt = performance.now()
+    if (!had) this.scheduler.notify()   // timeline med UNLINK stoji, tikov ni: gumbi izvedo tu
+  }
+  private get relinkWaits() { return (this.scheduler.isDetached || this.ltcOff) && isLtcSource(this.currentShow?.clock.source) && !this.ltcSignal }
   private get ltcLed() { return this.transport.ltcArrivedAt !== null }
   // Kje je bila pesem ob UNLINK: clipi v Areni tečejo naprej, zato PLAY nadaljuje, kjer bi zdaj bila
   private heldAt: { sec: number; at: number } | null = null   // sekunde: fps se med UNLINK lahko spremeni
@@ -174,6 +184,7 @@ export class EngineHost {
     this.ltcWatch = setInterval(() => {
       if (this.nativeLtc.running && !this.nativeLostSent && performance.now() - this.nativeFrameAt > this.nativeLostMs + LTC_LOST_FALLBACK_MS) this.nativeLost()
       this.stopAtEnd()
+      if (this.ltcSeenAt !== null && !this.ltcSignal) { this.ltcSeenAt = null; this.scheduler.notify() }
       const at = this.transport.ltcArrivedAt
       if (at === null || performance.now() - at < ((this.transport.freewheelFrames + 25) / this.transport.fps) * 1000) return
       console.warn('[engine] LTC frames stopped arriving: the timeline runs on its own clock')
@@ -196,7 +207,7 @@ export class EngineHost {
     return {
       frame: this.transport.now(), playing: this.transport.playing, fps: this.transport.fps,
       resolumeConnected: this.resolumeConnected,
-      detached: this.scheduler.isDetached, ltcLed: this.ltcLed, ltcOff: this.ltcOff,
+      detached: this.scheduler.isDetached, ltcLed: this.ltcLed, ltcOff: this.ltcOff, relinkWaits: this.relinkWaits,
     }
   }
 
@@ -418,6 +429,9 @@ export class EngineHost {
       // The same button toggles: a "did it register?" second tap right after UNLINK must not
       // relink onto the timecode that went wrong
       if (!on && (this.scheduler.isDetached || this.ltcOff) && performance.now() - this.detachedAt < RELINK_GUARD_MS) return this.transportCmd('stop', from)
+      // Brez signala RELINK nima česa ujeti: timeline bi obstal in ustavil clipe. Brez LTC gre naprej PLAY.
+      // Brez ukaza stop: pesem, ki teče po PLAY, teče naprej
+      if (!on && this.relinkWaits) { this.scheduler.notify(); return null }
       if (on && !this.scheduler.isDetached) this.detachedAt = performance.now()
       if (on) {
         this.cancelPendingRec()      // UNLINK ne začne snemanja
@@ -465,7 +479,9 @@ export class EngineHost {
     // The incoming LTC as the window decodes it, every frame (also when it isn't this
     // timeline's): the mini window and tablets show which timecode is coming in
     ltcTcPublish: (tc: string, input: string) => {
-      if (typeof tc === 'string' && tc.length <= 16) this.emit('ltc:tc', { tc, input: input === 'b' ? 'b' : 'a' })
+      if (typeof tc !== 'string' || tc.length > 16) return null
+      this.noteLtc()
+      this.emit('ltc:tc', { tc, input: input === 'b' ? 'b' : 'a' })
       return null
     },
     clockGet: () => this.clockStatus,
@@ -631,12 +647,13 @@ export class EngineHost {
     // tega bi playhead za hip skočil nazaj in znova sprožil clipe
     sendLtcFrame: (ltcAbsFrame: number, at?: number) => {
       const age = typeof at === 'number' ? Date.now() - at : 0
-      if (!this.nativeLtc.running) this.applyLtcFrame(ltcAbsFrame, age > 0 && age < 5000 ? performance.now() - age : undefined)
+      if (!this.nativeLtc.running) { this.noteLtc(); this.applyLtcFrame(ltcAbsFrame, age > 0 && age < 5000 ? performance.now() - age : undefined) }
       return null
     },
     // lost: ni signala (kabel, ustavljen predvajalnik): timeline teče naprej na svojo uro. outside: timecode je
     // tu, a ni od tega timelinea: ustavi se, tudi če je po izgubi že tekel sam. Brez: LTC ni več vir ure
     sendLtcStop: (why?: 'lost' | 'outside') => {
+      if (why !== 'outside') this.ltcSeenAt = null
       if (why === 'lost') this.transport.coastLtc()
       else { this.transport.clearLtc(); if (why === 'outside' && this.transport.coasting) this.transport.stop() }
       this.scheduler.notify()   // ticks only fire on frame changes: tell the UI the transport stopped
@@ -706,6 +723,7 @@ export class EngineHost {
     const rundown = (this.session?.rundown as RundownEntry[] | undefined)
       ?? (show ? [{ id: activeId(), type: 'show', show, filePath: null, dirty: false, color: '', notes: '' } as RundownEntry] : [])
     this.nativeFrameAt = performance.now()
+    this.noteLtc()
     this.nativeLostSent = false
     const settings = this.projectSettings()
     const decide = () => {

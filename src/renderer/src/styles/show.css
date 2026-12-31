@@ -468,7 +468,8 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 /* UNLINK (emergency): amber outline, 24 px from BACK; unlinked it fills and pulses */
 .sv-btn.unlink { background: #241b0f; box-shadow: inset 0 0 0 2px var(--loop); color: var(--loop); letter-spacing: 0.08em; }
 .sv-btn.unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; animation: sv-unlink-pulse 0.9s ease-in-out infinite alternate; }
-.sv-btn.unlink:disabled { background: var(--bg-track); box-shadow: none; color: var(--text-disabled); }
+.sv-btn.unlink:disabled { background: var(--bg-track); box-shadow: none; color: var(--text-disabled); animation: none; }
+.sv-btn.unlink .sv-sub { color: var(--text-dim); }
 @keyframes sv-unlink-pulse { to { opacity: 0.75; } }
 .sv-unlinked {
   position: absolute; left: 0; right: 0; bottom: var(--s-ctl); z-index: 6; padding: var(--sp-2) var(--sp-3);
@@ -511,6 +512,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sv-ph-alarms .sv-rec { height: 40px; }
 .sv-phone .sv-fs { display: none; }   /* VIEW › Full screen ali tap na pogled */
 .sv-phone .sv-band .sv-btn.unlink { width: calc(96px * var(--k)); height: calc(56px * var(--k)); flex: none; margin-right: 4px; font-size: calc(15px * var(--k)); }
+.sv-phone .sv-band .sv-btn.unlink:disabled { flex-direction: column; gap: 0; }
 .sv-phone .sv-view { width: calc(64px * var(--k)); font-size: 14px; letter-spacing: 0.04em; }
 
 .sv-ph-now {
@@ -692,6 +694,7 @@ html.show-view body { -webkit-user-select: none; user-select: none; -webkit-tap-
 .sd-unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; }
 .sd-unlink.on:hover { background: #f5b35a; }
 .sd-unlink.on .sd-unlink-key { color: #3d2a0d; }
+.sd-unlink:disabled, .sd-unlink:disabled:hover, .sd-unlink:disabled .sd-unlink-key { background: var(--bg-track); color: var(--text-dim); }
 
 .sd-info { flex: 1; min-width: 0; height: 96px; display: flex; gap: 1px; background: var(--bg-gutter); }
 .sd-cell { min-width: 0; display: flex; flex-direction: column; justify-content: center; background: var(--bg-lane); overflow: hidden; }

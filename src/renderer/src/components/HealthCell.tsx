@@ -1,3 +1,4 @@
+import { RELINK_WAITS_TITLE } from '../ltcLock'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useDismiss } from './useEscape'
 import { useFrame } from '../frameStore'
@@ -36,6 +37,7 @@ interface Props {
   onReenable: (ids?: string[]) => void
   onReconnect: () => void
   onRelink: () => void
+  relinkWaits: boolean         // signala LTC ni: RELINK ni na voljo
   onDismissRecError: () => void
   /** Clipi, prestavljeni v Areni: cuei gredo za njimi. blocked: zakaj ta hip ne (predvajanje, SHOW). */
   moveClips?: { run: () => void; blocked: string | null }
@@ -59,7 +61,7 @@ const ago = (since: number, now: number) => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
 }
 
-export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReenable, onReconnect, onRelink, onDismissRecError, moveClips }: Props) {
+export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReenable, onReconnect, onRelink, relinkWaits, onDismissRecError, moveClips }: Props) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setOpen(false), [])
@@ -136,13 +138,14 @@ export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReen
       {!stack && actions && <div className="hc-actions">{actions}</div>}
     </div>
   )
-  const act = (label: string, run: () => void, title?: string, strong?: boolean) => (
-    <button className={`hc-btn${strong ? ' strong' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={run} title={title}>{label}</button>
+  const act = (label: string, run: () => void, title?: string, strong?: boolean, off?: boolean) => (
+    <button className={`hc-btn${strong ? ' strong' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()} onClick={run} disabled={off} title={title}>{label}</button>
   )
+  const relinkBtn = (title: string) => relinkWaits ? act('RELINK · no LTC', onRelink, RELINK_WAITS_TITLE, true, true) : act('RELINK', onRelink, title, true)
 
   const alarmRows = [
     ...(unlinked ? [row('unlinked', 'unlinked', 'U', 'Unlinked', unlinked.detail,
-      act('RELINK', onRelink, 'Put the timeline back on its clock: with timecode running it jumps to it and takes Arena over again', true))] : []),
+      relinkBtn('Put the timeline back on its clock: with timecode running it jumps to it and takes Arena over again'))] : []),
     ...danger.map(a => a.id === 'offline'
       ? row(a.id, 'danger', '!', 'Resolume offline', `${a.detail}${offSince ? ` · ${ago(offSince, now)}` : ''}`, act('Reconnect', onReconnect))
       : a.id === 'no-ltc'
@@ -166,7 +169,7 @@ export function HealthCell({ alarms, manual, extras, notes, ltcName, fps, onReen
       const n = /^\d+/.exec(a.title)?.[0]
       const move = a.id === 'moved-clips' ? moveClips : undefined
       return row(a.id, 'warn', n && n.length < 3 ? n : '!', sentence(a.title), move?.blocked ? `${a.detail} · ${move.blocked}` : a.detail,
-        a.id === 'ltc-off' ? act('RELINK', onRelink, 'Follow timecode again: the timeline jumps to it', true)
+        a.id === 'ltc-off' ? relinkBtn('Follow timecode again: the timeline jumps to it')
           : move && !move.blocked ? act('Move cues…', () => { setOpen(false); move.run() }, 'Move the cues and their automation to where the clips are now', true) : undefined, undefined, true)
     }),
     ...warnExtras.map(e => row(e.key, 'warn', '!', e.title, e.detail, e.onDismiss && act('Dismiss', e.onDismiss), e.hint, true)),

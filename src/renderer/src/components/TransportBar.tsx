@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE } from '../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE } from '../ltcLock'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { showModelOf, sectionAt } from '../showModel'
 import { useFrame, useLtcTc } from '../frameStore'
@@ -66,6 +66,7 @@ export function TransportBar({
   // opened while stopped kept the old rate in the clock and the time to end)
   const { playing, ltcLed } = engineState
   const relink = detached || !!engineState.ltcOff   // UNLINK velja: gumb je RELINK
+  const relinkWaits = relink && !!engineState.relinkWaits   // brez signala LTC ga ni
   const fps = show?.frameRate ?? engineState.fps
   const frame = useFrame()
   const tc = framesToSmpte(frame + offsetFrames, fps)
@@ -184,12 +185,12 @@ export function TransportBar({
         {showUnlink && (
           <button tabIndex={-1} onMouseDown={e => e.preventDefault()}
             className={`tr-unlink ${relink ? 'on' : ''}`}
-            onClick={() => onUnlink(!relink)}
-            title={detached
+            onClick={() => onUnlink(!relink)} disabled={relinkWaits}
+            title={relinkWaits ? RELINK_WAITS_TITLE : detached
               ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO selects the next timeline as usual (⌘.)'
               : relink ? LTC_OFF_TITLE
               : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline stops and lets go of Arena. Clips playing in Arena play on, nothing more is sent, timecode is ignored. GO / the next timeline works as usual (⌘.)'}>
-            {relink ? 'RELINK' : 'UNLINK'}
+            {relink ? 'RELINK' : 'UNLINK'}{relinkWaits && <small>NO LTC</small>}
           </button>
         )}
       </div>

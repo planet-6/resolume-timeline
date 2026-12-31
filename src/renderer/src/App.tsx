@@ -48,7 +48,7 @@ import { Setlist } from './components/Setlist'
 import { Splitter } from './components/Splitter'
 import { InfoBar } from './components/InfoBar'
 import { infoStore } from './infoStore'
-import { LTC_LOCK_TITLE } from './ltcLock'
+import { LTC_LOCK_TITLE, RELINK_WAITS_TITLE } from './ltcLock'
 import { LAYOUT_EVENT } from './components/ViewMenu'
 import { MIDI_EVENT, MidiRouter, loadMidiMap, saveMidiMap, startMidi, type MidiAction, type MidiMap, type MidiStatus } from './midi'
 import { applyDelta, deltaRundown, deltaShow } from '../../shared/sessionDelta'
@@ -437,7 +437,7 @@ interface RundownStep { rundown: RundownEntry[]; activeId: string; at: number; w
 /** Engine states that differ only in the frame (the frame store has that). */
 const sameEngineState = (a: EngineState, b: EngineState) =>
   a.playing === b.playing && a.fps === b.fps && a.resolumeConnected === b.resolumeConnected
-  && !!a.detached === !!b.detached && !!a.ltcLed === !!b.ltcLed && !!a.ltcOff === !!b.ltcOff
+  && !!a.detached === !!b.detached && !!a.ltcLed === !!b.ltcLed && !!a.ltcOff === !!b.ltcOff && !!a.relinkWaits === !!b.relinkWaits
 
 export default function App() {
   const [rundown, setRundown] = useState<RundownEntry[]>(_restored?.rundown ?? [_initEntry])
@@ -2098,6 +2098,8 @@ export default function App() {
   // it jumps to the timecode). One press each way (user's choice 2026-12-07). GO / another
   // timeline works as usual and ends it too (engine-host setDetached).
   const requestUnlink = useCallback((on: boolean) => {
+    // Gumbi so takrat onemogočeni: tu ⌘., MIDI (engine zavrne tudi sam)
+    if (!on && engineRef.current.relinkWaits) { infoStore.flash(RELINK_WAITS_TITLE); return }
     disarm()
     api.setDetached(on)
   }, [disarm])
@@ -3785,7 +3787,7 @@ export default function App() {
     ? (t as LayerTrack | GroupTrack).automations.filter(a => laneStatus[a.id]?.state === 'broken')
       .map(a => `${t.type === 'layer' ? `L${(t as LayerTrack).resolumeLayerIndex}` : `G${(t as GroupTrack).resolumeGroupIndex}`} ${a.name}`)
     : [])
-  const detached = !!engineState.detached, ltcOff = !!engineState.ltcOff, ltcLed = !!engineState.ltcLed
+  const detached = !!engineState.detached, ltcOff = !!engineState.ltcOff, ltcLed = !!engineState.ltcLed, relinkWaits = !!engineState.relinkWaits
   const health = {
     ...clock, detached, ltcOff, active: showMode || engineState.playing || detached, resolumeConnected: engineState.resolumeConnected,
     brokenLanes, missingClips: missing.clips, movedClips: movedNames, changedClips: missing.changed, missingTracks: missing.tracks, foreignComposition: missing.foreign, manual: manualLanes, arenaRec,
@@ -3877,9 +3879,9 @@ export default function App() {
   const healthCell = useMemo(() => (
     <HealthCell alarms={alarms} manual={manualLanes} extras={healthExtras} notes={healthNotes}
       ltcName={show.clock.source === 'ltc-b' ? 'LTC B' : 'LTC A'} fps={fps}
-      onReenable={reenableGuarded} onReconnect={handleReconnect} onRelink={relink} onDismissRecError={dismissRecError} moveClips={moveClips} />
+      onReenable={reenableGuarded} onReconnect={handleReconnect} onRelink={relink} relinkWaits={relinkWaits} onDismissRecError={dismissRecError} moveClips={moveClips} />
   // alarms je nov seznam ob vsakem renderju App: ključ iz vsebine, da celica ne riše z vsakim
-  ), [JSON.stringify(alarms), manualLanes, healthExtras, healthNotes, show.clock.source, fps, reenableGuarded, handleReconnect, relink, dismissRecError, moveClips])
+  ), [JSON.stringify(alarms), manualLanes, healthExtras, healthNotes, show.clock.source, fps, reenableGuarded, handleReconnect, relink, relinkWaits, dismissRecError, moveClips])
 
   if (phoneRemote) return (
     <MissingCues.Provider value={missing.cues}>
@@ -3897,7 +3899,7 @@ export default function App() {
       goArmed={entryArmed}
       manualArmed={stopArmed === 'manual'}
       setupArmed={stopArmed === 'setup'}
-      detached={detached} ltcLed={ltcLed} ltcOff={ltcOff} onUnlink={requestUnlink}
+      detached={detached} ltcLed={ltcLed} ltcOff={ltcOff} relinkWaits={relinkWaits} onUnlink={requestUnlink}
       onSetup={() => {
         // Leaving SHOW mode is for every device: while it plays, it takes a second tap
         if (needsConfirm('setup')) return
@@ -4020,7 +4022,7 @@ export default function App() {
 
       {/* SHOW (Desktop, F4a): en kontrolni pas namesto kartic in show bara, pod njim fiksna vrstica zdravja */}
       {showMode && <PanelBoundary name="Show band" resetKey={activeId}>
-      <ShowBand rundown={rundown} activeId={activeId} show={show} playing={engineState.playing} detached={detached} ltcLed={ltcLed} ltcOff={ltcOff}
+      <ShowBand rundown={rundown} activeId={activeId} show={show} playing={engineState.playing} detached={detached} ltcLed={ltcLed} ltcOff={ltcOff} relinkWaits={relinkWaits}
         fps={fps} offsetFrames={offsetFrames} endFrame={endFrame} tempo={tempo}
         stopArmed={stopArmed === 'stop'} goArmed={entryArmed} confirmMs={STOP_CONFIRM_MS} arenaRec={arenaRec}
         onUnlink={requestUnlink} onPlay={handlePlay} onStop={requestStop} onGo={confirmedGo} />

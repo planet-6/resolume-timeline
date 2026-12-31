@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE } from '../../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE } from '../../ltcLock'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFrame, useFrameEvery, useLtcTc } from '../../frameStore'
 import { ltcOffsetShort } from '../../../../shared/ltcFollow'
@@ -75,6 +75,7 @@ interface BandProps {
   detached: boolean          // UNLINK
   ltcLed: boolean            // LTC vodi: PLAY in STOP zaklenjena
   ltcOff: boolean            // UNLINK, nato PLAY: notranja ura, LTC se ne upošteva
+  relinkWaits: boolean       // odklopljen, signala LTC ni: RELINK ni na voljo
   fps: number
   offsetFrames: number
   endFrame: number
@@ -101,18 +102,18 @@ export function ShowBand(p: BandProps) {
     <section className={`sd-band${p.detached ? ' unlinked' : ''}`} aria-label="Show controls">
       {/* Stikalo za silo: en pritisk spusti, en pritisk spet poveže (⌘.); 24 px stran od vsega */}
       <button className={`sd-unlink${relink ? ' on' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()}
-        onClick={() => p.onUnlink(!relink)}
+        onClick={() => p.onUnlink(!relink)} disabled={p.relinkWaits}
         aria-label={relink ? 'Relink the timeline to its clock' : 'Unlink: the timeline lets go, Arena keeps playing'}
-        title={p.detached
+        title={p.relinkWaits ? RELINK_WAITS_TITLE : p.detached
           ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO selects the next timeline as usual (⌘.)'
           : relink ? LTC_OFF_TITLE
           : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline stops and lets go of Arena. Clips playing in Arena play on, nothing more is sent, timecode is ignored. GO / the next timeline works as usual (⌘.)'}>
         <span className="sd-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span>
-        <span className="sd-unlink-key">⌘.</span>
+        <span className="sd-unlink-key">{p.relinkWaits ? 'NO LTC' : '⌘.'}</span>
       </button>
 
       <div className="sd-info">
-        <NowCell rundown={p.rundown} idx={idx} entry={entry} next={next} playing={p.playing} detached={p.detached} ltcOff={p.ltcOff} />
+        <NowCell rundown={p.rundown} idx={idx} entry={entry} next={next} playing={p.playing} detached={p.detached} ltcOff={p.ltcOff} relinkWaits={p.relinkWaits} />
         {isBreak
           ? <div className="sd-cell sd-pos break">
               <div className="sd-break-word">BREAK</div>
@@ -130,8 +131,8 @@ export function ShowBand(p: BandProps) {
   )
 }
 
-function NowCell({ rundown, idx, entry, next, playing, detached, ltcOff }: {
-  rundown: RundownEntry[]; idx: number; entry: RundownEntry | undefined; next: RundownEntry | null; playing: boolean; detached: boolean; ltcOff: boolean
+function NowCell({ rundown, idx, entry, next, playing, detached, ltcOff, relinkWaits }: {
+  rundown: RundownEntry[]; idx: number; entry: RundownEntry | undefined; next: RundownEntry | null; playing: boolean; detached: boolean; ltcOff: boolean; relinkWaits: boolean
 }) {
   const isBreak = entry?.type === 'break'
   const num = entry ? songNumber(rundown, idx) : '\u2014'
@@ -147,7 +148,7 @@ function NowCell({ rundown, idx, entry, next, playing, detached, ltcOff }: {
     <div className="sd-cell sd-now">
       <div className="sd-line1">
         {detached
-          ? <><span className="sd-chip unlinked">UNLINKED</span><span className="sd-unlinked-text">Arena plays on its own · ⌘. to relink</span></>
+          ? <><span className="sd-chip unlinked">UNLINKED</span><span className="sd-unlinked-text">Arena plays on its own · {relinkWaits ? 'no LTC' : '⌘. to relink'}</span></>
           : <>
             <span className={`sd-chip now${playing && !isBreak ? ' live' : ''}`}>NOW</span>
             {isBreak

@@ -45,6 +45,7 @@ html.mini-window body { -webkit-user-select: none; user-select: none; }
 /* UNLINK (emergency): amber outline; unlinked = RELINK in amber fill, and the whole bar framed amber */
 .mini-btn.unlink { flex: none; background: #241b0f; box-shadow: inset 0 0 0 2px var(--loop); color: var(--loop); }
 .mini-btn.unlink.on { background: var(--loop); color: var(--text-on-live); box-shadow: none; }
+.mini-btn.unlink:disabled { background: var(--bg-track); color: var(--text-dim); }
 .mini-unlink-lb { font-weight: 800; letter-spacing: 0.06em; white-space: nowrap; }
 .mini-key { font-family: system-ui, sans-serif; font-weight: 600; opacity: 0.8; white-space: nowrap; }
 .mini-btn.go { flex: none; min-width: 0; background: #1d2a3a; box-shadow: inset 0 0 0 2px var(--next); color: var(--next); }
