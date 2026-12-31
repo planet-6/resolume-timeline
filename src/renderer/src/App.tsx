@@ -2006,10 +2006,10 @@ export default function App() {
     setArenaRec({ state: 'idle', armed: false })
   }, [setArenaRec])
 
-  // REC ARENA button: arm / disarm, or stop a take. On a tablet or phone the app window does it
+  // REC ARENA button: arm / disarm, or stop a take (timeline na LTC teče naprej, tudi ko je signal izgubljen). On a tablet or phone the app window does it
   const toggleArenaRec = useCallback(() => {
     if (REMOTE) { api.remoteCommand('arenaRec'); return }
-    if (arenaRecRef.current.state !== 'idle') { stopArenaRecording(); if (!engineRef.current.ltcLed) { api.stop(); audioEngineRef.current.stop() } return }
+    if (arenaRecRef.current.state !== 'idle') { stopArenaRecording(); if (!isLtcSource(showRef.current.clock.source)) { api.stop(); audioEngineRef.current.stop() } return }
     setArenaRec({ armed: !arenaRecRef.current.armed, error: null })
   }, [stopArenaRecording, setArenaRec])
   const toggleArenaRecRef = useRef(toggleArenaRec)

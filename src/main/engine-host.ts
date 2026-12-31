@@ -284,7 +284,7 @@ export class EngineHost {
     // A malformed timeline would throw in the tick, every tick: the engine keeps the last good one
     if (!isValidShow(show)) { console.warn('[engine] invalid timeline refused'); return this.currentShow }
     this.currentShow = show
-    if (!isLtcSource(show.clock.source)) this.ltcOff = false
+    if (!isLtcSource(show.clock.source)) { this.ltcOff = false; this.transport.coasting = false }   // ura je notranja: LTC, ki se vrne, ga ne ustavi
     // Every edit loads the show again: the OSC socket is only renewed when the address changes
     if (show.resolume.host !== this.osc.host || show.resolume.oscPort !== this.osc.port) this.osc.connect(show.resolume.host, show.resolume.oscPort)
     // Arena na drugem naslovu: tudi WebSocket (sicer je ostal na starem, dokler se steze niso spremenile)
@@ -650,10 +650,13 @@ export class EngineHost {
     const show = this.currentShow
     if (!this.transport.coasting || !this.transport.playing || !show) return
     let end = contentEndFrames(show)
-    for (const t of show.tracks) if (t.type === 'layer') {
-      if (t.clips.some(c => smpteToFrames(c.duration, show.frameRate) <= 0)) return
-      for (const a of t.automations) for (const k of a.keyframes) end = Math.max(end, smpteToFrames(k.time, show.frameRate))
+    const upTo = (l: { time: string }[] | undefined) => { for (const x of l ?? []) end = Math.max(end, smpteToFrames(x.time, show.frameRate)) }
+    for (const t of show.tracks) {
+      if (t.type === 'layer' && t.clips.some(c => smpteToFrames(c.duration, show.frameRate) <= 0)) return
+      if (t.type === 'layer' || t.type === 'group') for (const a of t.automations) upTo(a.keyframes)
+      else upTo(t.type === 'trigger' ? t.events : t.keyframes)
     }
+    upTo(show.tempoMap)
     if (!end || this.transport.now() < end) return
     this.transport.stop()
     this.scheduler.notify()

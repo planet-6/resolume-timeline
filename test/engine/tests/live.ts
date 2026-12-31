@@ -20,7 +20,7 @@ async function main() {
     // Kot okno: slicice gredo skozi engine, ki jih na pesmi brez LTC ne uporabi
     const s0 = performance.now(), run = setInterval(() => api.sendLtcFrame(sec(3720) + Math.floor((performance.now() - s0) / 40)), 33)
     w.go(0); await sleep(1500); const t0 = Date.now(), was = eng.transport.now()
-    w.go(1); const at = eng.transport.now(); await sleep(800); clearInterval(run); api.sendLtcStop(); const after = eng.transport.now()
+    w.go(1); const at = eng.transport.now(); await sleep(800); clearInterval(run); api.sendLtcStop('lost'); const after = eng.transport.now()
     const bad = arena.connects(wrong).filter((e: any) => e.t >= t0).length, good = arena.connects(first).filter((e: any) => e.t >= t0).length
     return { ok: was > sec(120) && at === 0 && after === 0 && bad === 0 && (good > 0 || arena.isPlaying(first)), detail: `na ${at}, po izgubi LTC ${after}, napacen clip ${bad}x, pravi ${good}x` }
   })
