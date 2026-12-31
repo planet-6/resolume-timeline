@@ -46,9 +46,9 @@ import { moveLaneRow } from './laneOrder'
 import { aLaneIndex } from './autoLook'
 import { Setlist } from './components/Setlist'
 import { Splitter } from './components/Splitter'
-import { InfoBar } from './components/InfoBar'
+import { InfoBar, ShowNotice } from './components/InfoBar'
 import { infoStore } from './infoStore'
-import { LTC_LOCK_TITLE, RELINK_WAITS_TITLE } from './ltcLock'
+import { LTC_LOCK_TITLE, RELINK_WAITS_TITLE, unlinkSwitch } from './ltcLock'
 import { LAYOUT_EVENT } from './components/ViewMenu'
 import { MIDI_EVENT, MidiRouter, loadMidiMap, saveMidiMap, startMidi, type MidiAction, type MidiMap, type MidiStatus } from './midi'
 import { applyDelta, deltaRundown, deltaShow } from '../../shared/sessionDelta'
@@ -2237,7 +2237,7 @@ export default function App() {
   const toggleUnlinkRef = useRef(() => {})
   toggleUnlinkRef.current = () => {
     const e = engineRef.current
-    const on = e.detached || e.ltcOff
+    const on = unlinkSwitch(e).relink
     if (!showModeRef.current && !e.playing && !on) return
     requestUnlink(!on)
   }
@@ -4042,7 +4042,7 @@ export default function App() {
       {showMode ? (
         <PanelBoundary name="Show picture" resetKey={activeId}>
         <ShowMain show={show} rundown={rundown} activeId={activeId} entry={activeEntry} next={rundown[rundown.findIndex(e => e.id === activeId) + 1] ?? null}
-          isBreak={activeIsBreak} playing={engineState.playing} detached={detached} endFrame={endFrame} offsetFrames={offsetFrames} laneStatus={laneStatus}
+          isBreak={activeIsBreak} playing={engineState.playing} detached={detached} relinkWaits={relinkWaits} endFrame={endFrame} offsetFrames={offsetFrames} laneStatus={laneStatus}
           onSeek={handleSeek} onLocate={handleLocate} />
         </PanelBoundary>
       ) : (
@@ -4222,6 +4222,7 @@ export default function App() {
 
       {/* Spodaj ostane samo vrstica z namigom; inšpektor je v desnem doku (F6) */}
       {!activeIsBreak && !showMode && <InfoBar />}
+      {showMode && <ShowNotice />}
       {quitHint && <div className="quit-hint" role="status">Press ⌘Q again to quit Resolume Timeline</div>}
 
       {showSettings && (

@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE } from '../../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE, unlinkSwitch } from '../../ltcLock'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFrame, useFrameEvery, useLtcTc } from '../../frameStore'
 import { ltcOffsetShort } from '../../../../shared/ltcFollow'
@@ -97,19 +97,19 @@ export function ShowBand(p: BandProps) {
   const next = p.rundown[idx + 1] ?? null
   const isBreak = entry?.type === 'break'
   const since = breakStart(isBreak ? entry.id : null)
-  const relink = p.detached || p.ltcOff
+  const { relink, waits } = unlinkSwitch(p)
   return (
     <section className={`sd-band${p.detached ? ' unlinked' : ''}`} aria-label="Show controls">
       {/* Stikalo za silo: en pritisk spusti, en pritisk spet poveže (⌘.); 24 px stran od vsega */}
       <button className={`sd-unlink${relink ? ' on' : ''}`} tabIndex={-1} onMouseDown={e => e.preventDefault()}
-        onClick={() => p.onUnlink(!relink)} disabled={p.relinkWaits}
+        onClick={() => p.onUnlink(!relink)} disabled={waits}
         aria-label={relink ? 'Relink the timeline to its clock' : 'Unlink: the timeline lets go, Arena keeps playing'}
-        title={p.relinkWaits ? RELINK_WAITS_TITLE : p.detached
+        title={waits ? RELINK_WAITS_TITLE : p.detached
           ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO selects the next timeline as usual (⌘.)'
           : relink ? LTC_OFF_TITLE
           : 'UNLINK (emergency, e.g. timecode gone wrong): this timeline stops and lets go of Arena. Clips playing in Arena play on, nothing more is sent, timecode is ignored. GO / the next timeline works as usual (⌘.)'}>
         <span className="sd-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span>
-        <span className="sd-unlink-key">{p.relinkWaits ? 'NO LTC' : '⌘.'}</span>
+        <span className="sd-unlink-key">{waits ? 'NO LTC' : '⌘.'}</span>
       </button>
 
       <div className="sd-info">

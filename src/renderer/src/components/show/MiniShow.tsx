@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE } from '../../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE, unlinkSwitch } from '../../ltcLock'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { frameStore, useFrame, useFrameEvery } from '../../frameStore'
 import type { Show, LayerTrack, EngineState } from '../../../../shared/show'
@@ -91,7 +91,7 @@ const keep = { tabIndex: -1, onMouseDown: (e: React.MouseEvent) => e.preventDefa
 export function MiniShow() {
   const session = useSession()
   const { playing, resolumeConnected, detached, ltcLed, ltcOff, relinkWaits } = useEngine()
-  const relink = detached || ltcOff
+  const { relink, waits } = unlinkSwitch({ detached, ltcOff, relinkWaits, playing })
   const clock = useClock()
   const vertical = useMedia('(orientation: portrait)')
   const [menu, setMenu] = useState(false)
@@ -158,18 +158,19 @@ export function MiniShow() {
         </button>
         {/* Only STOP stops: a second "did it register?" tap on PLAY must not end the show */}
         <button {...keep} className={`mini-btn play${playing ? ' on' : ''}`} disabled={ltcLed || (!playing && entry?.type === 'break')} title={ltcLed ? LTC_LOCK_TITLE : detached ? PLAY_UNLINKED_TITLE : playing ? 'Playing' : 'Play'} aria-label={playing ? 'Playing' : 'Play'}
-          onClick={() => { if (!playing) send('play') }}><span className="mini-ic">▶</span><span className="mini-lb">{ltcLed ? 'LTC' : playing ? 'PLAYING' : 'PLAY'}</span></button>
+          onClick={() => { if (detached) api.play(); else if (!playing) send('play') }}><span className="mini-ic">▶</span><span className="mini-lb">{ltcLed ? 'LTC' : playing ? 'PLAYING' : 'PLAY'}</span></button>
       </div>
       <div className="mini-gap g1" aria-hidden="true" />
 
+      {/* PLAY po UNLINK gre kot UNLINK naravnost v engine: glavno okno lahko visi */}
       {/* The emergency switch, straight to the engine (works while the main window is busy):
           one tap each way, UNLINK and RELINK; 24 px from ▶ (strip), its own row (column) */}
-      <button {...keep} className={`mini-btn unlink${relink ? ' on' : ''}`} disabled={relinkWaits}
-        title={relinkWaits ? RELINK_WAITS_TITLE : detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual (⌘.)'
+      <button {...keep} className={`mini-btn unlink${relink ? ' on' : ''}`} disabled={waits}
+        title={waits ? RELINK_WAITS_TITLE : detached ? 'Unlinked: Arena plays on its own. RELINK puts the timeline back on its clock; PLAY runs it without timecode; GO works as usual (⌘.)'
           : relink ? LTC_OFF_TITLE
           : 'UNLINK (emergency): this timeline stops and lets go of Arena; its clips play on, timecode is ignored (⌘.)'}
         onClick={() => api.setDetached?.(!relink)}>
-        <span className="mini-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span><span className="mini-key">{relinkWaits ? 'NO LTC' : '⌘.'}</span></button>
+        <span className="mini-unlink-lb">{relink ? 'RELINK' : 'UNLINK'}</span><span className="mini-key">{waits ? 'NO LTC' : '⌘.'}</span></button>
 
       <div className="mini-songs">
         <div className="mini-song" title={entryName(entry)}>

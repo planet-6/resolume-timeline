@@ -27,3 +27,9 @@ export function InfoBar() {
   const text = notice || (overCanvas ? canvasHint : domHint) || DEFAULT
   return <div className="bottom-panel empty hint-bar info-bar" aria-live="off">{text}</div>
 }
+
+/** SHOW nima vrstice z namigom: sporočilo (tipka, ki ta hip ne naredi nič) se za nekaj sekund pokaže čez sliko. */
+export function ShowNotice() {
+  const notice = useSyncExternalStore(infoStore.subscribe, infoStore.notice)
+  return notice ? <div className="quit-hint" style={{ top: '45%' }} role="status">{notice}</div> : null
+}

@@ -38,6 +38,12 @@ async function main() {
     for (const [f, at] of late) { api.sendLtcFrame(f, at); await sleep(2) } feed(); await sleep(800); const j = end(), off = Math.abs(now() - song())
     return { ok: j.back === 0 && off <= 2 && arena.connects(clip).length === n && api.getState().ltcLed, detail: `korak nazaj ${j.back}, odstopanje ${off.toFixed(1)}` }
   })
+  await scenario('ltc-loss/okno zastane 8 s: stare slicice ne vrnejo playheada', async () => {
+    await start(0, 20); clearInterval(run); const n = arena.connects(clip).length, late: [number, number][] = []
+    for (let i = 0; i < 200; i++) { await sleep(40); late.push([sec(3600) + Math.floor(song()), Date.now()]) }
+    const end = watch(); for (const [f, at] of late) { api.sendLtcFrame(f, at); await sleep(2) } feed(); await sleep(800); const j = end(), off = Math.abs(now() - song())
+    return { ok: j.back === 0 && off <= 2 && arena.connects(clip).length === n && api.getState().ltcLed, detail: `korak nazaj ${j.back}, odstopanje ${off.toFixed(1)}` }
+  })
   await scenario('ltc-loss/STOP in PLAY po izgubi delata', async () => {
     await start(0, 20); await lose(1000); api.stop(); const a = now(); await sleep(1000); const held = now() === a && !api.getState().playing; api.play(); await sleep(1000)
     return { ok: held && api.getState().playing && now() > a + 20, detail: `STOP na ${a}, po PLAY ${now()}` }

@@ -1,4 +1,4 @@
-import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE } from '../ltcLock'
+import { LTC_LOCK_TITLE, LTC_OFF_TITLE, PLAY_UNLINKED_TITLE, RELINK_WAITS_TITLE, unlinkSwitch } from '../ltcLock'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { showModelOf, sectionAt } from '../showModel'
 import { useFrame, useLtcTc } from '../frameStore'
@@ -65,8 +65,7 @@ export function TransportBar({
   // The timeline's own rate: the engine's state only follows on its next push (a showfile
   // opened while stopped kept the old rate in the clock and the time to end)
   const { playing, ltcLed } = engineState
-  const relink = detached || !!engineState.ltcOff   // UNLINK velja: gumb je RELINK
-  const relinkWaits = relink && !!engineState.relinkWaits   // brez signala LTC ga ni
+  const { relink, waits: relinkWaits } = unlinkSwitch({ ...engineState, detached })
   const fps = show?.frameRate ?? engineState.fps
   const frame = useFrame()
   const tc = framesToSmpte(frame + offsetFrames, fps)

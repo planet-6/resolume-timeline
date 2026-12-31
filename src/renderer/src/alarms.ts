@@ -51,7 +51,7 @@ export function alarmsOf(h: HealthInput): Alarm[] {
   if (h.active && !h.resolumeConnected) out.push({ id: 'offline', level: 'danger', title: 'RESOLUME OFFLINE', detail: 'cues and automation are not reaching Arena' })
   if (h.active && noLtc && !h.detached && !h.ltcOff) out.push({ id: 'no-ltc', level: 'danger', title: 'NO LTC', detail: 'no timecode comes in: a timeline that was running goes on by its own clock, PLAY and STOP work' })
   if (h.active && h.ltcNotHere && !noLtc && !h.detached && !h.ltcOff) out.push({ id: 'ltc-not-here', level: 'warn', title: 'TIMELINE NOT RUNNING', detail: h.ltcNotHere })
-  if (h.ltcOff) out.push({ id: 'ltc-off', level: 'warn', title: 'LTC OFF', detail: 'unlinked: this timeline runs on the internal clock, timecode is ignored · RELINK (\u2318.) follows it again' })
+  if (h.ltcOff) out.push({ id: 'ltc-off', level: 'warn', title: 'LTC OFF', detail: 'unlinked: this timeline runs on the internal clock, timecode is ignored · RELINK (\u2318.) follows it again once it comes in' })
   if (h.manual.length) out.push({ id: 'manual', level: 'warn', title: `MANUAL · ${h.manual.length}`, detail: h.manual.map(m => m.name).join(', ') })
   const n = h.missingTracks.length, c = h.missingClips.length, b = h.brokenLanes.length
   if (h.foreignComposition) out.push({

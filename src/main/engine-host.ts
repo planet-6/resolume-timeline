@@ -294,8 +294,10 @@ export class EngineHost {
   loadShow(show: Show) {
     // A malformed timeline would throw in the tick, every tick: the engine keeps the last good one
     if (!isValidShow(show)) { console.warn('[engine] invalid timeline refused'); return this.currentShow }
+    const was = this.relinkWaits, off = this.ltcOff
     this.currentShow = show
     if (!isLtcSource(show.clock.source)) { this.ltcOff = false; this.transport.coasting = false }   // ura je notranja: LTC, ki se vrne, ga ne ustavi
+    if (was !== this.relinkWaits || off !== this.ltcOff) this.scheduler.notify()   // stoječ timeline ne tika: gumb RELINK izve tu
     // Every edit loads the show again: the OSC socket is only renewed when the address changes
     if (show.resolume.host !== this.osc.host || show.resolume.oscPort !== this.osc.port) this.osc.connect(show.resolume.host, show.resolume.oscPort)
     // Arena na drugem naslovu: tudi WebSocket (sicer je ostal na starem, dokler se steze niso spremenile)
@@ -647,7 +649,8 @@ export class EngineHost {
     // tega bi playhead za hip skočil nazaj in znova sprožil clipe
     sendLtcFrame: (ltcAbsFrame: number, at?: number) => {
       const age = typeof at === 'number' ? Date.now() - at : 0
-      if (!this.nativeLtc.running) { this.noteLtc(); this.applyLtcFrame(ltcAbsFrame, age > 0 && age < 5000 ? performance.now() - age : undefined) }
+      if (age >= 5000) return null   // zaostanek dolgo obvisnega okna: sveže sličice so tik za njim
+      if (!this.nativeLtc.running) { this.noteLtc(); this.applyLtcFrame(ltcAbsFrame, age > 0 ? performance.now() - age : undefined) }
       return null
     },
     // lost: ni signala (kabel, ustavljen predvajalnik): timeline teče naprej na svojo uro. outside: timecode je

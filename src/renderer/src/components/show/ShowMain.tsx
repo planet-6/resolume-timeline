@@ -19,7 +19,7 @@ import { useMedia, useShowSize } from './view'
 const RADAR_BARS = 32   // Gregor potrdil 32 taktov (8. 12.)
 const RADAR_SECS = 60   // brez BPM
 
-export function ShowMain({ show, rundown, activeId, entry, next, isBreak, playing, detached = false, endFrame, offsetFrames, laneStatus, onSeek, onLocate }: {
+export function ShowMain({ show, rundown, activeId, entry, next, isBreak, playing, detached = false, relinkWaits = false, endFrame, offsetFrames, laneStatus, onSeek, onLocate }: {
   show: Show
   rundown: RundownEntry[]
   activeId: string
@@ -27,6 +27,7 @@ export function ShowMain({ show, rundown, activeId, entry, next, isBreak, playin
   next: RundownEntry | null
   isBreak: boolean
   playing: boolean
+  relinkWaits?: boolean   // signala LTC ni: RELINK ni na voljo
   detached?: boolean   // UNLINK: slika ne velja več (Arena igra sama); trak premakne samo playhead, od tam gre PLAY
   endFrame: number
   offsetFrames: number
@@ -58,20 +59,20 @@ export function ShowMain({ show, rundown, activeId, entry, next, isBreak, playin
           playing={playing} rundownBeside={huge} />
         {huge && <section className="sv-rundown-col" aria-label="Rundown"><div className="sv-colhead">RUNDOWN</div>
           <RundownList rundown={rundown} idx={rundown.findIndex(e => e.id === activeId)} /></section>}
-        {detached && !isBreak && <HeldNote tempo={tempo} fps={fps} offsetFrames={offsetFrames} />}
+        {detached && !isBreak && <HeldNote waits={relinkWaits} tempo={tempo} fps={fps} offsetFrames={offsetFrames} />}
       </div>
     </div>
   )
 }
 
 // UNLINKED: en stavek čez zatemnjeno sliko, kje timeline stoji in kaj naredi RELINK
-function HeldNote({ tempo, fps, offsetFrames }: { tempo: Tempo | null; fps: number; offsetFrames: number }) {
+function HeldNote({ waits, tempo, fps, offsetFrames }: { waits: boolean; tempo: Tempo | null; fps: number; offsetFrames: number }) {
   const frame = useFrameEvery(250)
   const at = tempo ? `BAR ${formatBarBeat(frameToBarBeat(frame, tempo), 2)}` : framesToSmpte(frame + offsetFrames, fps)
   return (
     <div className="sd-held-note" role="alert">
       <b>Unlinked: Arena plays on its own</b>
-      <span>· held at {at} · PLAY goes on without timecode, from the strip above if you move the playhead · RELINK (⌘.) follows timecode</span>
+      <span>· held at {at} · PLAY goes on without timecode, from the strip above if you move the playhead · RELINK (⌘.) follows timecode{waits ? ' once it comes in' : ''}</span>
     </div>
   )
 }

@@ -60,6 +60,17 @@ async function main() {
     w.go(2); await sleep(300); api.play(); await sleep(300); api.setDetached(true); await sleep(1200); const int = api.getState().relinkWaits; api.setDetached(false); const s = api.getState()
     return { ok: none && !other && !int && !s.detached, detail: `brez ${none}, tuj ${other}, notranja ura ${int}` }
   })
+  await scenario('unlink/stoji: okna izvedo, da je signal potekel in da je ura zdaj notranja', async () => {
+    await start(0, 20); api.setDetached(true); await sleep(1200); const seen: any[] = [], off = eng.addSink((ch: string, p: any) => { if (ch === 'engine:tick') seen.push(p) })
+    clearInterval(run); await sleep(2000); const n = seen.length, expired = seen.at(-1)?.relinkWaits === true   // okno obvisi: potek pove ltcWatch
+    api.loadShowDirect({ ...w.shows[0], clock: { ...w.shows[0].clock, source: 'internal' } }); await sleep(100); const int = seen.at(-1)?.relinkWaits === false; off(); api.loadShowDirect(w.shows[0])
+    return { ok: expired && int && n <= 3, detail: `potek ${expired} (${n} sporocil), notranja ura ${int}` }
+  })
+  await scenario('unlink/po PLAY brez signala se da spet odklopiti', async () => {
+    await start(0, 20); clearInterval(run); await sleep(400); api.sendLtcStop('lost'); api.setDetached(true); await sleep(1200); api.play(); await sleep(1000); const n = arena.writes.length
+    api.setDetached(true); await sleep(500); const s = api.getState(), moving = arena.clipState(clip)!.dir; api.play(); const p = api.getState()
+    return { ok: s.detached && !s.playing && moving === '>' && p.playing && !p.detached, detail: `odklopljen ${s.detached}, clip ${moving}, zapisov ${arena.writes.length - n}, PLAY ${p.playing}` }
+  })
   await scenario('unlink/operater med UNLINK zamenja clip: PLAY vrne timelinovega', async () => {
     await start(0, 20); api.setDetached(true); await sleep(300); arena.connect(1, 3); api.play(); const soon = arena.isPlaying(clip); await sleep(2500); const quick = arena.isPlaying(clip)
     api.stop(); await start(0, 20); api.setDetached(true); await sleep(300); arena.connect(1, 3); await sleep(4000); api.play(); await sleep(1000); const late = arena.isPlaying(clip); api.stop()
